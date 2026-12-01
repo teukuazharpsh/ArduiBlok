@@ -50,8 +50,11 @@ Pada **Mode Blok**, blok kategori **Line Follower** otomatis menyisipkan komenta
 
 ## 3. Cara Menambah Lintasan Baru
 
-### Opsi A — Unggah Gambar Langsung di UI
-Klik tombol **Unggah Lintasan** pada toolbar simulator dan pilih berkas `.png`/`.jpg` (disarankan rasio ~`2200x1400`, garis hitam pekat di atas latar putih terang).
+### Opsi A — Unggah Gambar atau File CAD (`.dxf`) Langsung di UI
+Klik tombol **Unggah Track (Gambar/DXF)** pada toolbar simulator:
+- **Gambar (`PNG`, `JPG`, `SVG`, `WebP`, `BMP`):** gunakan rasio ~`2200×1400`, garis hitam pekat di atas latar putih terang (atau sebaliknya untuk mode *Garis Terang*).
+- **CAD `.DXF` (ASCII):** mendukung entitas `LINE`, `LWPOLYLINE`, `POLYLINE`, `ARC`, dan `CIRCLE`. Skala otomatis disesuaikan ke milimeter kanvas dan garis finish otomatis diletakkan pada segmen pertama.
+- **Atur Posisi Awal Robot:** klik dan geser (*drag*) robot langsung di kanvas saat jeda, atau isi koordinat `X`, `Y`, `Sudut θ°` lalu klik **Set Posisi Start**.
 
 ### Opsi B — Menambah Preset Lintasan Bawaan di Kode
 1. Buka `public/simulator/track.js`.

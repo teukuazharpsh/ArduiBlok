@@ -384,6 +384,267 @@
   };
 
   /**
+   * Atur posisi start (dan opsional garis finish) secara manual pada lintasan.
+   */
+  TrackManager.prototype.setStartPose = function(xMm, yMm, thetaRad, updateFinish) {
+    this.startPose = {
+      xMm: Math.max(20, Math.min(this.widthMm - 20, Number(xMm) || 0)),
+      yMm: Math.max(20, Math.min(this.heightMm - 20, Number(yMm) || 0)),
+      theta: Number(thetaRad) || 0
+    };
+    if (updateFinish !== false) {
+      this.finishLine = {
+        xMm: this.startPose.xMm,
+        yMm: this.startPose.yMm,
+        halfLengthMm: 65,
+        nx: Math.cos(this.startPose.theta),
+        ny: Math.sin(this.startPose.theta)
+      };
+    }
+    this.resetLapState(0);
+  };
+
+  /**
+   * Mengurai file ASCII DXF (LINE, LWPOLYLINE, POLYLINE/VERTEX, ARC, CIRCLE)
+   * menjadi array polyline [[x, y], ...] dalam skala milimeter.
+   */
+  function parseDxfToPolylines(dxfText) {
+    if (typeof dxfText !== 'string' || !dxfText.trim()) {
+      throw new Error('Berkas DXF kosong.');
+    }
+    var rawLines = dxfText.split(/\r?\n/);
+    var pairs = [];
+    for (var i = 0; i + 1 < rawLines.length; i += 2) {
+      pairs.push({
+        code: parseInt(rawLines[i].trim(), 10),
+        val: rawLines[i + 1].trim()
+      });
+    }
+
+    var inEntities = false;
+    var polylines = [];
+    var curEntity = null;
+    var curPoly = null;
+
+    function flushEntity() {
+      if (!curEntity) return;
+      var t = curEntity.type;
+      if (t === 'LINE' && curEntity.x1 !== undefined && curEntity.x2 !== undefined) {
+        polylines.push({
+          closed: false,
+          points: [[curEntity.x1, curEntity.y1], [curEntity.x2, curEntity.y2]]
+        });
+      } else if (t === 'LWPOLYLINE' && curEntity.points.length >= 2) {
+        polylines.push({
+          closed: Boolean(curEntity.flags & 1),
+          points: curEntity.points
+        });
+      } else if (t === 'CIRCLE' && curEntity.r > 0) {
+        var cPts = [];
+        for (var a = 0; a < 48; a++) {
+          var ang = (a / 48) * Math.PI * 2;
+          cPts.push([curEntity.cx + curEntity.r * Math.cos(ang), curEntity.cy + curEntity.r * Math.sin(ang)]);
+        }
+        polylines.push({ closed: true, points: cPts });
+      } else if (t === 'ARC' && curEntity.r > 0) {
+        var sDeg = curEntity.a0 || 0;
+        var eDeg = curEntity.a1 || 360;
+        if (eDeg <= sDeg) eDeg += 360;
+        var steps = Math.max(8, Math.ceil((eDeg - sDeg) / 6));
+        var aPts = [];
+        for (var k = 0; k <= steps; k++) {
+          var rad = ((sDeg + (eDeg - sDeg) * (k / steps)) * Math.PI) / 180;
+          aPts.push([curEntity.cx + curEntity.r * Math.cos(rad), curEntity.cy + curEntity.r * Math.sin(rad)]);
+        }
+        polylines.push({ closed: false, points: aPts });
+      }
+      curEntity = null;
+    }
+
+    for (var p = 0; p < pairs.length; p++) {
+      var code = pairs[p].code;
+      var val = pairs[p].val;
+
+      if (code === 0 && val === 'SECTION') {
+        if (p + 1 < pairs.length && pairs[p + 1].code === 2 && pairs[p + 1].val === 'ENTITIES') {
+          inEntities = true;
+          p++;
+        }
+        continue;
+      }
+      if (!inEntities) continue;
+      if (code === 0 && val === 'ENDSEC') {
+        flushEntity();
+        break;
+      }
+
+      if (code === 0) {
+        if (val === 'VERTEX' && curPoly) {
+          curEntity = { type: 'VERTEX', x: 0, y: 0 };
+          continue;
+        }
+        if (val === 'SEQEND' && curPoly) {
+          if (curEntity && curEntity.type === 'VERTEX') {
+            curPoly.points.push([curEntity.x, curEntity.y]);
+            curEntity = null;
+          }
+          if (curPoly.points.length >= 2) {
+            polylines.push({ closed: curPoly.closed, points: curPoly.points });
+          }
+          curPoly = null;
+          continue;
+        }
+        if (curEntity && curEntity.type === 'VERTEX' && curPoly) {
+          curPoly.points.push([curEntity.x, curEntity.y]);
+          curEntity = null;
+        }
+        flushEntity();
+        if (val === 'POLYLINE') {
+          curPoly = { closed: false, points: [] };
+        } else if (val === 'LINE' || val === 'LWPOLYLINE' || val === 'CIRCLE' || val === 'ARC') {
+          curEntity = { type: val, points: [], flags: 0, cx: 0, cy: 0, r: 0 };
+        }
+        continue;
+      }
+
+      if (curPoly && !curEntity && code === 70) {
+        curPoly.closed = Boolean(parseInt(val, 10) & 1);
+      }
+
+      if (!curEntity) continue;
+      var num = parseFloat(val);
+      if (curEntity.type === 'LINE') {
+        if (code === 10) curEntity.x1 = num;
+        else if (code === 20) curEntity.y1 = num;
+        else if (code === 11) curEntity.x2 = num;
+        else if (code === 21) curEntity.y2 = num;
+      } else if (curEntity.type === 'LWPOLYLINE') {
+        if (code === 70) curEntity.flags = parseInt(val, 10) || 0;
+        else if (code === 10) curEntity._pendingX = num;
+        else if (code === 20 && curEntity._pendingX !== undefined) {
+          curEntity.points.push([curEntity._pendingX, num]);
+          curEntity._pendingX = undefined;
+        }
+      } else if (curEntity.type === 'VERTEX') {
+        if (code === 10) curEntity.x = num;
+        else if (code === 20) curEntity.y = num;
+      } else if (curEntity.type === 'CIRCLE' || curEntity.type === 'ARC') {
+        if (code === 10) curEntity.cx = num;
+        else if (code === 20) curEntity.cy = num;
+        else if (code === 40) curEntity.r = num;
+        else if (code === 50) curEntity.a0 = num;
+        else if (code === 51) curEntity.a1 = num;
+      }
+    }
+    flushEntity();
+
+    if (polylines.length === 0) {
+      throw new Error('Tidak ditemukan entitas garis (LINE, LWPOLYLINE, POLYLINE, ARC, CIRCLE) pada berkas DXF.');
+    }
+    return polylines;
+  }
+
+  /**
+   * Muat berkas DXF ke kanvas lintasan luring dengan skala milimeter otomatis.
+   */
+  TrackManager.prototype.loadDxf = function(dxfText, lineWidthMm) {
+    var polylines = parseDxfToPolylines(dxfText);
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (var i = 0; i < polylines.length; i++) {
+      var pts = polylines[i].points;
+      for (var j = 0; j < pts.length; j++) {
+        if (pts[j][0] < minX) minX = pts[j][0];
+        if (pts[j][0] > maxX) maxX = pts[j][0];
+        if (pts[j][1] < minY) minY = pts[j][1];
+        if (pts[j][1] > maxY) maxY = pts[j][1];
+      }
+    }
+
+    var spanX = Math.max(1, maxX - minX);
+    var spanY = Math.max(1, maxY - minY);
+    var marginMm = 150;
+    var scale = 1;
+    // Jika ukuran gambar terlalu kecil (<200, misal meter/cm) atau terlalu besar (>6000), skalakan agar muat di ~2200x1400 mm
+    if (Math.max(spanX, spanY) < 200 || Math.max(spanX, spanY) > 6000) {
+      scale = Math.min((2200 - 2 * marginMm) / spanX, (1400 - 2 * marginMm) / spanY);
+    }
+
+    var scaledPolys = [];
+    for (var k = 0; k < polylines.length; k++) {
+      var sPts = polylines[k].points.map(function(pt) {
+        return [
+          marginMm + (pt[0] - minX) * scale,
+          marginMm + (maxY - pt[1]) * scale // balik sumbu Y dari CAD (+atas) ke kanvas (+bawah)
+        ];
+      });
+      scaledPolys.push({ closed: polylines[k].closed, points: sPts });
+    }
+
+    this.trackId = 'custom_dxf';
+    this.widthMm = Math.max(800, Math.ceil(spanX * scale + 2 * marginMm));
+    this.heightMm = Math.max(600, Math.ceil(spanY * scale + 2 * marginMm));
+    this.lineWidthMm = lineWidthMm || 20;
+
+    var wPx = Math.round(this.widthMm * this.pxPerMm);
+    var hPx = Math.round(this.heightMm * this.pxPerMm);
+    var bgColor = this.polarity === 'light_line' ? '#18181b' : '#f8fafc';
+    var lineColor = this.polarity === 'light_line' ? '#f8fafc' : '#111827';
+    var bgRgb = this.polarity === 'light_line' ? [24, 24, 27] : [248, 250, 252];
+    var lineRgb = this.polarity === 'light_line' ? [248, 250, 252] : [17, 24, 39];
+
+    if (typeof document !== 'undefined') {
+      if (!this.canvas) this.canvas = document.createElement('canvas');
+      this.canvas.width = wPx;
+      this.canvas.height = hPx;
+      this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
+      this.ctx.fillStyle = bgColor;
+      this.ctx.fillRect(0, 0, wPx, hPx);
+      this.ctx.strokeStyle = lineColor;
+      this.ctx.lineWidth = this.lineWidthMm * this.pxPerMm;
+      this.ctx.lineCap = 'round';
+      this.ctx.lineJoin = 'round';
+      for (var pIdx = 0; pIdx < scaledPolys.length; pIdx++) {
+        var sp = scaledPolys[pIdx];
+        this.ctx.beginPath();
+        for (var q = 0; q < sp.points.length; q++) {
+          var px = sp.points[q][0] * this.pxPerMm;
+          var py = sp.points[q][1] * this.pxPerMm;
+          if (q === 0) this.ctx.moveTo(px, py);
+          else this.ctx.lineTo(px, py);
+        }
+        if (sp.closed) this.ctx.closePath();
+        this.ctx.stroke();
+      }
+      this.imageData = this.ctx.getImageData(0, 0, wPx, hPx);
+    } else {
+      var buf = createSoftwareBuffer(wPx, hPx, bgRgb);
+      var rPx = (this.lineWidthMm * this.pxPerMm) * 0.5;
+      for (var nIdx = 0; nIdx < scaledPolys.length; nIdx++) {
+        var np = scaledPolys[nIdx];
+        var cnt = np.closed ? np.points.length : np.points.length - 1;
+        for (var sIdx = 0; sIdx < cnt; sIdx++) {
+          var a = np.points[sIdx];
+          var b = np.points[(sIdx + 1) % np.points.length];
+          drawSoftwareThickSegment(buf, a[0] * this.pxPerMm, a[1] * this.pxPerMm, b[0] * this.pxPerMm, b[1] * this.pxPerMm, rPx, lineRgb);
+        }
+      }
+      this.imageData = buf;
+    }
+
+    // Set startPose pada titik tengah segmen pertama DXF
+    var first = scaledPolys[0].points;
+    var mx = (first[0][0] + first[1][0]) * 0.5;
+    var my = (first[0][1] + first[1][1]) * 0.5;
+    var ang = Math.atan2(first[1][1] - first[0][1], first[1][0] - first[0][0]);
+    this.setStartPose(mx, my, ang, true);
+    return {
+      widthMm: this.widthMm,
+      heightMm: this.heightMm,
+      entitiesCount: scaledPolys.length
+    };
+  };
+
+  /**
    * Hitung rata-rata luminans (0.0 = hitam, 1.0 = putih) dalam area bercak lingkaran.
    */
   TrackManager.prototype.sampleLuminanceAt = function(xMm, yMm, radiusMm) {
@@ -495,6 +756,7 @@
   return {
     TRACK_PRESETS: TRACK_PRESETS,
     getTrackWaypoints: getTrackWaypoints,
+    parseDxfToPolylines: parseDxfToPolylines,
     TrackManager: TrackManager
   };
 });

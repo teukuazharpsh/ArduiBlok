@@ -21,6 +21,8 @@
   var isSimModalOpen = false;
   var renderRafId = null;
   var lastUiUpdateMs = 0;
+  var lastRenderTransform = { scale: 1, offsetX: 0, offsetY: 0 };
+  var isDraggingRobot = false;
 
   function isBoardSupportedForSim(cfg) {
     if (!cfg) return false;
@@ -153,6 +155,18 @@
     lastCmds = { left: { duty: 0, dir: 0 }, right: { duty: 0, dir: 0 } };
     lastLapInfo = { lapCount: 0, currentLapMs: 0, lastLapMs: null, bestLapMs: null };
     lastReading = sensorArray.read(trackManager.startPose.xMm, trackManager.startPose.yMm, trackManager.startPose.theta, trackManager, 0);
+    syncPoseInputs();
+  }
+
+  function syncPoseInputs() {
+    if (!trackManager) return;
+    var sp = trackManager.startPose;
+    var elX = document.getElementById('simStartX');
+    var elY = document.getElementById('simStartY');
+    var elT = document.getElementById('simStartTheta');
+    if (elX) elX.value = Math.round(sp.xMm);
+    if (elY) elY.value = Math.round(sp.yMm);
+    if (elT) elT.value = Math.round((sp.theta * 180) / Math.PI);
   }
 
   function setStatusMessage(msg, type) {
@@ -358,6 +372,7 @@
     var scale = Math.min(cw / trackManager.widthMm, ch / trackManager.heightMm) * 0.96;
     var offsetX = (cw - trackManager.widthMm * scale) * 0.5;
     var offsetY = (ch - trackManager.heightMm * scale) * 0.5;
+    lastRenderTransform = { scale: scale, offsetX: offsetX, offsetY: offsetY };
 
     ctx.save();
     ctx.translate(offsetX, offsetY);
@@ -660,13 +675,92 @@
       fileTrack.addEventListener('change', function(e) {
         var f = e.target.files && e.target.files[0];
         if (!f || !trackManager) return;
-        var img = new Image();
-        img.onload = function() {
-          trackManager.loadCustomImage(img, 2200, 1400);
-          resetSimulationWorld();
-          setStatusMessage('Gambar lintasan kustom berhasil dimuat: ' + f.name, 'success');
+        if (f.name.toLowerCase().endsWith('.dxf')) {
+          var reader = new FileReader();
+          reader.onload = function(ev) {
+            try {
+              var info = trackManager.loadDxf(String(ev.target.result || ''));
+              resetSimulationWorld();
+              updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+              setStatusMessage('Lintasan DXF berhasil dimuat: ' + f.name + ' (' + info.entitiesCount + ' entitas, ' + info.widthMm + 'x' + info.heightMm + ' mm).', 'success');
+            } catch (dxfErr) {
+              setStatusMessage('Gagal membaca berkas DXF: ' + dxfErr.message, 'error');
+            }
+          };
+          reader.readAsText(f);
+        } else {
+          var img = new Image();
+          img.onload = function() {
+            trackManager.loadCustomImage(img, 2200, 1400);
+            resetSimulationWorld();
+            updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+            setStatusMessage('Gambar lintasan kustom berhasil dimuat: ' + f.name + ' (2200x1400 mm). Geser robot di kanvas atau atur Posisi Start.', 'success');
+          };
+          img.src = URL.createObjectURL(f);
+        }
+      });
+    }
+
+    // Atur Posisi Start Robot via input atau drag langsung di kanvas
+    var btnApplyPose = document.getElementById('btnSimApplyPose');
+    if (btnApplyPose) {
+      btnApplyPose.addEventListener('click', function() {
+        if (!trackManager || !physics) return;
+        if (simEngine && simEngine.running) simEngine.pause();
+        var xMm = parseFloat(document.getElementById('simStartX').value) || 0;
+        var yMm = parseFloat(document.getElementById('simStartY').value) || 0;
+        var deg = parseFloat(document.getElementById('simStartTheta').value) || 0;
+        trackManager.setStartPose(xMm, yMm, (deg * Math.PI) / 180, true);
+        resetSimulationWorld();
+        updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+      });
+    }
+
+    var trackCanvas = document.getElementById('simTrackCanvas');
+    if (trackCanvas) {
+      var canvasClientToMm = function(clientX, clientY) {
+        var rect = trackCanvas.getBoundingClientRect();
+        var cx = clientX - rect.left;
+        var cy = clientY - rect.top;
+        return {
+          xMm: (cx - lastRenderTransform.offsetX) / (lastRenderTransform.scale || 1),
+          yMm: (cy - lastRenderTransform.offsetY) / (lastRenderTransform.scale || 1)
         };
-        img.src = URL.createObjectURL(f);
+      };
+      var moveRobotToPointer = function(clientX, clientY) {
+        if (!trackManager || !physics || (simEngine && simEngine.running)) return;
+        var pt = canvasClientToMm(clientX, clientY);
+        var curTheta = trackManager.startPose ? trackManager.startPose.theta : 0;
+        trackManager.setStartPose(pt.xMm, pt.yMm, curTheta, true);
+        resetSimulationWorld();
+        updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+      };
+      trackCanvas.addEventListener('mousedown', function(e) {
+        if (simEngine && simEngine.running) return;
+        isDraggingRobot = true;
+        moveRobotToPointer(e.clientX, e.clientY);
+      });
+      window.addEventListener('mousemove', function(e) {
+        if (!isDraggingRobot) return;
+        moveRobotToPointer(e.clientX, e.clientY);
+      });
+      window.addEventListener('mouseup', function() {
+        isDraggingRobot = false;
+      });
+    }
+
+    // Modal Bantuan (? Bantuan)
+    var btnHelp = document.getElementById('btnSimHelp');
+    var btnCloseHelp = document.getElementById('btnCloseSimHelpModal');
+    var helpModal = document.getElementById('simHelpModal');
+    if (btnHelp && helpModal) {
+      btnHelp.addEventListener('click', function() {
+        helpModal.classList.remove('hidden');
+      });
+    }
+    if (btnCloseHelp && helpModal) {
+      btnCloseHelp.addEventListener('click', function() {
+        helpModal.classList.add('hidden');
       });
     }
     if (selPreset) {

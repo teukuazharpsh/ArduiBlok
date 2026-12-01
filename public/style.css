@@ -7118,4 +7118,95 @@ body.mode-text #blocklyDiv {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.sim-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sim-help-btn {
+  font-size: 0.78rem;
+  padding: 4px 10px;
+}
+
+.sim-pose-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+.sim-pose-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sim-pose-bar input {
+  width: 68px;
+  padding: 3px 6px;
+  font-size: 0.76rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+.sim-pose-hint {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+#simTrackCanvas {
+  cursor: grab;
+}
+#simTrackCanvas:active {
+  cursor: grabbing;
+}
+
+.sim-help-modal-content {
+  width: min(680px, 94vw);
+  max-width: 94vw;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 20px;
+  gap: 12px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+}
+
+.sim-help-body {
+  overflow-y: auto;
+  font-size: 0.86rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.sim-help-body h3 {
+  margin: 12px 0 6px;
+  font-size: 0.94rem;
+  color: var(--text-primary);
+}
+.sim-help-body ul,
+.sim-help-body ol {
+  margin: 0 0 8px 18px;
+  padding: 0;
+}
+.sim-help-body li {
+  margin-bottom: 4px;
+}
+.sim-help-body code {
+  background: var(--bg-card);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.8rem;
+}
+
 

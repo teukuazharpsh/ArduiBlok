@@ -2043,7 +2043,10 @@
           <h2>Simulator Robot Line Follower (ATmega328P)</h2>
           <span class="sim-led-badge" id="simTelLed13">D13 OFF</span>
         </div>
-        <button class="modal-close-btn" id="btnCloseSimulatorModal" title="Tutup Simulator">&times;</button>
+        <div class="sim-header-actions">
+          <button class="btn btn-secondary sim-help-btn" id="btnSimHelp" title="Spesifikasi Kanvas &amp; Petunjuk Penggunaan Simulator">? Bantuan</button>
+          <button class="modal-close-btn" id="btnCloseSimulatorModal" title="Tutup Simulator">&times;</button>
+        </div>
       </div>
 
       <div class="sim-toolbar">
@@ -2073,13 +2076,21 @@
           </select>
         </label>
 
-        <label class="btn btn-secondary sim-upload-track-btn" title="Unggah gambar lintasan kustom (PNG/JPG)">
-          Unggah Lintasan
-          <input type="file" id="simTrackUploadInput" accept="image/*" style="display:none;">
+        <label class="btn btn-secondary sim-upload-track-btn" title="Unggah gambar lintasan (PNG/JPG/SVG) atau file CAD (.DXF)">
+          Unggah Track (Gambar/DXF)
+          <input type="file" id="simTrackUploadInput" accept="image/*,.dxf" style="display:none;">
         </label>
 
         <button class="btn btn-secondary" id="btnSimOpenSerialMonitor">Serial Monitor</button>
         <button class="btn btn-secondary" id="btnSimOpenSerialPlotter">Serial Plotter</button>
+      </div>
+
+      <div class="sim-pose-bar">
+        <span class="sim-pose-hint">Posisi Start (atau geser robot langsung di kanvas saat jeda):</span>
+        <label>X (mm): <input type="number" id="simStartX" step="10" value="1100"></label>
+        <label>Y (mm): <input type="number" id="simStartY" step="10" value="1120"></label>
+        <label>Sudut θ (°): <input type="number" id="simStartTheta" step="5" min="-180" max="180" value="0"></label>
+        <button class="btn btn-secondary" id="btnSimApplyPose" title="Terapkan posisi &amp; sudut awal robot serta garis finish">Set Posisi Start</button>
       </div>
 
       <div id="simCompileStatus" class="sim-status-banner hidden"></div>
@@ -2194,6 +2205,40 @@
 
           <button class="btn btn-compile sim-apply-cfg-btn" id="btnSimApplyConfig">Simpan &amp; Terapkan Konfigurasi</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Bantuan & Spesifikasi Simulator -->
+  <div class="modal-overlay hidden" id="simHelpModal">
+    <div class="modal-content sim-help-modal-content">
+      <div class="modal-header sim-modal-header">
+        <h2>Panduan &amp; Spesifikasi Kanvas Simulator</h2>
+        <button class="modal-close-btn" id="btnCloseSimHelpModal" title="Tutup Bantuan">&times;</button>
+      </div>
+      <div class="sim-help-body">
+        <h3>1. Spesifikasi Kanvas &amp; Lintasan (Track)</h3>
+        <ul>
+          <li><strong>Skala Dunia Nyata:</strong> <code>1 px = 1 mm</code> pada kanvas luring default berukuran <strong>2200 × 1400 mm</strong> (rasio <code>11:7</code>).</li>
+          <li><strong>Lebar Garis Standar:</strong> <strong>20 mm</strong> (setara <code>20 px</code> pada gambar resolusi <code>2200×1400</code>).</li>
+          <li><strong>Format Gambar yang Didukung:</strong> <code>PNG</code>, <code>JPG/JPEG</code>, <code>SVG</code>, <code>WebP</code>, dan <code>BMP</code>. Gunakan warna garis hitam pekat di atas latar putih polos (atau sebaliknya jika memilih polaritas <em>Garis Terang</em>).</li>
+          <li><strong>Format CAD <code>.DXF</code> (ASCII):</strong> Mendukung entitas <code>LINE</code>, <code>LWPOLYLINE</code>, <code>POLYLINE</code>, <code>ARC</code>, dan <code>CIRCLE</code>. Ukuran otomatis disesuaikan ke skala milimeter kanvas dan garis finish otomatis diletakkan pada segmen pertama.</li>
+        </ul>
+
+        <h3>2. Mengatur Posisi Awal Robot di Track</h3>
+        <ul>
+          <li><strong>Geser Langsung di Kanvas:</strong> Saat simulasi dijeda/belum berjalan, klik dan seret (<em>drag</em>) robot di kanvas ke titik awal yang diinginkan.</li>
+          <li><strong>Input Presisi:</strong> Gunakan bar <strong>Posisi Start</strong> (<code>X</code>, <code>Y</code> dalam mm, dan <code>Sudut θ°</code> dalam derajat, mis. <code>0°</code> ke kanan, <code>90°</code> ke bawah, <code>-90°</code> ke atas, <code>180°</code> ke kiri), lalu klik <strong>Set Posisi Start</strong>. Garis finish otomatis ikut berpindah ke posisi start tersebut.</li>
+        </ul>
+
+        <h3>3. Langkah Menggunakan Simulator</h3>
+        <ol>
+          <li>Pilih papan <strong>Arduino Uno</strong> atau <strong>Arduino Nano (ATmega328P)</strong>.</li>
+          <li>Susun blok dari kategori <strong>Line Follower</strong> (otomatis mengisi pin via <code>@ARDUIBLOK_ROBOT</code>) atau tulis kode C++ di Mode Teks.</li>
+          <li>Klik <strong>Simulasi</strong> ➔ sesuaikan driver (<code>L298N</code>, <code>TB6612</code>, <code>DRV8833</code>, <code>PWM+DIR</code>, atau <code>AFMotor/74HC595</code>), parameter motor/fisika, dan sensor jika perlu.</li>
+          <li>Klik <strong>Compile &amp; Jalankan</strong> untuk mengkompilasi lewat <code>/compile</code> dan menjalankan firmware di emulator <code>avr8js</code>.</li>
+          <li>Pantau nilai sensor, PWM motor, waktu lap, dan buka <strong>Serial Monitor / Plotter</strong> bila sketsa memakai <code>Serial.print</code>.</li>
+        </ol>
       </div>
     </div>
   </div>
