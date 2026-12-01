@@ -6913,12 +6913,10 @@ body.mode-text #blocklyDiv {
   background: var(--bg-primary);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  overflow: hidden;
+  overflow: auto;
 }
 
 #simTrackCanvas {
-  width: 100%;
-  height: 100%;
   display: block;
 }
 
@@ -7159,6 +7157,18 @@ body.mode-text #blocklyDiv {
 .sim-pose-hint {
   font-weight: 500;
   color: var(--text-muted);
+}
+
+.sim-zoom-group {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sim-zoom-btn {
+  padding: 3px 8px;
+  font-size: 0.75rem;
+  min-width: 28px;
 }
 
 #simTrackCanvas {

@@ -23,6 +23,7 @@
   var lastUiUpdateMs = 0;
   var lastRenderTransform = { scale: 1, offsetX: 0, offsetY: 0 };
   var isDraggingRobot = false;
+  var canvasZoom = 1.0;
 
   function isBoardSupportedForSim(cfg) {
     if (!cfg) return false;
@@ -357,19 +358,30 @@
     var parent = canvas.parentElement;
     if (!parent) return;
 
-    var rect = parent.getBoundingClientRect();
-    if (rect.width > 10 && rect.height > 10) {
-      if (canvas.width !== Math.floor(rect.width) || canvas.height !== Math.floor(rect.height)) {
-        canvas.width = Math.floor(rect.width);
-        canvas.height = Math.floor(rect.height);
-      }
+    var vw = Math.max(100, Math.floor(parent.clientWidth));
+    var vh = Math.max(100, Math.floor(parent.clientHeight));
+
+    var baseScale = Math.min(vw / trackManager.widthMm, vh / trackManager.heightMm) * 0.96;
+    var scale = baseScale * canvasZoom;
+
+    var targetW = canvasZoom > 1.0
+      ? Math.max(vw, Math.ceil(trackManager.widthMm * scale + 32))
+      : vw;
+    var targetH = canvasZoom > 1.0
+      ? Math.max(vh, Math.ceil(trackManager.heightMm * scale + 32))
+      : vh;
+
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+      canvas.style.width = targetW + 'px';
+      canvas.style.height = targetH + 'px';
     }
 
     var cw = canvas.width;
     var ch = canvas.height;
     ctx.clearRect(0, 0, cw, ch);
 
-    var scale = Math.min(cw / trackManager.widthMm, ch / trackManager.heightMm) * 0.96;
     var offsetX = (cw - trackManager.widthMm * scale) * 0.5;
     var offsetY = (ch - trackManager.heightMm * scale) * 0.5;
     lastRenderTransform = { scale: scale, offsetX: offsetX, offsetY: offsetY };
@@ -691,10 +703,10 @@
         } else {
           var img = new Image();
           img.onload = function() {
-            trackManager.loadCustomImage(img, 2200, 1400);
+            var info = trackManager.loadCustomImage(img);
             resetSimulationWorld();
             updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
-            setStatusMessage('Gambar lintasan kustom berhasil dimuat: ' + f.name + ' (2200x1400 mm). Geser robot di kanvas atau atur Posisi Start.', 'success');
+            setStatusMessage('Gambar lintasan kustom berhasil dimuat: ' + f.name + ' (' + info.widthMm + 'x' + info.heightMm + ' mm, asli ' + info.naturalWidth + 'x' + info.naturalHeight + ' px). Geser robot di kanvas atau atur Posisi Start.', 'success');
           };
           img.src = URL.createObjectURL(f);
         }
@@ -747,6 +759,28 @@
       window.addEventListener('mouseup', function() {
         isDraggingRobot = false;
       });
+    }
+
+    // Kontrol Zoom Kanvas (In / Out / Fit) + Ctrl+Wheel
+    function setCanvasZoom(nextZoom) {
+      canvasZoom = Math.max(0.5, Math.min(4.0, Math.round(nextZoom * 100) / 100));
+      var lbl = document.getElementById('simZoomLabel');
+      if (lbl) lbl.textContent = Math.round(canvasZoom * 100) + '%';
+    }
+    var btnZoomIn = document.getElementById('btnSimZoomIn');
+    var btnZoomOut = document.getElementById('btnSimZoomOut');
+    var btnZoomFit = document.getElementById('btnSimZoomFit');
+    if (btnZoomIn) btnZoomIn.addEventListener('click', function() { setCanvasZoom(canvasZoom + 0.25); });
+    if (btnZoomOut) btnZoomOut.addEventListener('click', function() { setCanvasZoom(canvasZoom - 0.25); });
+    if (btnZoomFit) btnZoomFit.addEventListener('click', function() { setCanvasZoom(1.0); });
+
+    if (trackCanvas && trackCanvas.parentElement) {
+      trackCanvas.parentElement.addEventListener('wheel', function(e) {
+        if (e.ctrlKey) {
+          e.preventDefault();
+          setCanvasZoom(canvasZoom + (e.deltaY < 0 ? 0.2 : -0.2));
+        }
+      }, { passive: false });
     }
 
     // Modal Bantuan (? Bantuan)

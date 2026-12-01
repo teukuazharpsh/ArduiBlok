@@ -2086,11 +2086,16 @@
       </div>
 
       <div class="sim-pose-bar">
-        <span class="sim-pose-hint">Posisi Start (atau geser robot langsung di kanvas saat jeda):</span>
+        <span class="sim-pose-hint">Posisi Start (atau geser robot di kanvas saat jeda):</span>
         <label>X (mm): <input type="number" id="simStartX" step="10" value="1100"></label>
         <label>Y (mm): <input type="number" id="simStartY" step="10" value="1120"></label>
         <label>Sudut θ (°): <input type="number" id="simStartTheta" step="5" min="-180" max="180" value="0"></label>
         <button class="btn btn-secondary" id="btnSimApplyPose" title="Terapkan posisi &amp; sudut awal robot serta garis finish">Set Posisi Start</button>
+        <div class="sim-zoom-group" title="Perbesar / perkecil kanvas (atau Ctrl + Scroll)">
+          <button class="btn btn-secondary sim-zoom-btn" id="btnSimZoomOut">-</button>
+          <button class="btn btn-secondary sim-zoom-btn" id="btnSimZoomFit">Fit (<span id="simZoomLabel">100%</span>)</button>
+          <button class="btn btn-secondary sim-zoom-btn" id="btnSimZoomIn">+</button>
+        </div>
       </div>
 
       <div id="simCompileStatus" class="sim-status-banner hidden"></div>

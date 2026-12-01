@@ -361,12 +361,30 @@
   };
 
   /**
-   * Muat gambar lintasan kustom (HTMLImageElement / Canvas / ImageData).
+   * Muat gambar lintasan kustom (HTMLImageElement / Canvas / ImageData)
+   * dengan mempertahankan rasio aspek asli agar tidak gepeng.
    */
   TrackManager.prototype.loadCustomImage = function(imgOrCanvas, widthMm, heightMm) {
     this.trackId = 'custom';
-    this.widthMm = widthMm || 2200;
-    this.heightMm = heightMm || 1400;
+    var natW = imgOrCanvas.naturalWidth || imgOrCanvas.videoWidth || imgOrCanvas.width || 2200;
+    var natH = imgOrCanvas.naturalHeight || imgOrCanvas.videoHeight || imgOrCanvas.height || 1400;
+
+    if (widthMm && heightMm) {
+      this.widthMm = widthMm;
+      this.heightMm = heightMm;
+    } else {
+      // Pertahankan rasio aspek asli; jika terlalu kecil (<600px) atau terlalu besar (>4500px), skalakan proporsional ke sisi terpanjang 2400 mm
+      var maxSide = Math.max(natW, natH);
+      if (maxSide >= 600 && maxSide <= 4500) {
+        this.widthMm = Math.round(natW);
+        this.heightMm = Math.round(natH);
+      } else {
+        var scale = 2400 / Math.max(1, maxSide);
+        this.widthMm = Math.max(200, Math.round(natW * scale));
+        this.heightMm = Math.max(200, Math.round(natH * scale));
+      }
+    }
+
     var wPx = Math.round(this.widthMm * this.pxPerMm);
     var hPx = Math.round(this.heightMm * this.pxPerMm);
 
@@ -381,6 +399,7 @@
       this.imageData = this.ctx.getImageData(0, 0, wPx, hPx);
     }
     this.resetLapState(0);
+    return { widthMm: this.widthMm, heightMm: this.heightMm, naturalWidth: natW, naturalHeight: natH };
   };
 
   /**
@@ -581,8 +600,8 @@
     }
 
     this.trackId = 'custom_dxf';
-    this.widthMm = Math.max(800, Math.ceil(spanX * scale + 2 * marginMm));
-    this.heightMm = Math.max(600, Math.ceil(spanY * scale + 2 * marginMm));
+    this.widthMm = Math.max(400, Math.ceil(spanX * scale + 2 * marginMm));
+    this.heightMm = Math.max(400, Math.ceil(spanY * scale + 2 * marginMm));
     this.lineWidthMm = lineWidthMm || 20;
 
     var wPx = Math.round(this.widthMm * this.pxPerMm);
