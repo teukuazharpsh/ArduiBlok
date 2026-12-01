@@ -1603,6 +1603,17 @@
         </svg>
         <span class="btn-text">Compile</span>
       </button>
+
+      <!-- Tombol Simulasi Line Follower (ATmega328P: Uno & Nano) -->
+      <button class="btn btn-simulate" id="btnOpenSimulator" title="Buka Simulator Line Follower (Arduino Uno &amp; Nano ATmega328P)">
+        <svg class="svg-icon" viewBox="0 0 24 24" style="stroke:currentColor; fill:none; stroke-width:2;">
+          <rect x="3" y="6" width="18" height="12" rx="3"></rect>
+          <circle cx="8" cy="18" r="2"></circle>
+          <circle cx="16" cy="18" r="2"></circle>
+          <path d="M7 10h10"></path>
+        </svg>
+        <span class="btn-text">Simulasi</span>
+      </button>
     </header>
 
     <!-- Main Content -->
@@ -1794,6 +1805,41 @@
         <field name="MOTOR_NUM">1</field>
         <field name="COMMAND">FORWARD</field>
         <field name="SPEED">255</field>
+      </block>
+    </category>
+
+    <!-- Category: Line Follower -->
+    <category name="Line Follower" data-board="uno,nano,mega,promini,leonardo" colour="290">
+      <block type="lf_setup_pins">
+        <field name="DRIVER">L298N</field>
+        <field name="SENSOR_MODE">analog</field>
+        <field name="SENSOR_PINS">A0,A1,A2,A3,A4</field>
+        <field name="L_PWM">5</field>
+        <field name="L_IN1">7</field>
+        <field name="L_IN2">8</field>
+        <field name="R_PWM">6</field>
+        <field name="R_IN1">9</field>
+        <field name="R_IN2">10</field>
+      </block>
+      <block type="lf_read_line_position"></block>
+      <block type="lf_read_sensor">
+        <value name="INDEX">
+          <shadow type="math_number">
+            <field name="NUM">0</field>
+          </shadow>
+        </value>
+      </block>
+      <block type="lf_set_motors">
+        <value name="LEFT_SPEED">
+          <shadow type="math_number">
+            <field name="NUM">150</field>
+          </shadow>
+        </value>
+        <value name="RIGHT_SPEED">
+          <shadow type="math_number">
+            <field name="NUM">150</field>
+          </shadow>
+        </value>
       </block>
     </category>
 
@@ -1989,8 +2035,179 @@
   <script src="code_editor.js"></script>
   <script src="library_manager.js"></script>
   <script src="device_manager.js"></script>
+  <!-- Modal Simulator Line Follower (Fase 5) -->
+  <div class="modal-overlay hidden" id="simulatorModal">
+    <div class="modal-content sim-modal-content">
+      <div class="modal-header sim-modal-header">
+        <div class="sim-header-title">
+          <h2>Simulator Robot Line Follower (ATmega328P)</h2>
+          <span class="sim-led-badge" id="simTelLed13">D13 OFF</span>
+        </div>
+        <button class="modal-close-btn" id="btnCloseSimulatorModal" title="Tutup Simulator">&times;</button>
+      </div>
+
+      <div class="sim-toolbar">
+        <button class="btn btn-compile" id="btnSimCompileLoad" title="Kompilasi kode aktif via /compile lalu muat &amp; jalankan">Compile &amp; Jalankan</button>
+        <button class="btn btn-secondary" id="btnSimRun" disabled>Jalankan</button>
+        <button class="btn btn-secondary" id="btnSimPause" disabled>Jeda</button>
+        <button class="btn btn-secondary" id="btnSimStep" disabled title="Jalankan 10 ms langkah simulasi">Langkah (+10ms)</button>
+        <button class="btn btn-secondary" id="btnSimReset" disabled>Atur Ulang</button>
+
+        <label class="sim-inline-label">Kecepatan:
+          <select id="simSpeedSelect" class="form-select sim-compact-select">
+            <option value="0.25">0.25x</option>
+            <option value="0.5">0.5x</option>
+            <option value="1" selected>1x</option>
+            <option value="2">2x</option>
+            <option value="4">4x</option>
+          </select>
+        </label>
+
+        <label class="sim-inline-label">Lintasan:
+          <select id="simTrackSelect" class="form-select sim-compact-select">
+            <option value="oval">Oval Standar</option>
+            <option value="s_curve">Kurva S</option>
+            <option value="sharp_turns">Tikungan Tajam</option>
+            <option value="intersection">Persimpangan</option>
+            <option value="dashed">Garis Putus-Putus</option>
+          </select>
+        </label>
+
+        <label class="btn btn-secondary sim-upload-track-btn" title="Unggah gambar lintasan kustom (PNG/JPG)">
+          Unggah Lintasan
+          <input type="file" id="simTrackUploadInput" accept="image/*" style="display:none;">
+        </label>
+
+        <button class="btn btn-secondary" id="btnSimOpenSerialMonitor">Serial Monitor</button>
+        <button class="btn btn-secondary" id="btnSimOpenSerialPlotter">Serial Plotter</button>
+      </div>
+
+      <div id="simCompileStatus" class="sim-status-banner hidden"></div>
+
+      <div class="sim-layout">
+        <!-- Kolom Kiri: Kanvas Lintasan & Telemetri -->
+        <div class="sim-main-col">
+          <div class="sim-canvas-wrap">
+            <canvas id="simTrackCanvas"></canvas>
+            <div id="simOffTrackBanner" class="sim-offtrack-badge hidden">⚠ ROBOT KELUAR JALUR</div>
+          </div>
+
+          <div class="sim-telemetry-panel">
+            <div class="sim-telemetry-grid">
+              <div class="sim-tel-item"><span>Waktu Sim</span><strong id="simTelTime">0.00 dtk</strong></div>
+              <div class="sim-tel-item"><span>Faktor Kecepatan</span><strong id="simTelSpeed">0.00x / 1x</strong></div>
+              <div class="sim-tel-item"><span>Pose (mm, °)</span><strong id="simTelPose">X:0 Y:0 θ:0°</strong></div>
+              <div class="sim-tel-item"><span>PWM Kiri</span><strong id="simTelPwmL">■ 0%</strong></div>
+              <div class="sim-tel-item"><span>PWM Kanan</span><strong id="simTelPwmR">■ 0%</strong></div>
+              <div class="sim-tel-item"><span>Lap</span><strong id="simTelLap">0</strong></div>
+              <div class="sim-tel-item sim-tel-wide"><span>Waktu Lap</span><strong id="simTelLapTime">--:--.--</strong></div>
+            </div>
+            <div class="sim-sensors-row" id="simTelSensors"></div>
+          </div>
+        </div>
+
+        <!-- Kolom Kanan: Panel Konfigurasi Robot, Fisika, & Sensor -->
+        <div class="sim-cfg-col">
+          <div class="sim-cfg-tabs">
+            <button class="sim-cfg-tab-btn active" data-sim-tab="simTabDriver">Driver &amp; Pin</button>
+            <button class="sim-cfg-tab-btn" data-sim-tab="simTabPhysics">Fisika &amp; Motor</button>
+            <button class="sim-cfg-tab-btn" data-sim-tab="simTabSensors">Sensor</button>
+          </div>
+
+          <div class="sim-cfg-body">
+            <!-- Tab 1: Driver & Pin -->
+            <div class="sim-cfg-pane" id="simTabDriver">
+              <div class="sim-field"><label>Tipe Driver Motor</label>
+                <select id="simCfgDriver" class="form-select">
+                  <option value="L298N">L298N (EN + IN1/IN2)</option>
+                  <option value="TB6612">TB6612 (PWM + IN1/IN2 + STBY)</option>
+                  <option value="DRV8833">DRV8833 (2 PWM/motor)</option>
+                  <option value="PWM_DIR">PWM + DIR</option>
+                  <option value="AFMOTOR_SHIELD">AFMotor / MotorDriver Shield (74HC595)</option>
+                </select>
+              </div>
+              <div class="sim-field-grid">
+                <div class="sim-field"><label>Kanal AFMotor Kiri</label>
+                  <select id="simCfgLChannel"><option value="1" selected>M1 (Pin 11)</option><option value="2">M2 (Pin 3)</option><option value="3">M3 (Pin 6)</option><option value="4">M4 (Pin 5)</option></select>
+                </div>
+                <div class="sim-field"><label>Kanal AFMotor Kanan</label>
+                  <select id="simCfgRChannel"><option value="1">M1 (Pin 11)</option><option value="2" selected>M2 (Pin 3)</option><option value="3">M3 (Pin 6)</option><option value="4">M4 (Pin 5)</option></select>
+                </div>
+              </div>
+              <div class="sim-field-grid">
+                <div class="sim-field"><label>Kiri PWM/EN</label><input type="number" id="simCfgLPwm" min="0" max="13" value="5"></div>
+                <div class="sim-field"><label>Kiri IN1/DIR</label><input type="number" id="simCfgLIn1" min="0" max="13" value="7"></div>
+                <div class="sim-field"><label>Kiri IN2</label><input type="number" id="simCfgLIn2" min="0" max="13" value="8"></div>
+                <div class="sim-field"><label>Kanan PWM/EN</label><input type="number" id="simCfgRPwm" min="0" max="13" value="6"></div>
+                <div class="sim-field"><label>Kanan IN1/DIR</label><input type="number" id="simCfgRIn1" min="0" max="13" value="9"></div>
+                <div class="sim-field"><label>Kanan IN2</label><input type="number" id="simCfgRIn2" min="0" max="13" value="10"></div>
+              </div>
+              <div class="sim-field"><label>Pin STBY TB6612 (-1 jika VCC)</label><input type="number" id="simCfgStby" min="-1" max="13" value="4"></div>
+              <div class="sim-field"><label>Mode Pembacaan Sensor</label>
+                <select id="simCfgSensorMode" class="form-select">
+                  <option value="analog">Analog (ADC 0–1023)</option>
+                  <option value="digital">Digital (0 / 1)</option>
+                </select>
+              </div>
+              <div class="sim-field"><label>Pin Sensor (urut kiri ke kanan)</label><input type="text" id="simCfgSensorPins" value="A0,A1,A2,A3,A4"></div>
+            </div>
+
+            <!-- Tab 2: Fisika & Motor -->
+            <div class="sim-cfg-pane hidden" id="simTabPhysics">
+              <div class="sim-field"><label>Preset Motor &amp; Rangka</label>
+                <select id="simCfgPreset" class="form-select">
+                  <option value="tt_gearbox">Motor TT Gearbox Kuning (1:48)</option>
+                  <option value="n20_micro">Motor N20 Micro Metal (1:50)</option>
+                  <option value="n20_fast">Motor N20 High-Speed (1:30)</option>
+                </select>
+              </div>
+              <div class="sim-field-grid">
+                <div class="sim-field"><label>Diameter Roda (mm)</label><input type="number" id="simCfgWheelMm" step="1" value="65"></div>
+                <div class="sim-field"><label>Lebar Roda W (mm)</label><input type="number" id="simCfgTrackMm" step="1" value="135"></div>
+                <div class="sim-field"><label>Massa (kg)</label><input type="number" id="simCfgMassKg" step="0.01" value="0.45"></div>
+                <div class="sim-field"><label>Tegangan Baterai (V)</label><input type="number" id="simCfgBattV" step="0.1" value="7.4"></div>
+                <div class="sim-field"><label>R Dalam Baterai (Ω)</label><input type="number" id="simCfgBattR" step="0.05" value="0.25"></div>
+                <div class="sim-field"><label>Drop Driver (V)</label><input type="number" id="simCfgDriverDrop" step="0.1" value="1.4"></div>
+                <div class="sim-field"><label>Koef. Gesek Ban (μ)</label><input type="number" id="simCfgFriction" step="0.05" value="0.75"></div>
+              </div>
+              <label class="sim-checkbox-row"><input type="checkbox" id="simCfgBattSag" checked> Aktifkan sag tegangan baterai</label>
+            </div>
+
+            <!-- Tab 3: Sensor -->
+            <div class="sim-cfg-pane hidden" id="simTabSensors">
+              <div class="sim-field-grid">
+                <div class="sim-field"><label>Jumlah Sensor</label><input type="number" id="simCfgSensorCount" min="1" max="16" value="5"></div>
+                <div class="sim-field"><label>Jarak Antar Sensor (mm)</label><input type="number" id="simCfgSensorSpacing" step="1" value="14"></div>
+                <div class="sim-field"><label>Offset Depan (mm)</label><input type="number" id="simCfgSensorOffset" step="1" value="75"></div>
+                <div class="sim-field"><label>Radius Bercak (mm)</label><input type="number" id="simCfgSensorRadius" step="0.5" value="3"></div>
+                <div class="sim-field"><label>Ambang Digital (0-1023)</label><input type="number" id="simCfgSensorThresh" min="0" max="1023" value="512"></div>
+              </div>
+              <div class="sim-field"><label>Polaritas Garis</label>
+                <select id="simCfgSensorPolarity" class="form-select">
+                  <option value="dark_line">Garis Gelap di Latar Terang</option>
+                  <option value="light_line">Garis Terang di Latar Gelap</option>
+                </select>
+              </div>
+              <label class="sim-checkbox-row"><input type="checkbox" id="simCfgSensorNoise"> Tambahkan derau Gaussian</label>
+            </div>
+          </div>
+
+          <button class="btn btn-compile sim-apply-cfg-btn" id="btnSimApplyConfig">Simpan &amp; Terapkan Konfigurasi</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Native Toolbox Block Search -->
   <script src="toolbox_search.js?v=2.0"></script>
+  <!-- AVR8js Simulator Engine (Fase 1-5) -->
+  <script src="simulator/avr8js_bundle.js"></script>
+  <script src="simulator/sim_engine.js"></script>
+  <script src="simulator/physics.js"></script>
+  <script src="simulator/track.js"></script>
+  <script src="simulator/sensors.js"></script>
+  <script src="simulator/pin_bridge.js"></script>
+  <script src="simulator/sim_ui.js"></script>
 
   <!-- Application Logic -->
   <script>

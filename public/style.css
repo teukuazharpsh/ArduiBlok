@@ -6773,4 +6773,349 @@ body.mode-text #blocklyDiv {
     max-width: 100%;
     border-radius: 16px 16px 0 0;
   }
-}
+}
+
+/* ============================================================
+   Line Follower Simulator UI (Fase 5)
+   ============================================================ */
+.btn-simulate {
+  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+  color: #ffffff;
+  border: 1px solid rgba(2, 132, 199, 0.4);
+  margin-left: 6px;
+}
+.btn-simulate:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.btn-simulate.sim-btn-disabled,
+.btn-simulate:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  filter: grayscale(0.5);
+}
+
+.sim-modal-content {
+  width: min(1240px, 96vw);
+  max-width: 96vw;
+  height: min(860px, 92vh);
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
+  gap: 10px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+}
+
+.sim-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.sim-header-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sim-header-title h2 {
+  font-size: 1rem;
+  margin: 0;
+}
+
+.sim-led-badge {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--text-muted);
+  border: 1px solid var(--border-color);
+}
+.sim-led-badge.led-on {
+  background: rgba(250, 204, 21, 0.2);
+  color: #ca8a04;
+  border-color: #eab308;
+}
+
+.sim-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sim-inline-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.sim-compact-select {
+  width: auto;
+  padding: 4px 8px;
+  font-size: 0.78rem;
+  height: 30px;
+}
+
+.sim-upload-track-btn {
+  cursor: pointer;
+  margin: 0;
+}
+
+.sim-status-banner {
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  font-family: 'JetBrains Mono', monospace;
+}
+.sim-status-banner.status-info {
+  background: var(--status-info-bg);
+  color: var(--status-info);
+  border: 1px solid var(--status-info-border);
+}
+.sim-status-banner.status-ok {
+  background: var(--status-success-bg);
+  color: var(--status-success);
+  border: 1px solid var(--status-success-border);
+}
+.sim-status-banner.status-err {
+  background: var(--status-error-bg);
+  color: var(--status-error);
+  border: 1px solid var(--status-error-border);
+}
+
+.sim-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 330px;
+  gap: 12px;
+}
+
+.sim-main-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.sim-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 260px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+#simTrackCanvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.sim-offtrack-badge {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(220, 38, 38, 0.92);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.8rem;
+  padding: 4px 12px;
+  border-radius: 999px;
+  box-shadow: var(--shadow-md);
+}
+
+.sim-telemetry-panel {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sim-telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sim-tel-item {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  display: flex;
+  flex-direction: column;
+}
+.sim-tel-item span {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+.sim-tel-item strong {
+  font-size: 0.8rem;
+  font-family: 'JetBrains Mono', monospace;
+}
+.sim-tel-item strong.tel-warn {
+  color: #f59e0b;
+}
+.sim-tel-wide {
+  grid-column: span 2;
+}
+
+.sim-sensors-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+}
+
+.sim-sensor-pill {
+  flex: 1;
+  min-width: 38px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.sim-sensor-pill .s-idx {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+}
+.sim-sensor-pill .s-bar {
+  width: 10px;
+  height: 28px;
+  background: var(--bg-card);
+  border-radius: 3px;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.sim-sensor-pill .s-fill {
+  width: 100%;
+  background: var(--accent-primary);
+}
+.sim-sensor-pill .s-val {
+  font-size: 0.68rem;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.sim-cfg-col {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  gap: 8px;
+  min-height: 0;
+}
+
+.sim-cfg-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.sim-cfg-tab-btn {
+  flex: 1;
+  padding: 6px 8px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.sim-cfg-tab-btn.active {
+  background: var(--accent-primary);
+  color: #ffffff;
+  border-color: var(--accent-primary);
+}
+
+.sim-cfg-body {
+  flex: 1;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sim-cfg-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sim-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sim-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.sim-field label {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+.sim-field input,
+.sim-field select {
+  width: 100%;
+  padding: 5px 7px;
+  font-size: 0.78rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.sim-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.sim-apply-cfg-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+@media (max-width: 900px) {
+  .sim-modal-content {
+    width: 100vw;
+    max-width: 100vw;
+    height: 96vh;
+    padding: 10px;
+  }
+  .sim-layout {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .sim-canvas-wrap {
+    min-height: 220px;
+  }
+  .sim-telemetry-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+

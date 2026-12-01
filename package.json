@@ -23,5 +23,9 @@
     "visual-programming",
     "line-follower"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "avr8js": "^0.21.1",
+    "esbuild": "^0.28.2"
+  }
 }

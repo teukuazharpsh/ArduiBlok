@@ -1364,3 +1364,81 @@ if (typeof Blockly !== 'undefined' && Blockly.Extensions && typeof Blockly.Exten
   );
 }
 
+// ── LINE FOLLOWER BLOCKS ───────────────────────────────────
+Blockly.defineBlocksWithJsonArray([
+  {
+    "type": "lf_setup_pins",
+    "message0": "Line Follower setup driver %1 sensor mode %2 pins %3",
+    "args0": [
+      {
+        "type": "field_dropdown",
+        "name": "DRIVER",
+        "options": [
+          ["L298N (EN + IN1/IN2)", "L298N"],
+          ["TB6612 (PWM + IN1/IN2)", "TB6612"],
+          ["DRV8833 (2 PWM/motor)", "DRV8833"],
+          ["PWM + DIR", "PWM_DIR"]
+        ]
+      },
+      {
+        "type": "field_dropdown",
+        "name": "SENSOR_MODE",
+        "options": [
+          ["Analog (0-1023)", "analog"],
+          ["Digital (0/1)", "digital"]
+        ]
+      },
+      { "type": "field_input", "name": "SENSOR_PINS", "text": "A0,A1,A2,A3,A4" }
+    ],
+    "message1": "Motor Kiri PWM/EN %1 IN1/DIR %2 IN2 %3 | Kanan PWM/EN %4 IN1/DIR %5 IN2 %6",
+    "args1": [
+      { "type": "field_number", "name": "L_PWM", "value": 5, "min": 0, "max": 13 },
+      { "type": "field_number", "name": "L_IN1", "value": 7, "min": 0, "max": 13 },
+      { "type": "field_number", "name": "L_IN2", "value": 8, "min": 0, "max": 13 },
+      { "type": "field_number", "name": "R_PWM", "value": 6, "min": 0, "max": 13 },
+      { "type": "field_number", "name": "R_IN1", "value": 9, "min": 0, "max": 13 },
+      { "type": "field_number", "name": "R_IN2", "value": 10, "min": 0, "max": 13 }
+    ],
+    "previousStatement": null,
+    "nextStatement": null,
+    "colour": 290,
+    "tooltip": "Konfigurasi driver motor dan pin sensor Line Follower. Generator akan menyisipkan metadata @ARDUIBLOK_ROBOT untuk simulator.",
+    "helpUrl": ""
+  },
+  {
+    "type": "lf_read_sensor",
+    "message0": "baca sensor garis ke- %1",
+    "args0": [
+      { "type": "input_value", "name": "INDEX", "check": ["int", "Number"] }
+    ],
+    "inputsInline": true,
+    "output": "Number",
+    "colour": 290,
+    "tooltip": "Membaca nilai sensor garis berdasarkan indeks (0 sampai jumlah sensor - 1).",
+    "helpUrl": ""
+  },
+  {
+    "type": "lf_read_line_position",
+    "message0": "posisi garis (error berbobot, tengah = 0)",
+    "output": "Number",
+    "colour": 290,
+    "tooltip": "Menghitung posisi garis (-2000 kiri .. 0 tengah .. +2000 kanan) dari larik sensor untuk kontrol PID.",
+    "helpUrl": ""
+  },
+  {
+    "type": "lf_set_motors",
+    "message0": "atur kecepatan motor Kiri %1 Kanan %2 (-255..255)",
+    "args0": [
+      { "type": "input_value", "name": "LEFT_SPEED", "check": ["int", "Number"] },
+      { "type": "input_value", "name": "RIGHT_SPEED", "check": ["int", "Number"] }
+    ],
+    "inputsInline": true,
+    "previousStatement": null,
+    "nextStatement": null,
+    "colour": 290,
+    "tooltip": "Menggerakkan motor kiri dan kanan (-255 mundur penuh .. 0 berhenti .. 255 maju penuh).",
+    "helpUrl": ""
+  }
+]);
+
+

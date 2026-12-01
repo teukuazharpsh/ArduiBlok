@@ -13,6 +13,7 @@
   var writer = null;
   var keepReading = false;
   var isPausedForUpload = false;
+  var virtualSerialSendHandler = null;
 
   // DOM elements
   var elPortDot = null;
@@ -367,16 +368,26 @@
   }
 
   async function sendSerialText(text) {
-    if (!isConnected || !currentPort || !currentPort.writable) {
-      alert('Port serial belum terhubung. Hubungkan port terlebih dahulu.');
-      return;
-    }
-
     var lineEnding = elSelectLineEnding ? elSelectLineEnding.value : 'nl';
     var payload = text;
     if (lineEnding === 'nl') payload += '\n';
     else if (lineEnding === 'cr') payload += '\r';
     else if (lineEnding === 'both') payload += '\r\n';
+
+    if ((!isConnected || !currentPort || !currentPort.writable) && typeof virtualSerialSendHandler === 'function') {
+      try {
+        virtualSerialSendHandler(payload);
+        appendTerminal('>> ' + payload);
+      } catch (err) {
+        appendTerminal('Gagal mengirim data serial virtual: ' + err.message + '\n', true);
+      }
+      return;
+    }
+
+    if (!isConnected || !currentPort || !currentPort.writable) {
+      alert('Port serial belum terhubung. Hubungkan port terlebih dahulu.');
+      return;
+    }
 
     var encoder = new TextEncoder();
     var data = encoder.encode(payload);
@@ -765,7 +776,10 @@
     resumeAfterUpload: resumeAfterUpload,
     openSerialModal: openSerialModal,
     closeSerialModal: closeSerialModal,
-    appendTerminal: appendTerminal
+    appendTerminal: appendTerminal,
+    setVirtualHandler: function(fn) {
+      virtualSerialSendHandler = (typeof fn === 'function') ? fn : null;
+    }
   };
 
 })(typeof window !== 'undefined' ? window : this);
