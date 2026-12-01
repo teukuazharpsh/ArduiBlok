@@ -242,6 +242,11 @@
       simEngine.loadBase64Hex(result.hex);
       resetSimulationWorld();
 
+      var selSpeed = document.getElementById('simSpeedSelect');
+      if (selSpeed) {
+        simEngine.setSpeed(parseFloat(selSpeed.value) || 1);
+      }
+
       if (root.ArduiBlokSerial && typeof root.ArduiBlokSerial.setVirtualHandler === 'function') {
         root.ArduiBlokSerial.setVirtualHandler(function(payload) {
           if (simEngine) simEngine.sendSerial(payload);

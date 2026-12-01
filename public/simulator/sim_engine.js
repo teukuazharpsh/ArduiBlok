@@ -383,7 +383,8 @@
 
       var chunksWanted = Math.floor(self._simDebtMs);
       var chunksExecuted = 0;
-      var frameBudgetMs = 12; // Maksimal 12 ms waktu eksekusi per frame agar UI tetap responsif
+      // Beri budget waktu lebih besar saat target kecepatan > 1x agar 2x/4x tidak terpotong di ~1x
+      var frameBudgetMs = self.speedFactor > 1 ? Math.min(45, 14 * self.speedFactor) : 14;
       var execStart = (typeof performance !== 'undefined' && performance.now)
         ? performance.now()
         : Date.now();
