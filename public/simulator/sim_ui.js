@@ -24,6 +24,7 @@
   var lastRenderTransform = { scale: 1, offsetX: 0, offsetY: 0 };
   var isDraggingRobot = false;
   var canvasZoom = 1.0;
+  var lastFitBox = null;
 
   function isBoardSupportedForSim(cfg) {
     if (!cfg) return false;
@@ -363,30 +364,48 @@
     var parent = canvas.parentElement;
     if (!parent) return;
 
-    var vw = Math.max(100, Math.floor(parent.clientWidth));
-    var vh = Math.max(100, Math.floor(parent.clientHeight));
-
-    var baseScale = Math.min(vw / trackManager.widthMm, vh / trackManager.heightMm) * 0.96;
-    var scale = baseScale * canvasZoom;
-
-    var targetW = canvasZoom > 1.0
-      ? Math.max(vw, Math.ceil(trackManager.widthMm * scale + 32))
-      : vw;
-    var targetH = canvasZoom > 1.0
-      ? Math.max(vh, Math.ceil(trackManager.heightMm * scale + 32))
-      : vh;
-
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
-      canvas.style.width = targetW + 'px';
-      canvas.style.height = targetH + 'px';
+    var targetW, targetH, vw, vh;
+    if (canvasZoom <= 1.0) {
+      if (parent.style.overflow !== 'hidden') parent.style.overflow = 'hidden';
+      vw = Math.max(100, Math.floor(parent.clientWidth));
+      vh = Math.max(100, Math.floor(parent.clientHeight));
+      lastFitBox = { vw: vw, vh: vh };
+      targetW = vw;
+      targetH = vh;
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      if (canvas.style.width !== '100%' || canvas.style.height !== '100%') {
+        canvas.style.width = '100%';
+        canvas.style.height = '100%';
+      }
+    } else {
+      if (parent.style.overflow !== 'auto') parent.style.overflow = 'auto';
+      vw = (lastFitBox && lastFitBox.vw) || Math.max(100, Math.floor(parent.clientWidth));
+      vh = (lastFitBox && lastFitBox.vh) || Math.max(100, Math.floor(parent.clientHeight));
+      var fitScale = Math.min(vw / trackManager.widthMm, vh / trackManager.heightMm) * 0.94;
+      var zoomedScale = fitScale * canvasZoom;
+      targetW = Math.max(vw, Math.ceil(trackManager.widthMm * zoomedScale + 24));
+      targetH = Math.max(vh, Math.ceil(trackManager.heightMm * zoomedScale + 24));
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      var pxW = targetW + 'px';
+      var pxH = targetH + 'px';
+      if (canvas.style.width !== pxW || canvas.style.height !== pxH) {
+        canvas.style.width = pxW;
+        canvas.style.height = pxH;
+      }
     }
 
     var cw = canvas.width;
     var ch = canvas.height;
     ctx.clearRect(0, 0, cw, ch);
 
+    var baseScale = Math.min(vw / trackManager.widthMm, vh / trackManager.heightMm) * 0.94;
+    var scale = baseScale * canvasZoom;
     var offsetX = (cw - trackManager.widthMm * scale) * 0.5;
     var offsetY = (ch - trackManager.heightMm * scale) * 0.5;
     lastRenderTransform = { scale: scale, offsetX: offsetX, offsetY: offsetY };
@@ -752,6 +771,15 @@
         resetSimulationWorld();
         updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
       };
+      var isNearRobot = function(clientX, clientY) {
+        if (!physics) return true;
+        var pt = canvasClientToMm(clientX, clientY);
+        var st = physics.getState();
+        var dist = Math.hypot(pt.xMm - st.xMm, pt.yMm - st.yMm);
+        return dist <= 140; // radius sentuh ~140 mm di sekitar robot
+      };
+
+      // Mouse drag (desktop)
       trackCanvas.addEventListener('mousedown', function(e) {
         if (simEngine && simEngine.running) return;
         isDraggingRobot = true;
@@ -762,6 +790,29 @@
         moveRobotToPointer(e.clientX, e.clientY);
       });
       window.addEventListener('mouseup', function() {
+        isDraggingRobot = false;
+      });
+
+      // Touch drag (mobile): sentuh di dekat robot untuk geser robot, sentuh di area lain untuk scroll kanvas
+      trackCanvas.addEventListener('touchstart', function(e) {
+        if (simEngine && simEngine.running) return;
+        if (!e.touches || e.touches.length !== 1) return;
+        var t = e.touches[0];
+        if (canvasZoom <= 1.0 || isNearRobot(t.clientX, t.clientY)) {
+          isDraggingRobot = true;
+          e.preventDefault();
+          moveRobotToPointer(t.clientX, t.clientY);
+        }
+      }, { passive: false });
+      trackCanvas.addEventListener('touchmove', function(e) {
+        if (!isDraggingRobot || !e.touches || e.touches.length !== 1) return;
+        e.preventDefault();
+        moveRobotToPointer(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: false });
+      window.addEventListener('touchend', function() {
+        isDraggingRobot = false;
+      });
+      window.addEventListener('touchcancel', function() {
         isDraggingRobot = false;
       });
     }
@@ -800,6 +851,23 @@
     if (btnCloseHelp && helpModal) {
       btnCloseHelp.addEventListener('click', function() {
         helpModal.classList.add('hidden');
+      });
+    }
+
+    // Toggle Panel Konfigurasi (Drawer Mengambang di Mobile / Side Panel di Desktop)
+    var btnToggleCfg = document.getElementById('btnSimToggleConfig');
+    var btnCloseCfg = document.getElementById('btnSimCloseConfig');
+    var cfgPanel = document.getElementById('simCfgPanel');
+    if (btnToggleCfg && cfgPanel) {
+      btnToggleCfg.addEventListener('click', function() {
+        cfgPanel.classList.toggle('sim-cfg-open');
+        cfgPanel.classList.toggle('sim-cfg-collapsed');
+      });
+    }
+    if (btnCloseCfg && cfgPanel) {
+      btnCloseCfg.addEventListener('click', function() {
+        cfgPanel.classList.remove('sim-cfg-open');
+        cfgPanel.classList.add('sim-cfg-collapsed');
       });
     }
     if (selPreset) {
