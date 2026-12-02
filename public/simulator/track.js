@@ -221,12 +221,15 @@
     this.lineWidthMm = 20;
     this.startPose = { xMm: 1100, yMm: 1120, theta: 0 };
     this.finishLine = { xMm: 1100, yMm: 1120, halfLengthMm: 65, nx: 1, ny: 0 };
+    this.finishPoint = { xMm: 1100, yMm: 1120, radiusMm: 60 };
 
     // State lap & finish
     this.lapCount = 0;
     this.currentLapStartMs = 0;
     this.lastLapMs = null;
     this.bestLapMs = null;
+    this.finished = false;
+    this.finishTimeMs = null;
     this._prevSide = null;
     this._leftFinishArea = false;
     this._lastCrossMs = -10000;
@@ -261,6 +264,11 @@
       halfLengthMm: preset.finishLine.halfLengthMm,
       nx: preset.finishLine.nx,
       ny: preset.finishLine.ny
+    };
+    this.finishPoint = {
+      xMm: preset.finishLine.xMm,
+      yMm: preset.finishLine.yMm,
+      radiusMm: 60
     };
 
     var geom = getTrackWaypoints(this.trackId);
@@ -398,12 +406,29 @@
       this.ctx.drawImage(imgOrCanvas, 0, 0, wPx, hPx);
       this.imageData = this.ctx.getImageData(0, 0, wPx, hPx);
     }
+    this.startPose = {
+      xMm: Math.round(this.widthMm * 0.15),
+      yMm: Math.round(this.heightMm * 0.5),
+      theta: 0
+    };
+    this.finishPoint = {
+      xMm: Math.round(this.widthMm * 0.85),
+      yMm: Math.round(this.heightMm * 0.5),
+      radiusMm: 60
+    };
+    this.finishLine = {
+      xMm: this.finishPoint.xMm,
+      yMm: this.finishPoint.yMm,
+      halfLengthMm: 65,
+      nx: 1,
+      ny: 0
+    };
     this.resetLapState(0);
     return { widthMm: this.widthMm, heightMm: this.heightMm, naturalWidth: natW, naturalHeight: natH };
   };
 
   /**
-   * Atur posisi start (dan opsional garis finish) secara manual pada lintasan.
+   * Atur posisi start secara manual pada lintasan (independen dari titik finish).
    */
   TrackManager.prototype.setStartPose = function(xMm, yMm, thetaRad, updateFinish) {
     this.startPose = {
@@ -411,7 +436,7 @@
       yMm: Math.max(20, Math.min(this.heightMm - 20, Number(yMm) || 0)),
       theta: Number(thetaRad) || 0
     };
-    if (updateFinish !== false) {
+    if (updateFinish === true) {
       this.finishLine = {
         xMm: this.startPose.xMm,
         yMm: this.startPose.yMm,
@@ -419,7 +444,32 @@
         nx: Math.cos(this.startPose.theta),
         ny: Math.sin(this.startPose.theta)
       };
+      this.finishPoint = {
+        xMm: this.startPose.xMm,
+        yMm: this.startPose.yMm,
+        radiusMm: this.finishPoint ? this.finishPoint.radiusMm : 60
+      };
     }
+    this.resetLapState(0);
+  };
+
+  /**
+   * Atur titik/penanda Finish secara manual pada lintasan.
+   */
+  TrackManager.prototype.setFinishPoint = function(xMm, yMm, radiusMm) {
+    var rad = Math.max(20, Math.min(200, Number(radiusMm) || (this.finishPoint ? this.finishPoint.radiusMm : 60)));
+    this.finishPoint = {
+      xMm: Math.max(20, Math.min(this.widthMm - 20, Number(xMm) || 0)),
+      yMm: Math.max(20, Math.min(this.heightMm - 20, Number(yMm) || 0)),
+      radiusMm: rad
+    };
+    this.finishLine = {
+      xMm: this.finishPoint.xMm,
+      yMm: this.finishPoint.yMm,
+      halfLengthMm: Math.max(40, rad),
+      nx: Math.cos(this.startPose.theta || 0),
+      ny: Math.sin(this.startPose.theta || 0)
+    };
     this.resetLapState(0);
   };
 
@@ -718,48 +768,74 @@
     this.currentLapStartMs = simTimeMs || 0;
     this.lastLapMs = null;
     this.bestLapMs = null;
+    this.finished = false;
+    this.finishTimeMs = null;
     this._prevSide = null;
     this._leftFinishArea = false;
     this._lastCrossMs = -10000;
   };
 
   /**
-   * Periksa apakah robot melewati garis finish searah lintasan.
+   * Periksa apakah robot mencapai titik Finish (point-to-point) atau melewati garis finish (closed-loop).
    */
   TrackManager.prototype.updateLap = function(xMm, yMm, simTimeMs) {
-    var fl = this.finishLine;
-    if (!fl) return this.getLapInfo(simTimeMs);
-
-    var dx = xMm - fl.xMm;
-    var dy = yMm - fl.yMm;
-    var signedDist = dx * fl.nx + dy * fl.ny;
-    var perpDist = Math.abs(-dx * fl.ny + dy * fl.nx);
-
-    if (Math.abs(signedDist) > 120) {
-      this._leftFinishArea = true;
-    }
+    var fp = this.finishPoint || { xMm: this.finishLine.xMm, yMm: this.finishLine.yMm, radiusMm: 60 };
+    var startToFinishDist = Math.hypot(fp.xMm - this.startPose.xMm, fp.yMm - this.startPose.yMm);
+    var isPointToPoint = startToFinishDist > (fp.radiusMm + 40);
+    var distToFinish = Math.hypot(xMm - fp.xMm, yMm - fp.yMm);
 
     var crossed = false;
-    if (this._prevSide !== null && this._prevSide < 0 && signedDist >= 0) {
-      if (perpDist <= fl.halfLengthMm && this._leftFinishArea && (simTimeMs - this._lastCrossMs > 1500)) {
-        crossed = true;
-        this._lastCrossMs = simTimeMs;
-        this._leftFinishArea = false;
+
+    if (isPointToPoint) {
+      // Mode Start -> Finish terpisah: catat waktu tempuh tepat saat robot masuk zona Finish
+      if (!this.finished && distToFinish <= fp.radiusMm && simTimeMs > 50) {
+        this.finished = true;
+        this.finishTimeMs = simTimeMs - this.currentLapStartMs;
         this.lapCount += 1;
-        var lapTime = simTimeMs - this.currentLapStartMs;
-        if (lapTime > 0) {
-          this.lastLapMs = lapTime;
-          if (this.bestLapMs === null || lapTime < this.bestLapMs) {
-            this.bestLapMs = lapTime;
+        this.lastLapMs = this.finishTimeMs;
+        if (this.bestLapMs === null || this.finishTimeMs < this.bestLapMs) {
+          this.bestLapMs = this.finishTimeMs;
+        }
+        crossed = true;
+      }
+    } else {
+      // Mode lintasan tertutup (Start == Finish): harus menjauh lalu kembali melewati garis/zona Finish
+      var fl = this.finishLine;
+      if (fl) {
+        var dx = xMm - fl.xMm;
+        var dy = yMm - fl.yMm;
+        var signedDist = dx * fl.nx + dy * fl.ny;
+        var perpDist = Math.abs(-dx * fl.ny + dy * fl.nx);
+
+        if (Math.abs(signedDist) > 120 && distToFinish > 120) {
+          this._leftFinishArea = true;
+        }
+
+        if (this._prevSide !== null && this._prevSide < 0 && signedDist >= 0) {
+          if (perpDist <= fl.halfLengthMm && this._leftFinishArea && (simTimeMs - this._lastCrossMs > 1500)) {
+            crossed = true;
+            this._lastCrossMs = simTimeMs;
+            this._leftFinishArea = false;
+            this.lapCount += 1;
+            var lapTime = simTimeMs - this.currentLapStartMs;
+            if (lapTime > 0) {
+              this.finished = true;
+              this.finishTimeMs = lapTime;
+              this.lastLapMs = lapTime;
+              if (this.bestLapMs === null || lapTime < this.bestLapMs) {
+                this.bestLapMs = lapTime;
+              }
+            }
+            this.currentLapStartMs = simTimeMs;
           }
         }
-        this.currentLapStartMs = simTimeMs;
+        this._prevSide = signedDist;
       }
     }
 
-    this._prevSide = signedDist;
     var info = this.getLapInfo(simTimeMs);
     info.justCompletedLap = crossed;
+    info.isPointToPoint = isPointToPoint;
     return info;
   };
 
@@ -768,7 +844,9 @@
       lapCount: this.lapCount,
       currentLapMs: Math.max(0, (simTimeMs || 0) - this.currentLapStartMs),
       lastLapMs: this.lastLapMs,
-      bestLapMs: this.bestLapMs
+      bestLapMs: this.bestLapMs,
+      finished: this.finished,
+      finishTimeMs: this.finishTimeMs
     };
   };
 

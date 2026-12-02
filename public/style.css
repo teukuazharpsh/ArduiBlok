@@ -7416,6 +7416,45 @@ body.mode-text #blocklyDiv {
   border-color: var(--border-color);
 }
 
+/* Penanda Start & Finish Simulator */
+.sim-marker-mode-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sim-marker-btn {
+  padding: 4px 8px;
+  font-size: 0.75rem;
+}
+.sim-marker-btn.active {
+  background: var(--accent-primary);
+  color: #ffffff;
+  border-color: var(--accent-primary);
+}
+.sim-finish-coord {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  background: var(--bg-secondary);
+  padding: 3px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+}
+.sim-finish-banner {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(22, 163, 74, 0.94);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.85rem;
+  padding: 6px 16px;
+  border-radius: 999px;
+  box-shadow: var(--shadow-md);
+  z-index: 10;
+}
+
 #simTrackCanvas {
   cursor: grab;
 }

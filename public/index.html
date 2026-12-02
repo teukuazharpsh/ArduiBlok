@@ -2089,7 +2089,11 @@
       </div>
 
       <div class="sim-pose-bar">
-        <span class="sim-pose-hint">Posisi Start (atau geser robot di kanvas saat jeda):</span>
+        <div class="sim-marker-mode-group" title="Pilih penanda yang akan digeser/diletakkan di kanvas">
+          <button type="button" class="btn btn-secondary sim-marker-btn active" id="btnSimModeStart">📍 Tandai Start</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimModeFinish">🏁 Tandai Finish</button>
+        </div>
+        <span class="sim-finish-coord" id="simFinishCoordLabel">Finish: (1100, 1120)</span>
         <label>X (mm): <input type="number" id="simStartX" step="10" value="1100"></label>
         <label>Y (mm): <input type="number" id="simStartY" step="10" value="1120"></label>
         <div class="sim-rotate-group" title="Putar arah hadap bodi robot (kiri -15° / kanan +15°)">
@@ -2113,6 +2117,7 @@
           <div class="sim-canvas-wrap">
             <canvas id="simTrackCanvas"></canvas>
             <div id="simOffTrackBanner" class="sim-offtrack-badge hidden">⚠ ROBOT KELUAR JALUR</div>
+            <div id="simFinishBanner" class="sim-finish-banner hidden">🏁 FINISH!</div>
           </div>
 
           <div class="sim-telemetry-panel">
@@ -2123,7 +2128,7 @@
               <div class="sim-tel-item"><span>PWM Kiri</span><strong id="simTelPwmL">■ 0%</strong></div>
               <div class="sim-tel-item"><span>PWM Kanan</span><strong id="simTelPwmR">■ 0%</strong></div>
               <div class="sim-tel-item"><span>Lap</span><strong id="simTelLap">0</strong></div>
-              <div class="sim-tel-item sim-tel-wide"><span>Waktu Lap</span><strong id="simTelLapTime">--:--.--</strong></div>
+              <div class="sim-tel-item sim-tel-wide"><span>Waktu Start ➔ Finish / Lap</span><strong id="simTelLapTime">--:--.--</strong></div>
             </div>
             <div class="sim-sensors-row" id="simTelSensors"></div>
           </div>

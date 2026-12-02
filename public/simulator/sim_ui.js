@@ -25,6 +25,7 @@
   var isDraggingRobot = false;
   var canvasZoom = 1.0;
   var lastFitBox = null;
+  var placementMode = 'start'; // 'start' | 'finish'
 
   function isBoardSupportedForSim(cfg) {
     if (!cfg) return false;
@@ -163,12 +164,17 @@
   function syncPoseInputs() {
     if (!trackManager) return;
     var sp = trackManager.startPose;
+    var fp = trackManager.finishPoint || trackManager.finishLine;
     var elX = document.getElementById('simStartX');
     var elY = document.getElementById('simStartY');
     var elT = document.getElementById('simStartTheta');
+    var elFin = document.getElementById('simFinishCoordLabel');
     if (elX) elX.value = Math.round(sp.xMm);
     if (elY) elY.value = Math.round(sp.yMm);
     if (elT) elT.value = Math.round((sp.theta * 180) / Math.PI);
+    if (elFin && fp) {
+      elFin.textContent = 'Finish: (' + Math.round(fp.xMm) + ', ' + Math.round(fp.yMm) + ' mm)';
+    }
   }
 
   function setStatusMessage(msg, type) {
@@ -324,11 +330,28 @@
       elLap.textContent = String(lastLapInfo.lapCount || 0);
     }
     if (elLapTime) {
-      var txt = formatTimeMs(lastLapInfo.currentLapMs);
-      if (lastLapInfo.bestLapMs !== null) {
-        txt += ' (Terbaik: ' + formatTimeMs(lastLapInfo.bestLapMs) + ')';
+      var txt = '';
+      if (lastLapInfo.finished && lastLapInfo.finishTimeMs !== null) {
+        txt = '🏁 ' + formatTimeMs(lastLapInfo.finishTimeMs);
+        if (lastLapInfo.bestLapMs !== null) {
+          txt += ' (Terbaik: ' + formatTimeMs(lastLapInfo.bestLapMs) + ')';
+        }
+      } else {
+        txt = formatTimeMs(lastLapInfo.currentLapMs);
+        if (lastLapInfo.bestLapMs !== null) {
+          txt += ' (Terbaik: ' + formatTimeMs(lastLapInfo.bestLapMs) + ')';
+        }
       }
       elLapTime.textContent = txt;
+    }
+    var elFinishBanner = document.getElementById('simFinishBanner');
+    if (elFinishBanner) {
+      if (lastLapInfo && lastLapInfo.finished && lastLapInfo.finishTimeMs !== null) {
+        elFinishBanner.textContent = '🏁 FINISH! Waktu: ' + formatTimeMs(lastLapInfo.finishTimeMs);
+        elFinishBanner.classList.remove('hidden');
+      } else {
+        elFinishBanner.classList.add('hidden');
+      }
     }
     if (elLed) {
       var ledOn = pinBridge ? pinBridge.getLedState() : stats.led13;
@@ -419,17 +442,41 @@
       ctx.drawImage(trackManager.canvas, 0, 0, trackManager.widthMm, trackManager.heightMm);
     }
 
-    // 2. Gambar garis finish
-    var fl = trackManager.finishLine;
-    if (fl) {
+    // 2. Gambar penanda Titik Start & Titik Finish
+    var sp = trackManager.startPose;
+    if (sp) {
       ctx.save();
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 6;
-      ctx.setLineDash([8, 8]);
       ctx.beginPath();
-      ctx.moveTo(fl.xMm - fl.ny * fl.halfLengthMm, fl.yMm + fl.nx * fl.halfLengthMm);
-      ctx.lineTo(fl.xMm + fl.ny * fl.halfLengthMm, fl.yMm - fl.nx * fl.halfLengthMm);
+      ctx.arc(sp.xMm, sp.yMm, 26, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.22)';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#10b981';
       ctx.stroke();
+      ctx.fillStyle = '#047857';
+      ctx.font = 'bold 22px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('START', sp.xMm, sp.yMm - 34);
+      ctx.restore();
+    }
+
+    var fp = trackManager.finishPoint;
+    if (fp) {
+      var fRad = fp.radiusMm || 60;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(fp.xMm, fp.yMm, fRad, 0, Math.PI * 2);
+      ctx.fillStyle = lastLapInfo && lastLapInfo.finished ? 'rgba(34, 197, 94, 0.28)' : 'rgba(239, 68, 68, 0.16)';
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.setLineDash([10, 6]);
+      ctx.strokeStyle = lastLapInfo && lastLapInfo.finished ? '#16a34a' : '#ef4444';
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = lastLapInfo && lastLapInfo.finished ? '#15803d' : '#dc2626';
+      ctx.font = 'bold 22px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('FINISH', fp.xMm, fp.yMm - fRad - 10);
       ctx.restore();
     }
 
@@ -737,6 +784,17 @@
       });
     }
 
+    // Mode Penanda Start vs Finish
+    var btnModeStart = document.getElementById('btnSimModeStart');
+    var btnModeFinish = document.getElementById('btnSimModeFinish');
+    function setPlacementMode(mode) {
+      placementMode = (mode === 'finish') ? 'finish' : 'start';
+      if (btnModeStart) btnModeStart.classList.toggle('active', placementMode === 'start');
+      if (btnModeFinish) btnModeFinish.classList.toggle('active', placementMode === 'finish');
+    }
+    if (btnModeStart) btnModeStart.addEventListener('click', function() { setPlacementMode('start'); });
+    if (btnModeFinish) btnModeFinish.addEventListener('click', function() { setPlacementMode('finish'); });
+
     // Atur Posisi Start Robot via input atau drag langsung di kanvas
     var btnApplyPose = document.getElementById('btnSimApplyPose');
     if (btnApplyPose) {
@@ -746,7 +804,7 @@
         var xMm = parseFloat(document.getElementById('simStartX').value) || 0;
         var yMm = parseFloat(document.getElementById('simStartY').value) || 0;
         var deg = parseFloat(document.getElementById('simStartTheta').value) || 0;
-        trackManager.setStartPose(xMm, yMm, (deg * Math.PI) / 180, true);
+        trackManager.setStartPose(xMm, yMm, (deg * Math.PI) / 180, false);
         resetSimulationWorld();
         updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
       });
@@ -760,7 +818,7 @@
       var nextDeg = curDeg + deltaDeg;
       while (nextDeg > 180) nextDeg -= 360;
       while (nextDeg < -180) nextDeg += 360;
-      trackManager.setStartPose(sp.xMm, sp.yMm, (nextDeg * Math.PI) / 180, true);
+      trackManager.setStartPose(sp.xMm, sp.yMm, (nextDeg * Math.PI) / 180, false);
       resetSimulationWorld();
       updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
     }
@@ -783,17 +841,23 @@
       var moveRobotToPointer = function(clientX, clientY) {
         if (!trackManager || !physics || (simEngine && simEngine.running)) return;
         var pt = canvasClientToMm(clientX, clientY);
-        var curTheta = trackManager.startPose ? trackManager.startPose.theta : 0;
-        trackManager.setStartPose(pt.xMm, pt.yMm, curTheta, true);
+        if (placementMode === 'finish') {
+          trackManager.setFinishPoint(pt.xMm, pt.yMm);
+        } else {
+          var curTheta = trackManager.startPose ? trackManager.startPose.theta : 0;
+          trackManager.setStartPose(pt.xMm, pt.yMm, curTheta, false);
+        }
         resetSimulationWorld();
         updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
       };
-      var isNearRobot = function(clientX, clientY) {
-        if (!physics) return true;
+      var isNearActiveMarker = function(clientX, clientY) {
+        if (!trackManager) return true;
         var pt = canvasClientToMm(clientX, clientY);
-        var st = physics.getState();
-        var dist = Math.hypot(pt.xMm - st.xMm, pt.yMm - st.yMm);
-        return dist <= 140; // radius sentuh ~140 mm di sekitar robot
+        var ref = (placementMode === 'finish' && trackManager.finishPoint)
+          ? trackManager.finishPoint
+          : (physics ? physics.getState() : trackManager.startPose);
+        var dist = Math.hypot(pt.xMm - ref.xMm, pt.yMm - ref.yMm);
+        return dist <= 150;
       };
 
       // Mouse drag (desktop)
@@ -815,7 +879,7 @@
         if (simEngine && simEngine.running) return;
         if (!e.touches || e.touches.length !== 1) return;
         var t = e.touches[0];
-        if (canvasZoom <= 1.0 || isNearRobot(t.clientX, t.clientY)) {
+        if (canvasZoom <= 1.0 || placementMode === 'finish' || isNearActiveMarker(t.clientX, t.clientY)) {
           isDraggingRobot = true;
           e.preventDefault();
           moveRobotToPointer(t.clientX, t.clientY);
