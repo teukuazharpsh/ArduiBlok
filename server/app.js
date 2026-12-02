@@ -563,6 +563,58 @@ app.post('/api/libraries/upload-zip', async (req, res) => {
   }
 });
 
+// ── Antrean Kompilasi FIFO (Maks 1 proses arduino-cli sekaligus) ──────────
+const MAX_COMPILE_QUEUE = 20;
+let compileQueueDepth = 0;
+let compileQueueTail = Promise.resolve();
+
+function runInCompileQueue(taskFn) {
+  if (compileQueueDepth >= MAX_COMPILE_QUEUE) {
+    const busyErr = new Error('Antrean kompilasi sedang penuh. Silakan tunggu beberapa detik lalu coba lagi.');
+    busyErr.statusCode = 429;
+    return Promise.reject(busyErr);
+  }
+  compileQueueDepth++;
+  const queuedAhead = compileQueueDepth - 1;
+  if (queuedAhead > 0) {
+    console.log(`[compile-queue] Request masuk antrean (menunggu ${queuedAhead} proses di depan)...`);
+  }
+
+  const runPromise = compileQueueTail.then(() => taskFn());
+  // Pastikan antrean tetap lanjut meskipun task gagal
+  compileQueueTail = runPromise.catch(() => {});
+  return runPromise.finally(() => {
+    compileQueueDepth = Math.max(0, compileQueueDepth - 1);
+  });
+}
+
+function isCorruptedCoreArchiveError(msg) {
+  if (!msg) return false;
+  return /core\.a:\s*file not recognized/i.test(msg) ||
+    /Archive has no index/i.test(msg) ||
+    /error adding symbols:\s*Archive has no index/i.test(msg);
+}
+
+function cleanArduinoCoreCache() {
+  try {
+    execSync('arduino-cli cache clean', { timeout: 15000, stdio: 'ignore' });
+  } catch (e) {}
+  const homeDir = process.env.HOME || process.env.USERPROFILE || '';
+  const cacheDirs = [
+    '/root/.cache/arduino/cores',
+    '/root/.cache/arduino/sketches',
+    homeDir ? path.join(homeDir, '.cache', 'arduino', 'cores') : '',
+    homeDir ? path.join(homeDir, '.cache', 'arduino', 'sketches') : ''
+  ].filter(Boolean);
+  cacheDirs.forEach((dir) => {
+    try {
+      if (fs.existsSync(dir)) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    } catch (e) {}
+  });
+}
+
 // ── POST /compile ──────────────────────────────────────────
 app.post('/compile', async (req, res) => {
   const { code, fqbn } = req.body;
@@ -598,124 +650,143 @@ app.post('/compile', async (req, res) => {
   const outputDir = path.join(TEMP_DIR, sketchId + '_build');
 
   try {
-    fs.mkdirSync(sketchDir, { recursive: true });
-    fs.mkdirSync(outputDir, { recursive: true });
-    fs.writeFileSync(sketchFile, code, 'utf8');
+    const responsePayload = await runInCompileQueue(async () => {
+      try {
+        fs.mkdirSync(sketchDir, { recursive: true });
+        fs.mkdirSync(outputDir, { recursive: true });
+        fs.writeFileSync(sketchFile, code, 'utf8');
 
-    console.log(`[compile] Sketch created: ${sketchFile} | Target FQBN: ${targetFqbn}`);
+      console.log(`[compile] Sketch created: ${sketchFile} | Target FQBN: ${targetFqbn}`);
 
-    const isProduction = process.env.NODE_ENV === 'production' || process.platform === 'linux';
-    const compileArgs = [
-      'compile',
-      '--fqbn', targetFqbn,
-      '--output-dir', outputDir,
-      '--jobs', isProduction ? '1' : '2'
-    ];
+      const isProduction = process.env.NODE_ENV === 'production' || process.platform === 'linux';
+      const compileArgs = [
+        'compile',
+        '--fqbn', targetFqbn,
+        '--output-dir', outputDir,
+        '--jobs', isProduction ? '1' : '2'
+      ];
 
-    if (fs.existsSync(LIBRARIES_DIR)) {
-      compileArgs.push('--libraries', LIBRARIES_DIR);
-    }
-    compileArgs.push(sketchDir);
+      if (fs.existsSync(LIBRARIES_DIR)) {
+        compileArgs.push('--libraries', LIBRARIES_DIR);
+      }
+      compileArgs.push(sketchDir);
 
-    const compileResult = await new Promise((resolve, reject) => {
-      execFile(
-        'arduino-cli',
-        compileArgs,
-        {
-          timeout: 180000,
-          maxBuffer: 2 * 1024 * 1024
-        },
-        (error, stdout, stderr) => {
-          const rawLog = ((stdout || '') + (stderr ? '\n' + stderr : '')).trim();
-          if (error) {
-            const cleanStderr = (stderr || '').trim();
-            const cleanStdout = (stdout || '').trim();
-            let detailedMsg = cleanStderr || cleanStdout;
+      const executeCompileOnce = () => new Promise((resolve, reject) => {
+        execFile(
+          'arduino-cli',
+          compileArgs,
+          {
+            timeout: 180000,
+            maxBuffer: 2 * 1024 * 1024
+          },
+          (error, stdout, stderr) => {
+            const rawLog = ((stdout || '') + (stderr ? '\n' + stderr : '')).trim();
+            if (error) {
+              const cleanStderr = (stderr || '').trim();
+              const cleanStdout = (stdout || '').trim();
+              let detailedMsg = cleanStderr || cleanStdout;
 
-            if (!detailedMsg) {
-              if (error.killed) {
-                if (error.signal === 'SIGKILL') {
-                  detailedMsg = 'Kompilasi dihentikan oleh sistem (Out-Of-Memory / SIGKILL). Memori server terlampaui saat kompilasi.';
-                } else if (error.signal === 'SIGTERM') {
-                  detailedMsg = 'Kompilasi melebihi batas waktu maksimal (Timeout 180 detik).';
+              if (!detailedMsg) {
+                if (error.killed) {
+                  if (error.signal === 'SIGKILL') {
+                    detailedMsg = 'Kompilasi dihentikan oleh sistem (Out-Of-Memory / SIGKILL). Memori server terlampaui saat kompilasi.';
+                  } else if (error.signal === 'SIGTERM') {
+                    detailedMsg = 'Kompilasi melebihi batas waktu maksimal (Timeout 180 detik).';
+                  } else {
+                    detailedMsg = `Proses kompilasi dihentikan oleh sinyal: ${error.signal}`;
+                  }
+                } else if (error.code) {
+                  detailedMsg = `Perintah kompilasi gagal dengan exit code: ${error.code}. ${error.message}`;
                 } else {
-                  detailedMsg = `Proses kompilasi dihentikan oleh sinyal: ${error.signal}`;
+                  detailedMsg = error.message || 'Gagal menjalankan kompilasi.';
                 }
-              } else if (error.code) {
-                detailedMsg = `Perintah kompilasi gagal dengan exit code: ${error.code}. ${error.message}`;
-              } else {
-                detailedMsg = error.message || 'Gagal menjalankan kompilasi.';
               }
+
+              console.error(`[compile] ERROR:\n${detailedMsg}`);
+              const compileErr = new Error(detailedMsg);
+              compileErr.log = rawLog || detailedMsg;
+              reject(compileErr);
+              return;
             }
 
-            console.error(`[compile] ERROR:\n${detailedMsg}`);
-            const compileErr = new Error(detailedMsg);
-            compileErr.log = rawLog || detailedMsg;
-            reject(compileErr);
-            return;
+            console.log(`[compile] SUCCESS: ${stdout}`);
+
+            const files = fs.readdirSync(outputDir);
+            const isEsp = targetFqbn.startsWith('esp8266:') || targetFqbn.startsWith('esp32:');
+            let binaryFile = null;
+            if (isEsp) {
+              binaryFile = files.find(f => f.endsWith('.bin')) || files.find(f => f.endsWith('.hex'));
+            } else {
+              binaryFile = files.find(f => f.endsWith('.hex')) || files.find(f => f.endsWith('.bin'));
+            }
+
+            if (!binaryFile) {
+              const noBinErr = new Error(`Compile berhasil tapi berkas biner output (${isEsp ? '.bin' : '.hex'}) tidak ditemukan di output directory.`);
+              noBinErr.log = rawLog;
+              reject(noBinErr);
+              return;
+            }
+
+            const binExtension = path.extname(binaryFile).toLowerCase();
+            resolve({
+              binPath: path.join(outputDir, binaryFile),
+              binFilename: binaryFile,
+              binType: binExtension === '.bin' ? 'bin' : 'hex',
+              log: rawLog
+            });
           }
+        );
+      });
 
-          console.log(`[compile] SUCCESS: ${stdout}`);
-
-          const files = fs.readdirSync(outputDir);
-          const isEsp = targetFqbn.startsWith('esp8266:') || targetFqbn.startsWith('esp32:');
-          let binaryFile = null;
-          if (isEsp) {
-            binaryFile = files.find(f => f.endsWith('.bin')) || files.find(f => f.endsWith('.hex'));
-          } else {
-            binaryFile = files.find(f => f.endsWith('.hex')) || files.find(f => f.endsWith('.bin'));
-          }
-
-          if (!binaryFile) {
-            const noBinErr = new Error(`Compile berhasil tapi berkas biner output (${isEsp ? '.bin' : '.hex'}) tidak ditemukan di output directory.`);
-            noBinErr.log = rawLog;
-            reject(noBinErr);
-            return;
-          }
-
-          const binExtension = path.extname(binaryFile).toLowerCase();
-          resolve({
-            binPath: path.join(outputDir, binaryFile),
-            binFilename: binaryFile,
-            binType: binExtension === '.bin' ? 'bin' : 'hex',
-            log: rawLog
-          });
+      let compileResult;
+      try {
+        compileResult = await executeCompileOnce();
+      } catch (firstErr) {
+        if (isCorruptedCoreArchiveError(firstErr.log || firstErr.message)) {
+          console.warn('[compile] Terdeteksi cache core.a rusak. Membersihkan cache arduino-cli dan mengulang kompilasi 1x...');
+          cleanArduinoCoreCache();
+          compileResult = await executeCompileOnce();
+        } else {
+          throw firstErr;
         }
-      );
+      }
+
+      const binContent = fs.readFileSync(compileResult.binPath);
+      const binBase64 = binContent.toString('base64');
+
+      console.log(`[compile] Binary file (${compileResult.binFilename}) size: ${binContent.length} bytes`);
+
+        return {
+          success: true,
+          hex: binBase64,
+          binaryType: compileResult.binType,
+          binaryFilename: compileResult.binFilename,
+          log: compileResult.log,
+          fqbn: targetFqbn
+        };
+      } finally {
+        try {
+          if (fs.existsSync(sketchDir)) {
+            fs.rmSync(sketchDir, { recursive: true, force: true });
+          }
+          if (fs.existsSync(outputDir)) {
+            fs.rmSync(outputDir, { recursive: true, force: true });
+          }
+          console.log(`[compile] Cleanup: ${sketchId} temporary folders deleted`);
+        } catch (cleanupErr) {
+          console.error(`[compile] Cleanup error: ${cleanupErr.message}`);
+        }
+      }
     });
 
-    const binContent = fs.readFileSync(compileResult.binPath);
-    const binBase64 = binContent.toString('base64');
-
-    console.log(`[compile] Binary file (${compileResult.binFilename}) size: ${binContent.length} bytes`);
-
-    res.json({
-      success: true,
-      hex: binBase64,
-      binaryType: compileResult.binType,
-      binaryFilename: compileResult.binFilename,
-      log: compileResult.log,
-      fqbn: targetFqbn
-    });
+    res.json(responsePayload);
 
   } catch (err) {
-    res.status(400).json({
+    res.status(err.statusCode || 400).json({
       success: false,
       error: err.message || 'Terjadi error saat compile.',
       log: err.log || err.message || 'Terjadi error saat compile.'
     });
-  } finally {
-    try {
-      if (fs.existsSync(sketchDir)) {
-        fs.rmSync(sketchDir, { recursive: true, force: true });
-      }
-      if (fs.existsSync(outputDir)) {
-        fs.rmSync(outputDir, { recursive: true, force: true });
-      }
-      console.log(`[compile] Cleanup: ${sketchId} temporary folders deleted`);
-    } catch (cleanupErr) {
-      console.error(`[compile] Cleanup error: ${cleanupErr.message}`);
-    }
   }
 });
 
