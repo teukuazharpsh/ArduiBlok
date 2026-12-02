@@ -192,6 +192,10 @@
     searchWrapperEl.id = 'toolboxSearchWrapper';
     searchWrapperEl.className = 'toolbox-search-wrapper';
     searchWrapperEl.innerHTML = `
+      <button type="button" class="toolbox-close-full-btn" id="btnToolboxCloseHeader" title="Tutup Toolbox">
+        <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        <span>Tutup Toolbox</span>
+      </button>
       <div class="toolbox-search-inner">
         <svg class="toolbox-search-icon" viewBox="0 0 24 24">
           <circle cx="11" cy="11" r="8"></circle>
@@ -241,6 +245,19 @@
       clearSearch();
       searchInputEl.focus();
     });
+
+    // Tombol tutup toolbox di atas kotak pencarian (sinkron dengan tombol menu floating)
+    const closeToolboxHeaderBtn = document.getElementById('btnToolboxCloseHeader');
+    if (closeToolboxHeaderBtn) {
+      closeToolboxHeaderBtn.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        clearSearch();
+        if (typeof window.setToolboxVisibility === 'function') {
+          window.setToolboxVisibility(false);
+        }
+      });
+    }
 
     // Toggle penutupan kategori: jika kategori yang sedang aktif diklik lagi, tutup bloknya!
     let justClosedByToggle = false;

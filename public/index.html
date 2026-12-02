@@ -4140,17 +4140,9 @@
         Blockly.svgResize(workspace);
       }, 50);
     }
+    window.setToolboxVisibility = setToolboxVisibility;
 
     function toggleToolbox() {
-      const toolbox = workspace && workspace.getToolbox();
-      // Jika flyout kategori sedang terbuka, klik "Tutup Blok" akan menutup blok yang dipilih terlebih dahulu
-      if (toolbox && typeof toolbox.getSelectedItem === 'function' && toolbox.getSelectedItem()) {
-        toolbox.clearSelection();
-        if (window.ArduiBlokToolboxSearch && typeof window.ArduiBlokToolboxSearch.clear === 'function') {
-          window.ArduiBlokToolboxSearch.clear();
-        }
-        return;
-      }
       if (window.ArduiBlokToolboxSearch && typeof window.ArduiBlokToolboxSearch.clear === 'function') {
         window.ArduiBlokToolboxSearch.clear();
       }
