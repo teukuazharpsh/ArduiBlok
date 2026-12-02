@@ -1748,6 +1748,7 @@
             Status & Output
             <span class="tab-indicator" id="outputIndicator"></span>
           </button>
+          <button type="button" class="panel-close-btn" id="btnCloseBottomPanel" title="Tutup Panel Kode &amp; Output">&times;</button>
         </div>
         <div class="panel-content">
           <!-- Code Preview Tab -->
@@ -2091,7 +2092,11 @@
         <span class="sim-pose-hint">Posisi Start (atau geser robot di kanvas saat jeda):</span>
         <label>X (mm): <input type="number" id="simStartX" step="10" value="1100"></label>
         <label>Y (mm): <input type="number" id="simStartY" step="10" value="1120"></label>
-        <label>Sudut θ (°): <input type="number" id="simStartTheta" step="5" min="-180" max="180" value="0"></label>
+        <div class="sim-rotate-group" title="Putar arah hadap bodi robot (kiri -15° / kanan +15°)">
+          <button type="button" class="btn btn-secondary sim-rotate-btn" id="btnSimRotateLeft" title="Putar robot ke kiri (-15°)">↺ -</button>
+          <label>Sudut θ (°): <input type="number" id="simStartTheta" step="5" min="-180" max="180" value="0"></label>
+          <button type="button" class="btn btn-secondary sim-rotate-btn" id="btnSimRotateRight" title="Putar robot ke kanan (+15°)">+ ↻</button>
+        </div>
         <button class="btn btn-secondary" id="btnSimApplyPose" title="Terapkan posisi &amp; sudut awal robot serta garis finish">Set Posisi Start</button>
         <div class="sim-zoom-group" title="Perbesar / perkecil kanvas (atau Ctrl + Scroll)">
           <button class="btn btn-secondary sim-zoom-btn" id="btnSimZoomOut">-</button>
@@ -4216,6 +4221,12 @@
     }
     if (btnFloatingToggleOutputText) {
       btnFloatingToggleOutputText.addEventListener('click', toggleCodePanel);
+    }
+    const btnCloseBottomPanel = document.getElementById('btnCloseBottomPanel');
+    if (btnCloseBottomPanel) {
+      btnCloseBottomPanel.addEventListener('click', function() {
+        setCodePanelVisibility(false);
+      });
     }
 
     // ── Code Generation & Auto-Save ───────────────────────

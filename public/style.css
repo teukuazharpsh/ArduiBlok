@@ -7283,6 +7283,44 @@ body.mode-text #blocklyDiv {
   min-width: 28px;
 }
 
+.sim-rotate-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sim-rotate-btn {
+  padding: 3px 8px;
+  font-size: 0.75rem;
+  min-width: 34px;
+}
+
+/* Tombol tutup (×) pada header panel bawah Kode Program & Status Output */
+.panel-tabs {
+  align-items: center;
+}
+.panel-close-btn {
+  margin-left: auto;
+  margin-right: 8px;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: var(--transition-fast);
+}
+.panel-close-btn:hover {
+  background: var(--bg-hover);
+  color: var(--status-error);
+  border-color: var(--border-color);
+}
+
 #simTrackCanvas {
   cursor: grab;
 }

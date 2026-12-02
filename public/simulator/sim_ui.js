@@ -752,6 +752,23 @@
       });
     }
 
+    function rotateRobotByDeg(deltaDeg) {
+      if (!trackManager || !physics) return;
+      if (simEngine && simEngine.running) simEngine.pause();
+      var sp = trackManager.startPose || { xMm: 1100, yMm: 1120, theta: 0 };
+      var curDeg = Math.round((sp.theta * 180) / Math.PI);
+      var nextDeg = curDeg + deltaDeg;
+      while (nextDeg > 180) nextDeg -= 360;
+      while (nextDeg < -180) nextDeg += 360;
+      trackManager.setStartPose(sp.xMm, sp.yMm, (nextDeg * Math.PI) / 180, true);
+      resetSimulationWorld();
+      updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+    }
+    var btnRotLeft = document.getElementById('btnSimRotateLeft');
+    var btnRotRight = document.getElementById('btnSimRotateRight');
+    if (btnRotLeft) btnRotLeft.addEventListener('click', function() { rotateRobotByDeg(-15); });
+    if (btnRotRight) btnRotRight.addEventListener('click', function() { rotateRobotByDeg(15); });
+
     var trackCanvas = document.getElementById('simTrackCanvas');
     if (trackCanvas) {
       var canvasClientToMm = function(clientX, clientY) {
