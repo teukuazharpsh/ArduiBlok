@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ArduiBlok — Tampilan Track Live</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1120;
+      color: #f8fafc;
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+    }
+    #canvasWrap {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: auto;
+    }
+    #liveCanvas {
+      display: block;
+    }
+    .hud {
+      position: fixed;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 50;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      background: rgba(15, 23, 42, 0.88);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 12px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      max-width: 96vw;
+    }
+    .btn {
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: #1e293b;
+      color: #f8fafc;
+      border-radius: 7px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { background: #334155; }
+    .btn-primary { background: #0d9488; border-color: #14b8a6; }
+    .btn-primary:hover { background: #0f766e; }
+    .btn.active { background: #2563eb; border-color: #60a5fa; }
+    .pill {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: #cbd5e1;
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 6px;
+      padding: 4px 8px;
+    }
+    .status-wait {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <button class="btn btn-primary" id="btnRun">▶ Jalankan</button>
+    <button class="btn" id="btnPause">⏸ Jeda</button>
+    <button class="btn" id="btnReset">↺ Ulang</button>
+    <button class="btn" id="btnFollow">🎯 Ikuti Robot (Jog)</button>
+    <button class="btn" id="btnZoomOut">-</button>
+    <button class="btn" id="btnZoomFit">Fit (<span id="zoomLbl">100%</span>)</button>
+    <button class="btn" id="btnZoomIn">+</button>
+    <button class="btn" id="btnFs">⛶ Fullscreen</button>
+    <span class="pill" id="lblTime">0.00 dtk</span>
+    <span class="pill" id="lblPose">X:0 Y:0</span>
+    <span class="pill" id="lblBox">SIAP</span>
+  </div>
+
+  <div id="canvasWrap">
+    <canvas id="liveCanvas"></canvas>
+  </div>
+  <div class="status-wait" id="connStatus">Menghubungkan ke Simulator utama...</div>
+
+  <script>
+    (function() {
+      var channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('arduiblok_sim_live') : null;
+      var canvas = document.getElementById('liveCanvas');
+      var wrap = document.getElementById('canvasWrap');
+      var ctx = canvas.getContext('2d');
+
+      var trackImg = null;
+      var customRobotImg = null;
+      var trackWidthMm = 2200;
+      var trackHeightMm = 1400;
+      var lastFrame = null;
+      var followRobot = false;
+      var zoom = 1.0;
+
+      function updateZoomLabel() {
+        document.getElementById('zoomLbl').textContent = Math.round(zoom * 100) + '%';
+      }
+
+      document.getElementById('btnRun').addEventListener('click', function() {
+        if (channel) channel.postMessage({ type: 'cmd', action: 'run' });
+      });
+      document.getElementById('btnPause').addEventListener('click', function() {
+        if (channel) channel.postMessage({ type: 'cmd', action: 'pause' });
+      });
+      document.getElementById('btnReset').addEventListener('click', function() {
+        if (channel) channel.postMessage({ type: 'cmd', action: 'reset' });
+      });
+      document.getElementById('btnFollow').addEventListener('click', function() {
+        followRobot = !followRobot;
+        this.classList.toggle('active', followRobot);
+        if (followRobot && zoom <= 1.25) {
+          zoom = 2.5;
+          updateZoomLabel();
+        }
+      });
+      document.getElementById('btnZoomIn').addEventListener('click', function() {
+        zoom = Math.min(4.0, Math.round((zoom + 0.25) * 100) / 100);
+        updateZoomLabel();
+      });
+      document.getElementById('btnZoomOut').addEventListener('click', function() {
+        zoom = Math.max(0.5, Math.round((zoom - 0.25) * 100) / 100);
+        updateZoomLabel();
+      });
+      document.getElementById('btnZoomFit').addEventListener('click', function() {
+        followRobot = false;
+        document.getElementById('btnFollow').classList.remove('active');
+        zoom = 1.0;
+        updateZoomLabel();
+      });
+      document.getElementById('btnFs').addEventListener('click', function() {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
+        } else {
+          document.exitFullscreen && document.exitFullscreen();
+        }
+      });
+
+      if (channel) {
+        channel.onmessage = function(ev) {
+          var msg = ev.data || {};
+          if (msg.type === 'track_snapshot') {
+            trackWidthMm = msg.widthMm || 2200;
+            trackHeightMm = msg.heightMm || 1400;
+            if (msg.dataUrl) {
+              var img = new Image();
+              img.onload = function() { trackImg = img; };
+              img.src = msg.dataUrl;
+            }
+            if (msg.customRobotImgUrl) {
+              var rImg = new Image();
+              rImg.onload = function() { customRobotImg = rImg; };
+              rImg.src = msg.customRobotImgUrl;
+            } else {
+              customRobotImg = null;
+            }
+            document.getElementById('connStatus').textContent = 'Terhubung Live (' + trackWidthMm + '×' + trackHeightMm + ' mm)';
+          } else if (msg.type === 'frame') {
+            lastFrame = msg;
+            if (msg.st) {
+              document.getElementById('lblTime').textContent = ((msg.simTimeMs || 0) / 1000).toFixed(2) + ' dtk';
+              document.getElementById('lblPose').textContent = 'X:' + Math.round(msg.st.xMm) + ' Y:' + Math.round(msg.st.yMm);
+            }
+            if (msg.ppState && msg.ppState.boxStatusText) {
+              document.getElementById('lblBox').textContent = msg.ppState.boxStatusText;
+            }
+          }
+        };
+        channel.postMessage({ type: 'hello' });
+      }
+
+      function render() {
+        requestAnimationFrame(render);
+        var vw = Math.max(200, wrap.clientWidth);
+        var vh = Math.max(200, wrap.clientHeight);
+        var baseScale = Math.min(vw / trackWidthMm, vh / trackHeightMm) * 0.94;
+        var scale = baseScale * zoom;
+
+        var cw = vw, ch = vh;
+        if (!followRobot && zoom > 1.0) {
+          wrap.style.overflow = 'auto';
+          cw = Math.max(vw, Math.ceil(trackWidthMm * scale + 24));
+          ch = Math.max(vh, Math.ceil(trackHeightMm * scale + 24));
+        } else {
+          wrap.style.overflow = 'hidden';
+        }
+        if (canvas.width !== cw || canvas.height !== ch) {
+          canvas.width = cw;
+          canvas.height = ch;
+        }
+        ctx.clearRect(0, 0, cw, ch);
+
+        var offsetX = (cw - trackWidthMm * scale) * 0.5;
+        var offsetY = (ch - trackHeightMm * scale) * 0.5;
+        if (followRobot && lastFrame && lastFrame.st) {
+          offsetX = cw * 0.5 - lastFrame.st.xMm * scale;
+          offsetY = ch * 0.5 - lastFrame.st.yMm * scale;
+        }
+
+        ctx.save();
+        ctx.translate(offsetX, offsetY);
+        ctx.scale(scale, scale);
+
+        if (trackImg) {
+          ctx.drawImage(trackImg, 0, 0, trackWidthMm, trackHeightMm);
+        }
+
+        if (lastFrame) {
+          // Trail
+          var trail = lastFrame.trailPoints || [];
+          if (trail.length > 1) {
+            ctx.beginPath();
+            ctx.moveTo(trail[0][0], trail[0][1]);
+            for (var t = 1; t < trail.length; t++) ctx.lineTo(trail[t][0], trail[t][1]);
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+          }
+
+          // Drop zones & boxes
+          var pp = lastFrame.ppData;
+          if (pp && Array.isArray(pp.dropZones)) {
+            for (var d = 0; d < pp.dropZones.length; d++) {
+              var dz = pp.dropZones[d];
+              ctx.save();
+              ctx.beginPath();
+              ctx.arc(dz.xMm, dz.yMm, dz.radiusMm, 0, Math.PI * 2);
+              ctx.fillStyle = dz.occupiedCount > 0 ? 'rgba(16, 185, 129, 0.22)' : 'rgba(14, 165, 233, 0.14)';
+              ctx.fill();
+              ctx.lineWidth = 3;
+              ctx.setLineDash([10, 6]);
+              ctx.strokeStyle = dz.occupiedCount > 0 ? '#10b981' : '#0284c7';
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+          if (pp && Array.isArray(pp.boxes)) {
+            for (var b = 0; b < pp.boxes.length; b++) {
+              var bx = pp.boxes[b];
+              var s = bx.sizeMm || 40;
+              ctx.save();
+              ctx.translate(bx.xMm, bx.yMm);
+              ctx.rotate(bx.theta || 0);
+              ctx.fillStyle = bx.state === 'gripped' ? '#f59e0b' : (bx.state === 'placed' ? '#10b981' : '#d97706');
+              ctx.strokeStyle = '#ffffff';
+              ctx.lineWidth = 2.5;
+              ctx.fillRect(-s * 0.5, -s * 0.5, s, s);
+              ctx.strokeRect(-s * 0.5, -s * 0.5, s, s);
+              ctx.restore();
+            }
+          }
+
+          // Robot
+          var st = lastFrame.st;
+          if (st) {
+            ctx.save();
+            ctx.translate(st.xMm, st.yMm);
+            ctx.rotate(st.theta);
+            if (customRobotImg && lastFrame.customRobotBox) {
+              var rb = lastFrame.customRobotBox;
+              ctx.drawImage(customRobotImg, -rb.anchorXMm, -rb.anchorYMm, rb.widthMm, rb.heightMm);
+            } else {
+              ctx.fillStyle = '#1e293b';
+              ctx.strokeStyle = '#38bdf8';
+              ctx.lineWidth = 3;
+              ctx.fillRect(-55, -50, 130, 100);
+              ctx.strokeRect(-55, -50, 130, 100);
+              ctx.fillStyle = '#38bdf8';
+              ctx.fillRect(60, -10, 18, 20);
+            }
+            ctx.restore();
+          }
+        }
+        ctx.restore();
+      }
+      render();
+    })();
+  </script>
+</body>
+</html>

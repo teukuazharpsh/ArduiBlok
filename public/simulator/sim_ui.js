@@ -17,6 +17,28 @@
   var robotMode = (typeof localStorage !== 'undefined' && localStorage.getItem('arduiblok_sim_robot_mode')) || 'line_only';
   var lastPickPlaceStatus = null;
   var TRACK_STORAGE_KEY = 'arduiblok_sim_track_state';
+  var followRobotMode = false;
+  var liveBroadcastChannel = (typeof BroadcastChannel !== 'undefined') ? new BroadcastChannel('arduiblok_sim_live') : null;
+  var popoutHasConnected = false;
+
+  function broadcastTrackSnapshot() {
+    if (!liveBroadcastChannel || !popoutHasConnected || !trackManager || !trackManager.canvas) return;
+    try {
+      var dataUrl = trackManager.canvas.toDataURL('image/png');
+      var customRobotImgUrl = null;
+      if (customRobotData && customRobotData.enabled && customRobotData.imageDataUrl) {
+        customRobotImgUrl = customRobotData.imageDataUrl;
+      }
+      liveBroadcastChannel.postMessage({
+        type: 'track_snapshot',
+        trackId: trackManager.trackId,
+        widthMm: trackManager.widthMm,
+        heightMm: trackManager.heightMm,
+        dataUrl: dataUrl,
+        customRobotImgUrl: customRobotImgUrl
+      });
+    } catch (e) {}
+  }
 
   function openSimAssetDb(cb) {
     if (typeof indexedDB === 'undefined') { cb(null); return; }
@@ -307,6 +329,7 @@
       }
     }
     syncPoseInputs();
+    broadcastTrackSnapshot();
   }
 
   function syncPoseInputs() {
@@ -546,20 +569,30 @@
     if (!parent) return;
 
     var targetW, targetH, vw, vh;
-    if (canvasZoom <= 1.0) {
+    var isFs = (typeof document !== 'undefined' && document.fullscreenElement === parent);
+    if (followRobotMode || canvasZoom <= 1.0 || isFs) {
       if (parent.style.overflow !== 'hidden') parent.style.overflow = 'hidden';
       vw = Math.max(100, Math.floor(parent.clientWidth));
       vh = Math.max(100, Math.floor(parent.clientHeight));
       lastFitBox = { vw: vw, vh: vh };
       targetW = vw;
       targetH = vh;
+      if (!followRobotMode && canvasZoom > 1.0) {
+        if (parent.style.overflow !== 'auto') parent.style.overflow = 'auto';
+        var fitScaleFs = Math.min(vw / trackManager.widthMm, vh / trackManager.heightMm) * 0.94;
+        var zoomedScaleFs = fitScaleFs * canvasZoom;
+        targetW = Math.max(vw, Math.ceil(trackManager.widthMm * zoomedScaleFs + 24));
+        targetH = Math.max(vh, Math.ceil(trackManager.heightMm * zoomedScaleFs + 24));
+      }
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
       }
-      if (canvas.style.width !== '100%' || canvas.style.height !== '100%') {
-        canvas.style.width = '100%';
-        canvas.style.height = '100%';
+      var sW = (!followRobotMode && canvasZoom > 1.0) ? (targetW + 'px') : '100%';
+      var sH = (!followRobotMode && canvasZoom > 1.0) ? (targetH + 'px') : '100%';
+      if (canvas.style.width !== sW || canvas.style.height !== sH) {
+        canvas.style.width = sW;
+        canvas.style.height = sH;
       }
     } else {
       if (parent.style.overflow !== 'auto') parent.style.overflow = 'auto';
@@ -585,11 +618,42 @@
     var ch = canvas.height;
     ctx.clearRect(0, 0, cw, ch);
 
+    var curSt = physics.getState();
     var baseScale = Math.min(vw / trackManager.widthMm, vh / trackManager.heightMm) * 0.94;
     var scale = baseScale * canvasZoom;
     var offsetX = (cw - trackManager.widthMm * scale) * 0.5;
     var offsetY = (ch - trackManager.heightMm * scale) * 0.5;
+    if (followRobotMode && curSt) {
+      offsetX = cw * 0.5 - curSt.xMm * scale;
+      offsetY = ch * 0.5 - curSt.yMm * scale;
+    }
     lastRenderTransform = { scale: scale, offsetX: offsetX, offsetY: offsetY };
+
+    if (isFs) {
+      var fsTimeEl = document.getElementById('simFsTimeLabel');
+      if (fsTimeEl && simEngine) {
+        fsTimeEl.textContent = ((simEngine.getStats().simTimeMs || 0) / 1000).toFixed(2) + ' dtk';
+      }
+    }
+
+    if (liveBroadcastChannel && popoutHasConnected && curSt) {
+      try {
+        liveBroadcastChannel.postMessage({
+          type: 'frame',
+          st: curSt,
+          trailPoints: trailPoints,
+          simTimeMs: simEngine ? simEngine.getStats().simTimeMs : 0,
+          ppState: lastPickPlaceStatus || (pickPlace ? pickPlace.getStatus() : null),
+          ppData: (robotMode === 'pick_place' && pickPlace) ? { boxes: pickPlace.boxes, dropZones: pickPlace.dropZones } : null,
+          customRobotBox: (customRobotData && customRobotData.enabled) ? {
+            widthMm: customRobotData.widthMm,
+            heightMm: customRobotData.heightMm,
+            anchorXMm: customRobotData.anchorXMm,
+            anchorYMm: customRobotData.anchorYMm
+          } : null
+        });
+      } catch (e) {}
+    }
 
     ctx.save();
     ctx.translate(offsetX, offsetY);
@@ -1061,11 +1125,167 @@
         applyRobotMode(selRobotMode.value);
       });
     }
+    var undoStack = [];
+    var redoStack = [];
+    var MAX_SIM_HISTORY = 40;
+
+    function captureSimLayoutSnapshot() {
+      if (!trackManager) return null;
+      return {
+        widthMm: Math.round(trackManager.widthMm),
+        heightMm: Math.round(trackManager.heightMm),
+        startPose: trackManager.startPose ? {
+          xMm: trackManager.startPose.xMm,
+          yMm: trackManager.startPose.yMm,
+          theta: trackManager.startPose.theta || 0
+        } : null,
+        finishPoint: trackManager.finishPoint ? {
+          xMm: trackManager.finishPoint.xMm,
+          yMm: trackManager.finishPoint.yMm,
+          radiusMm: trackManager.finishPoint.radiusMm || 60
+        } : null,
+        pp: pickPlace ? {
+          boxes: pickPlace.boxes.map(function(b) {
+            return { id: b.id, homeXMm: b.homeXMm, homeYMm: b.homeYMm, sizeMm: b.sizeMm || 40 };
+          }),
+          dropZones: pickPlace.dropZones.map(function(dz) {
+            return { id: dz.id, xMm: dz.xMm, yMm: dz.yMm, radiusMm: dz.radiusMm || 65 };
+          }),
+          activeBoxId: pickPlace.activeBoxId,
+          activeDropZoneId: pickPlace.activeDropZoneId
+        } : null
+      };
+    }
+
+    function updateUndoRedoButtons() {
+      var uDis = undoStack.length === 0;
+      var rDis = redoStack.length === 0;
+      ['btnSimUndo', 'btnSimFsUndo'].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (el) el.disabled = uDis;
+      });
+      ['btnSimRedo', 'btnSimFsRedo'].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (el) el.disabled = rDis;
+      });
+    }
+
+    function pushSimHistorySnapshot() {
+      var snap = captureSimLayoutSnapshot();
+      if (!snap) return;
+      var sig = JSON.stringify(snap);
+      if (undoStack.length > 0 && undoStack[undoStack.length - 1]._sig === sig) return;
+      snap._sig = sig;
+      undoStack.push(snap);
+      if (undoStack.length > MAX_SIM_HISTORY) undoStack.shift();
+      redoStack = [];
+      updateUndoRedoButtons();
+    }
+
+    function applySimLayoutSnapshot(snap) {
+      if (!snap || !trackManager) return;
+      if (simEngine && simEngine.running) simEngine.pause();
+      if (snap.widthMm && trackManager.widthMm > 0 && Math.abs(snap.widthMm - trackManager.widthMm) > 1) {
+        try {
+          trackManager.rescaleTrack(snap.widthMm / trackManager.widthMm);
+        } catch (e) {}
+      }
+      if (snap.startPose) {
+        trackManager.setStartPose(snap.startPose.xMm, snap.startPose.yMm, snap.startPose.theta || 0, false);
+      }
+      if (snap.finishPoint) {
+        trackManager.setFinishPoint(snap.finishPoint.xMm, snap.finishPoint.yMm, snap.finishPoint.radiusMm);
+      }
+      if (snap.pp && pickPlace) {
+        pickPlace.boxes = snap.pp.boxes.map(function(b) {
+          return {
+            id: b.id,
+            homeXMm: b.homeXMm,
+            homeYMm: b.homeYMm,
+            xMm: b.homeXMm,
+            yMm: b.homeYMm,
+            theta: 0,
+            sizeMm: b.sizeMm || 40,
+            state: 'idle'
+          };
+        });
+        pickPlace.dropZones = snap.pp.dropZones.map(function(dz) {
+          return {
+            id: dz.id,
+            xMm: dz.xMm,
+            yMm: dz.yMm,
+            radiusMm: dz.radiusMm || 65,
+            occupiedCount: 0
+          };
+        });
+        pickPlace.activeBoxId = snap.pp.activeBoxId;
+        pickPlace.activeDropZoneId = snap.pp.activeDropZoneId;
+        pickPlace.grippedBoxId = null;
+        pickPlace.saveState();
+      }
+      savePersistedTrackState();
+      resetSimulationWorld();
+      updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+    }
+
+    function undoSimLayout() {
+      if (undoStack.length === 0) return;
+      var cur = captureSimLayoutSnapshot();
+      if (cur) {
+        cur._sig = JSON.stringify(cur);
+        redoStack.push(cur);
+      }
+      var prev = undoStack.pop();
+      applySimLayoutSnapshot(prev);
+      updateUndoRedoButtons();
+    }
+
+    function redoSimLayout() {
+      if (redoStack.length === 0) return;
+      var cur = captureSimLayoutSnapshot();
+      if (cur) {
+        cur._sig = JSON.stringify(cur);
+        undoStack.push(cur);
+      }
+      var next = redoStack.pop();
+      applySimLayoutSnapshot(next);
+      updateUndoRedoButtons();
+    }
+
+    ['btnSimUndo', 'btnSimFsUndo'].forEach(function(id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('click', undoSimLayout);
+    });
+    ['btnSimRedo', 'btnSimFsRedo'].forEach(function(id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('click', redoSimLayout);
+    });
+
+    document.addEventListener('keydown', function(e) {
+      if (!isSimModalOpen) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      var tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      var k = (e.key || '').toLowerCase();
+      if (k === 'z' && !e.shiftKey) {
+        if (undoStack.length > 0) {
+          e.preventDefault();
+          undoSimLayout();
+        }
+      } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
+        if (redoStack.length > 0) {
+          e.preventDefault();
+          redoSimLayout();
+        }
+      }
+    });
+
     if (btnModeBox) btnModeBox.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('box'); });
     if (btnAddBox) {
       btnAddBox.addEventListener('click', function() {
         if (!pickPlace) return;
         if (simEngine && simEngine.running) simEngine.pause();
+        pushSimHistorySnapshot();
         scalePtA = null; scalePtB = null;
         var lastB = pickPlace.boxes.length > 0 ? pickPlace.boxes[pickPlace.boxes.length - 1] : null;
         var maxW = (trackManager && trackManager.widthMm) ? trackManager.widthMm - 40 : 2800;
@@ -1084,6 +1304,7 @@
       btnAddDropZone.addEventListener('click', function() {
         if (!pickPlace) return;
         if (simEngine && simEngine.running) simEngine.pause();
+        pushSimHistorySnapshot();
         scalePtA = null; scalePtB = null;
         var lastDz = pickPlace.dropZones.length > 0 ? pickPlace.dropZones[pickPlace.dropZones.length - 1] : null;
         var maxW = (trackManager && trackManager.widthMm) ? trackManager.widthMm - 70 : 2800;
@@ -1100,6 +1321,7 @@
     if (btnRemovePP) {
       btnRemovePP.addEventListener('click', function() {
         if (!pickPlace || (simEngine && simEngine.running)) return;
+        pushSimHistorySnapshot();
         if (placementMode === 'dropzone') {
           pickPlace.removeDropZone(pickPlace.activeDropZoneId);
         } else {
@@ -1128,69 +1350,100 @@
     var btnApplyScale = document.getElementById('btnSimApplyScale');
     var btnCancelScale = document.getElementById('btnSimCancelScale');
 
+    var btnFsModeStart = document.getElementById('btnSimFsModeStart');
+    var btnFsModeFinish = document.getElementById('btnSimFsModeFinish');
+    var btnFsModeBox = document.getElementById('btnSimFsModeBox');
+    var btnFsModeDropZone = document.getElementById('btnSimFsModeDropZone');
+    var btnFsScale = document.getElementById('btnSimFsScale');
+    var elFsScaleBar = document.getElementById('simFsScaleBar');
+    var elFsScaleStatus = document.getElementById('simFsScaleStatus');
+    var btnFsApplyScale = document.getElementById('btnSimFsApplyScale');
+    var btnFsCancelScale = document.getElementById('btnSimFsCancelScale');
+
+    function setScaleUiState(msg, applyDisabled) {
+      if (elScaleStatus) elScaleStatus.textContent = msg;
+      if (elFsScaleStatus) elFsScaleStatus.textContent = msg;
+      if (btnApplyScale) btnApplyScale.disabled = applyDisabled;
+      if (btnFsApplyScale) btnFsApplyScale.disabled = applyDisabled;
+    }
+
     function setPlacementMode(mode) {
       placementMode = mode || 'start';
+      var isCalib = (placementMode === 'calibrate_a' || placementMode === 'calibrate_b');
       if (btnModeStart) btnModeStart.classList.toggle('active', placementMode === 'start');
       if (btnModeFinish) btnModeFinish.classList.toggle('active', placementMode === 'finish');
       if (btnModeBox) btnModeBox.classList.toggle('active', placementMode === 'box');
       if (btnModeDropZone) btnModeDropZone.classList.toggle('active', placementMode === 'dropzone');
-      if (btnCalibrateScale) {
-        btnCalibrateScale.classList.toggle('active', placementMode === 'calibrate_a' || placementMode === 'calibrate_b');
-      }
-      if (elScaleBar) {
-        elScaleBar.classList.toggle('hidden', placementMode !== 'calibrate_a' && placementMode !== 'calibrate_b');
-      }
+      if (btnCalibrateScale) btnCalibrateScale.classList.toggle('active', isCalib);
+      if (elScaleBar) elScaleBar.classList.toggle('hidden', !isCalib);
+
+      if (btnFsModeStart) btnFsModeStart.classList.toggle('active', placementMode === 'start');
+      if (btnFsModeFinish) btnFsModeFinish.classList.toggle('active', placementMode === 'finish');
+      if (btnFsModeBox) btnFsModeBox.classList.toggle('active', placementMode === 'box');
+      if (btnFsModeDropZone) btnFsModeDropZone.classList.toggle('active', placementMode === 'dropzone');
+      if (btnFsScale) btnFsScale.classList.toggle('active', isCalib);
+      if (elFsScaleBar) elFsScaleBar.classList.toggle('hidden', !isCalib);
     }
-    if (btnModeStart) btnModeStart.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('start'); });
-    if (btnModeFinish) btnModeFinish.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('finish'); });
-    if (btnCalibrateScale) {
-      btnCalibrateScale.addEventListener('click', function() {
-        if (simEngine && simEngine.running) simEngine.pause();
-        scalePtA = null;
-        scalePtB = null;
-        if (elScaleStatus) elScaleStatus.textContent = 'Langkah 1/2: Klik/tap Titik A pada track...';
-        if (btnApplyScale) btnApplyScale.disabled = true;
-        setPlacementMode('calibrate_a');
-      });
+
+    function startCalibrationFlow() {
+      if (simEngine && simEngine.running) simEngine.pause();
+      scalePtA = null;
+      scalePtB = null;
+      setScaleUiState('Langkah 1/2: Klik/tap Titik A pada track...', true);
+      setPlacementMode('calibrate_a');
     }
-    if (btnCancelScale) {
-      btnCancelScale.addEventListener('click', function() {
+
+    function cancelCalibrationFlow() {
+      scalePtA = null;
+      scalePtB = null;
+      setPlacementMode('start');
+    }
+
+    function applyCalibrationScale(fromFs) {
+      if (!trackManager || !scalePtA || !scalePtB) return;
+      var measuredMm = Math.hypot(scalePtB.xMm - scalePtA.xMm, scalePtB.yMm - scalePtA.yMm);
+      if (measuredMm < 10) {
+        setStatusMessage('Jarak titik A dan B terlalu dekat. Pilih 2 titik yang lebih berjauhan.', 'error');
+        return;
+      }
+      var inputEl = document.getElementById(fromFs ? 'simFsScaleInput' : 'simScaleInput');
+      var unitEl = document.getElementById(fromFs ? 'simFsScaleUnit' : 'simScaleUnit');
+      var rawVal = parseFloat(inputEl ? inputEl.value : 0);
+      var unit = (unitEl && unitEl.value) || 'm';
+      var mult = unit === 'm' ? 1000 : (unit === 'cm' ? 10 : 1);
+      var realMm = rawVal * mult;
+      if (!isFinite(realMm) || realMm <= 0) {
+        setStatusMessage('Masukkan jarak asli yang valid (> 0).', 'error');
+        return;
+      }
+      try {
+        pushSimHistorySnapshot();
+        var ratio = realMm / measuredMm;
+        var info = trackManager.rescaleTrack(ratio);
+        savePersistedTrackState();
         scalePtA = null;
         scalePtB = null;
         setPlacementMode('start');
-      });
+        resetSimulationWorld();
+        updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+        setStatusMessage('Skala track berhasil disesuaikan menjadi ' + info.widthMm + '×' + info.heightMm + ' mm (ukuran fisik robot tetap konstan).', 'success');
+      } catch (scaleErr) {
+        setStatusMessage('Gagal mengubah skala track: ' + scaleErr.message, 'error');
+      }
     }
-    if (btnApplyScale) {
-      btnApplyScale.addEventListener('click', function() {
-        if (!trackManager || !scalePtA || !scalePtB) return;
-        var measuredMm = Math.hypot(scalePtB.xMm - scalePtA.xMm, scalePtB.yMm - scalePtA.yMm);
-        if (measuredMm < 10) {
-          setStatusMessage('Jarak titik A dan B terlalu dekat. Pilih 2 titik yang lebih berjauhan.', 'error');
-          return;
-        }
-        var rawVal = parseFloat(document.getElementById('simScaleInput').value);
-        var unit = document.getElementById('simScaleUnit').value || 'm';
-        var mult = unit === 'm' ? 1000 : (unit === 'cm' ? 10 : 1);
-        var realMm = rawVal * mult;
-        if (!isFinite(realMm) || realMm <= 0) {
-          setStatusMessage('Masukkan jarak asli yang valid (> 0).', 'error');
-          return;
-        }
-        try {
-          var ratio = realMm / measuredMm;
-          var info = trackManager.rescaleTrack(ratio);
-          savePersistedTrackState();
-          scalePtA = null;
-          scalePtB = null;
-          setPlacementMode('start');
-          resetSimulationWorld();
-          updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
-          setStatusMessage('Skala track berhasil disesuaikan menjadi ' + info.widthMm + '×' + info.heightMm + ' mm (ukuran fisik robot tetap konstan).', 'success');
-        } catch (scaleErr) {
-          setStatusMessage('Gagal mengubah skala track: ' + scaleErr.message, 'error');
-        }
-      });
-    }
+
+    if (btnModeStart) btnModeStart.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('start'); });
+    if (btnModeFinish) btnModeFinish.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('finish'); });
+    if (btnCalibrateScale) btnCalibrateScale.addEventListener('click', startCalibrationFlow);
+    if (btnCancelScale) btnCancelScale.addEventListener('click', cancelCalibrationFlow);
+    if (btnApplyScale) btnApplyScale.addEventListener('click', function() { applyCalibrationScale(false); });
+    if (btnFsModeStart) btnFsModeStart.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('start'); });
+    if (btnFsModeFinish) btnFsModeFinish.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('finish'); });
+    if (btnFsModeBox) btnFsModeBox.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('box'); });
+    if (btnFsModeDropZone) btnFsModeDropZone.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('dropzone'); });
+    if (btnFsScale) btnFsScale.addEventListener('click', startCalibrationFlow);
+    if (btnFsCancelScale) btnFsCancelScale.addEventListener('click', cancelCalibrationFlow);
+    if (btnFsApplyScale) btnFsApplyScale.addEventListener('click', function() { applyCalibrationScale(true); });
 
     // Atur Posisi Start Robot via input atau drag langsung di kanvas
     var btnApplyPose = document.getElementById('btnSimApplyPose');
@@ -1198,6 +1451,7 @@
       btnApplyPose.addEventListener('click', function() {
         if (!trackManager || !physics) return;
         if (simEngine && simEngine.running) simEngine.pause();
+        pushSimHistorySnapshot();
         var xMm = parseFloat(document.getElementById('simStartX').value) || 0;
         var yMm = parseFloat(document.getElementById('simStartY').value) || 0;
         var deg = parseFloat(document.getElementById('simStartTheta').value) || 0;
@@ -1211,6 +1465,7 @@
     function rotateRobotByDeg(deltaDeg) {
       if (!trackManager || !physics) return;
       if (simEngine && simEngine.running) simEngine.pause();
+      pushSimHistorySnapshot();
       var sp = trackManager.startPose || { xMm: 1100, yMm: 1120, theta: 0 };
       var curDeg = Math.round((sp.theta * 180) / Math.PI);
       var nextDeg = curDeg + deltaDeg;
@@ -1242,16 +1497,14 @@
         if (placementMode === 'calibrate_a') {
           scalePtA = { xMm: pt.xMm, yMm: pt.yMm };
           scalePtB = null;
-          if (elScaleStatus) elScaleStatus.textContent = 'Langkah 2/2: Klik/tap Titik B pada track...';
-          if (btnApplyScale) btnApplyScale.disabled = true;
+          setScaleUiState('Langkah 2/2: Klik/tap Titik B pada track...', true);
           setPlacementMode('calibrate_b');
           return true;
         }
         if (placementMode === 'calibrate_b') {
           scalePtB = { xMm: pt.xMm, yMm: pt.yMm };
           var distMm = Math.round(Math.hypot(scalePtB.xMm - scalePtA.xMm, scalePtB.yMm - scalePtA.yMm));
-          if (elScaleStatus) elScaleStatus.textContent = 'Jarak A–B saat ini: ' + distMm + ' mm. Jarak asli:';
-          if (btnApplyScale) btnApplyScale.disabled = false;
+          setScaleUiState('Jarak A–B saat ini: ' + distMm + ' mm. Jarak asli:', false);
           return true;
         }
         return false;
@@ -1308,6 +1561,7 @@
       trackCanvas.addEventListener('mousedown', function(e) {
         if (simEngine && simEngine.running) return;
         if (handleCalibrationTap(e.clientX, e.clientY)) return;
+        pushSimHistorySnapshot();
         selectNearestPickPlaceItem(e.clientX, e.clientY);
         isDraggingRobot = true;
         moveRobotToPointer(e.clientX, e.clientY);
@@ -1330,6 +1584,7 @@
           return;
         }
         if (canvasZoom <= 1.0 || placementMode === 'finish' || isNearActiveMarker(t.clientX, t.clientY)) {
+          pushSimHistorySnapshot();
           selectNearestPickPlaceItem(t.clientX, t.clientY);
           isDraggingRobot = true;
           e.preventDefault();
@@ -1360,7 +1615,202 @@
     var btnZoomFit = document.getElementById('btnSimZoomFit');
     if (btnZoomIn) btnZoomIn.addEventListener('click', function() { setCanvasZoom(canvasZoom + 0.25); });
     if (btnZoomOut) btnZoomOut.addEventListener('click', function() { setCanvasZoom(canvasZoom - 0.25); });
-    if (btnZoomFit) btnZoomFit.addEventListener('click', function() { setCanvasZoom(1.0); });
+    if (btnZoomFit) btnZoomFit.addEventListener('click', function() {
+      followRobotMode = false;
+      updateFollowButtons();
+      setCanvasZoom(1.0);
+    });
+
+    function updateFollowButtons() {
+      var b1 = document.getElementById('btnSimFollowRobot');
+      var b2 = document.getElementById('btnSimFsFollow');
+      if (b1) b1.classList.toggle('active', followRobotMode);
+      if (b2) b2.classList.toggle('active', followRobotMode);
+    }
+    function toggleFollowRobot() {
+      followRobotMode = !followRobotMode;
+      if (followRobotMode && canvasZoom <= 1.25) {
+        setCanvasZoom(2.5);
+      }
+      updateFollowButtons();
+    }
+
+    var btnFollow = document.getElementById('btnSimFollowRobot');
+    var btnFullscreen = document.getElementById('btnSimFullscreen');
+    var btnFsLayout = document.getElementById('btnSimFsLayout');
+    var btnFsToggleLayout = document.getElementById('btnSimFsToggleLayout');
+    var fsLayoutBarEl = document.getElementById('simFsLayoutBar');
+    var btnPopout = document.getElementById('btnSimPopout');
+    var canvasWrapEl = document.getElementById('simCanvasWrap');
+    var fsHudEl = document.getElementById('simFullscreenHud');
+    var fsDragHandleEl = document.getElementById('simFsDragHandle');
+    var fsLayoutActive = false;
+
+    // Buat floating menu fullscreen dapat digeser-geser (mouse & touch)
+    if (fsHudEl) {
+      var hudDragging = false;
+      var hudStartX = 0, hudStartY = 0, hudOrigLeft = 0, hudOrigTop = 0;
+
+      var startHudDrag = function(clientX, clientY) {
+        var rect = fsHudEl.getBoundingClientRect();
+        fsHudEl.style.transform = 'none';
+        fsHudEl.style.left = rect.left + 'px';
+        fsHudEl.style.top = rect.top + 'px';
+        hudStartX = clientX;
+        hudStartY = clientY;
+        hudOrigLeft = rect.left;
+        hudOrigTop = rect.top;
+        hudDragging = true;
+        fsHudEl.classList.add('dragging');
+      };
+      var moveHudDrag = function(clientX, clientY) {
+        if (!hudDragging) return;
+        var dx = clientX - hudStartX;
+        var dy = clientY - hudStartY;
+        var maxL = Math.max(8, window.innerWidth - fsHudEl.offsetWidth - 8);
+        var maxT = Math.max(8, window.innerHeight - fsHudEl.offsetHeight - 8);
+        var nextL = Math.max(8, Math.min(maxL, hudOrigLeft + dx));
+        var nextT = Math.max(8, Math.min(maxT, hudOrigTop + dy));
+        fsHudEl.style.left = nextL + 'px';
+        fsHudEl.style.top = nextT + 'px';
+      };
+      var endHudDrag = function() {
+        if (!hudDragging) return;
+        hudDragging = false;
+        fsHudEl.classList.remove('dragging');
+      };
+
+      fsHudEl.addEventListener('mousedown', function(e) {
+        e.stopPropagation();
+        var isInteractive = e.target && e.target.closest('button, input, select, a');
+        if (isInteractive && e.target !== fsDragHandleEl) return;
+        startHudDrag(e.clientX, e.clientY);
+      });
+      window.addEventListener('mousemove', function(e) {
+        if (hudDragging) moveHudDrag(e.clientX, e.clientY);
+      });
+      window.addEventListener('mouseup', endHudDrag);
+
+      fsHudEl.addEventListener('touchstart', function(e) {
+        e.stopPropagation();
+        if (!e.touches || e.touches.length !== 1) return;
+        var isInteractive = e.target && e.target.closest('button, input, select, a');
+        if (isInteractive && e.target !== fsDragHandleEl) return;
+        e.preventDefault();
+        startHudDrag(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: false });
+      window.addEventListener('touchmove', function(e) {
+        if (!hudDragging || !e.touches || e.touches.length !== 1) return;
+        moveHudDrag(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: false });
+      window.addEventListener('touchend', endHudDrag);
+      window.addEventListener('touchcancel', endHudDrag);
+    }
+
+    function setFsLayoutActive(enabled) {
+      fsLayoutActive = Boolean(enabled);
+      if (fsLayoutBarEl) fsLayoutBarEl.classList.toggle('hidden', !fsLayoutActive);
+      if (btnFsToggleLayout) btnFsToggleLayout.classList.toggle('active', fsLayoutActive);
+      if (btnFsLayout) btnFsLayout.classList.toggle('active', fsLayoutActive && document.fullscreenElement === canvasWrapEl);
+      var btnFsFollowEl = document.getElementById('btnSimFsFollow');
+      if (btnFsFollowEl) btnFsFollowEl.classList.toggle('hidden', fsLayoutActive);
+    }
+
+    if (btnFollow) btnFollow.addEventListener('click', toggleFollowRobot);
+    if (btnFullscreen && canvasWrapEl) {
+      btnFullscreen.addEventListener('click', function() {
+        setFsLayoutActive(false);
+        if (!document.fullscreenElement) {
+          canvasWrapEl.requestFullscreen && canvasWrapEl.requestFullscreen();
+        } else {
+          document.exitFullscreen && document.exitFullscreen();
+        }
+      });
+    }
+    if (btnFsLayout && canvasWrapEl) {
+      btnFsLayout.addEventListener('click', function() {
+        if (simEngine && simEngine.running) simEngine.pause();
+        setFsLayoutActive(true);
+        if (!document.fullscreenElement) {
+          canvasWrapEl.requestFullscreen && canvasWrapEl.requestFullscreen();
+        }
+      });
+    }
+    if (btnFsToggleLayout) {
+      btnFsToggleLayout.addEventListener('click', function() {
+        if (!fsLayoutActive && simEngine && simEngine.running) simEngine.pause();
+        setFsLayoutActive(!fsLayoutActive);
+      });
+    }
+    if (btnPopout) {
+      btnPopout.addEventListener('click', function() {
+        popoutHasConnected = true;
+        window.open('/sim-view.html', 'arduiblok_sim_live_view', 'width=1200,height=800');
+        setTimeout(broadcastTrackSnapshot, 400);
+      });
+    }
+
+    document.addEventListener('fullscreenchange', function() {
+      var isFsNow = (document.fullscreenElement === canvasWrapEl);
+      if (fsHudEl) fsHudEl.classList.toggle('hidden', !isFsNow);
+      if (btnFullscreen) btnFullscreen.classList.toggle('active', isFsNow && !fsLayoutActive);
+      if (btnFsLayout) btnFsLayout.classList.toggle('active', isFsNow && fsLayoutActive);
+      lastFitBox = null;
+    });
+
+    var btnFsRotLeft = document.getElementById('btnSimFsRotLeft');
+    var btnFsRotRight = document.getElementById('btnSimFsRotRight');
+    var btnFsAddBox = document.getElementById('btnSimFsAddBox');
+    var btnFsAddDropZone = document.getElementById('btnSimFsAddDropZone');
+    var btnFsRemovePP = document.getElementById('btnSimFsRemovePP');
+    var btnFsResetBoxes = document.getElementById('btnSimFsResetBoxes');
+    if (btnFsRotLeft) btnFsRotLeft.addEventListener('click', function() { rotateRobotByDeg(-15); });
+    if (btnFsRotRight) btnFsRotRight.addEventListener('click', function() { rotateRobotByDeg(15); });
+    if (btnFsAddBox && btnAddBox) btnFsAddBox.addEventListener('click', function() { btnAddBox.click(); });
+    if (btnFsAddDropZone && btnAddDropZone) btnFsAddDropZone.addEventListener('click', function() { btnAddDropZone.click(); });
+    if (btnFsRemovePP && btnRemovePP) btnFsRemovePP.addEventListener('click', function() { btnRemovePP.click(); });
+    if (btnFsResetBoxes && btnResetBoxes) btnFsResetBoxes.addEventListener('click', function() { btnResetBoxes.click(); });
+
+    var btnFsRun = document.getElementById('btnSimFsRun');
+    var btnFsPause = document.getElementById('btnSimFsPause');
+    var btnFsReset = document.getElementById('btnSimFsReset');
+    var btnFsFollow = document.getElementById('btnSimFsFollow');
+    var btnFsZoomIn = document.getElementById('btnSimFsZoomIn');
+    var btnFsZoomOut = document.getElementById('btnSimFsZoomOut');
+    var btnFsZoomFit = document.getElementById('btnSimFsZoomFit');
+    var btnFsExit = document.getElementById('btnSimFsExit');
+
+    if (btnFsRun) btnFsRun.addEventListener('click', function() { if (simEngine && simEngine.lastFlashBytes) simEngine.start(); else compileAndLoad(true); });
+    if (btnFsPause) btnFsPause.addEventListener('click', function() { if (simEngine) simEngine.pause(); });
+    if (btnFsReset) btnFsReset.addEventListener('click', function() { if (simEngine) { simEngine.reset(); resetSimulationWorld(); updateTelemetryUI(simEngine.getStats()); } });
+    if (btnFsFollow) btnFsFollow.addEventListener('click', toggleFollowRobot);
+    if (btnFsZoomIn) btnFsZoomIn.addEventListener('click', function() { setCanvasZoom(canvasZoom + 0.25); });
+    if (btnFsZoomOut) btnFsZoomOut.addEventListener('click', function() { setCanvasZoom(canvasZoom - 0.25); });
+    if (btnFsZoomFit) btnFsZoomFit.addEventListener('click', function() { followRobotMode = false; updateFollowButtons(); setCanvasZoom(1.0); });
+    if (btnFsExit) btnFsExit.addEventListener('click', function() { if (document.fullscreenElement) document.exitFullscreen(); });
+
+    if (liveBroadcastChannel) {
+      liveBroadcastChannel.onmessage = function(ev) {
+        var msg = ev.data || {};
+        if (msg.type === 'hello') {
+          popoutHasConnected = true;
+          broadcastTrackSnapshot();
+        } else if (msg.type === 'cmd') {
+          if (msg.action === 'run') {
+            if (simEngine && simEngine.lastFlashBytes) simEngine.start();
+            else compileAndLoad(true);
+          } else if (msg.action === 'pause') {
+            if (simEngine) simEngine.pause();
+          } else if (msg.action === 'reset') {
+            if (simEngine) {
+              simEngine.reset();
+              resetSimulationWorld();
+              updateTelemetryUI(simEngine.getStats());
+            }
+          }
+        }
+      };
+    }
 
     if (trackCanvas && trackCanvas.parentElement) {
       trackCanvas.parentElement.addEventListener('wheel', function(e) {

@@ -2115,6 +2115,8 @@
           <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimRemovePP" title="Hapus Box atau Drop Zone yang dipilih (minimal 1)">🗑️ Hapus</button>
           <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimResetBoxes" title="Kembalikan Box ke posisi awal">🔄 Reset Box</button>
           <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimCalibrateScale" title="Ukur jarak 2 titik (A-B) di track untuk menyesuaikan skala ukuran track">📏 Skala Track</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimUndo" title="Undo tata letak / skala (Ctrl+Z)" disabled>↩️ Undo</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimRedo" title="Redo tata letak / skala (Ctrl+Y)" disabled>↪️ Redo</button>
         </div>
         <span class="sim-finish-coord" id="simFinishCoordLabel">Finish: (1100, 1120)</span>
         <label>X (mm): <input type="number" id="simStartX" step="10" value="1100"></label>
@@ -2129,6 +2131,12 @@
           <button class="btn btn-secondary sim-zoom-btn" id="btnSimZoomOut">-</button>
           <button class="btn btn-secondary sim-zoom-btn" id="btnSimZoomFit">Fit (<span id="simZoomLabel">100%</span>)</button>
           <button class="btn btn-secondary sim-zoom-btn" id="btnSimZoomIn">+</button>
+        </div>
+        <div class="sim-view-group">
+          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimFollowRobot" title="Kamera mengikuti posisi robot secara real-time (mode Jog / Follow)">🎯 Ikuti Robot</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimFullscreen" title="Tampilkan area track dalam layar penuh (Fullscreen)">⛶ Fullscreen</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimFsLayout" title="Buka layar penuh untuk menata posisi robot, box, drop zone, dan skala track">🛠️ Tata Letak</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimPopout" title="Buka tampilan track live di tab baru">↗ Tab Baru</button>
         </div>
       </div>
 
@@ -2149,10 +2157,51 @@
       <div class="sim-layout">
         <!-- Kolom Kiri: Kanvas Lintasan & Telemetri -->
         <div class="sim-main-col">
-          <div class="sim-canvas-wrap">
+          <div class="sim-canvas-wrap" id="simCanvasWrap">
             <canvas id="simTrackCanvas"></canvas>
             <div id="simOffTrackBanner" class="sim-offtrack-badge hidden">⚠ ROBOT KELUAR JALUR</div>
             <div id="simFinishBanner" class="sim-finish-banner hidden">🏁 FINISH!</div>
+            <div id="simFullscreenHud" class="sim-fs-hud hidden">
+              <div class="sim-fs-drag-handle" id="simFsDragHandle" title="Tahan dan geser untuk memindahkan posisi menu">⋮⋮ Geser Menu</div>
+              <div class="sim-fs-hud-row">
+                <button type="button" class="btn btn-compile btn-sm" id="btnSimFsRun">▶ Jalankan</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsPause">⏸ Jeda</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsReset">↺ Ulang</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsToggleLayout" title="Tampilkan/sembunyikan alat tata letak &amp; skala">🛠️ Tata Letak</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsFollow">🎯 Ikuti Robot</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsZoomOut">-</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsZoomFit">Fit</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsZoomIn">+</button>
+                <span class="sim-fs-time" id="simFsTimeLabel">0.00 dtk</span>
+                <button type="button" class="btn btn-danger btn-sm" id="btnSimFsExit">✕ Keluar</button>
+              </div>
+              <div class="sim-fs-hud-row sim-fs-layout-row hidden" id="simFsLayoutBar">
+                <button type="button" class="btn btn-secondary btn-sm sim-marker-btn active" id="btnSimFsModeStart">📍 Start</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsRotLeft" title="Putar robot -15°">↺ -15°</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsRotRight" title="Putar robot +15°">+15° ↻</button>
+                <button type="button" class="btn btn-secondary btn-sm sim-marker-btn" id="btnSimFsModeFinish">🏁 Finish</button>
+                <button type="button" class="btn btn-secondary btn-sm sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimFsModeBox">📦 Geser Box</button>
+                <button type="button" class="btn btn-secondary btn-sm sim-pp-only sim-pp-hidden" id="btnSimFsAddBox">➕ Box</button>
+                <button type="button" class="btn btn-secondary btn-sm sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimFsModeDropZone">🎯 Drop Zone</button>
+                <button type="button" class="btn btn-secondary btn-sm sim-pp-only sim-pp-hidden" id="btnSimFsAddDropZone">➕ DZ</button>
+                <button type="button" class="btn btn-secondary btn-sm sim-pp-only sim-pp-hidden" id="btnSimFsRemovePP">🗑️ Hapus</button>
+                <button type="button" class="btn btn-secondary btn-sm sim-pp-only sim-pp-hidden" id="btnSimFsResetBoxes">🔄 Reset Box</button>
+                <button type="button" class="btn btn-secondary btn-sm sim-marker-btn" id="btnSimFsScale">📏 Skala Track</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsUndo" title="Undo (Ctrl+Z)" disabled>↩️ Undo</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsRedo" title="Redo (Ctrl+Y)" disabled>↪️ Redo</button>
+              </div>
+              <div class="sim-fs-hud-row sim-fs-scale-row hidden" id="simFsScaleBar">
+                <span id="simFsScaleStatus">Langkah 1/2: Klik/tap Titik A pada track...</span>
+                <label>Jarak: <input type="number" id="simFsScaleInput" step="any" min="1" value="2"></label>
+                <select id="simFsScaleUnit" class="form-select sim-compact-select">
+                  <option value="m" selected>m</option>
+                  <option value="cm">cm</option>
+                  <option value="mm">mm</option>
+                </select>
+                <button type="button" class="btn btn-compile btn-sm" id="btnSimFsApplyScale" disabled>Terapkan Skala</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsCancelScale">Batal</button>
+              </div>
+            </div>
           </div>
 
           <div class="sim-telemetry-panel">
