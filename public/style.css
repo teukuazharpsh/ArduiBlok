@@ -7485,6 +7485,10 @@ body.mode-text #blocklyDiv {
   color: var(--text-primary);
 }
 
+.sim-pp-hidden {
+  display: none !important;
+}
+
 /* Modal Desainer Robot Kustom */
 .rd-modal-content {
   width: min(920px, 95vw);

@@ -787,4 +787,32 @@ arduinoGenerator.forBlock['lf_set_motors'] = function(block, generator) {
   return '  _lfSetMotors(' + leftSpd + ', ' + rightSpd + ');\n';
 };
 
+arduinoGenerator.forBlock['lf_ir_object_detected'] = function(block, generator) {
+  var irPin = parseInt(block.getFieldValue('IR_PIN'), 10);
+  if (isNaN(irPin)) irPin = 2;
+  var activeLevel = block.getFieldValue('ACTIVE_LEVEL') || 'LOW';
+  generator.setups_['lf_ir_pin_' + irPin] = 'pinMode(' + irPin + ', INPUT);';
+  var meta = ensureLfDefaults(generator);
+  meta.pickPlace = meta.pickPlace || { irPin: 2, irActiveLow: true, servoPin: 9 };
+  meta.pickPlace.irPin = irPin;
+  meta.pickPlace.irActiveLow = (activeLevel === 'LOW');
+  return ['(digitalRead(' + irPin + ') == ' + activeLevel + ')', generator.ORDER_EQUALITY];
+};
+
+arduinoGenerator.forBlock['lf_gripper_servo'] = function(block, generator) {
+  var servoPin = parseInt(block.getFieldValue('SERVO_PIN'), 10);
+  if (isNaN(servoPin)) servoPin = 9;
+  var angle = parseInt(block.getFieldValue('ANGLE'), 10);
+  if (isNaN(angle)) angle = 90;
+  angle = Math.max(0, Math.min(180, angle));
+
+  generator.includes_['servo_lib'] = '#include <Servo.h>';
+  generator.declarations_['lf_gripper_servo_' + servoPin] = 'Servo _lfGripper' + servoPin + ';';
+  generator.setups_['lf_gripper_attach_' + servoPin] = '_lfGripper' + servoPin + '.attach(' + servoPin + ');';
+  var meta = ensureLfDefaults(generator);
+  meta.pickPlace = meta.pickPlace || { irPin: 2, irActiveLow: true, servoPin: 9 };
+  meta.pickPlace.servoPin = servoPin;
+  return '  _lfGripper' + servoPin + '.write(' + angle + ');\n';
+};
+
 

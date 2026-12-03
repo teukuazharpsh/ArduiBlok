@@ -65,7 +65,12 @@
         mode: 'analog',
         pins: ['A0', 'A1', 'A2', 'A3', 'A4']
       },
-      ledPin: 13
+      ledPin: 13,
+      pickPlace: {
+        irPin: 19, // A5
+        irActiveLow: true,
+        servoPin: 9
+      }
     };
   }
 
@@ -116,6 +121,20 @@
     if (cfg.ledPin !== undefined) {
       var lp = parsePinNumber(cfg.ledPin);
       if (lp >= 0 && lp <= 19) base.ledPin = lp;
+    }
+
+    if (cfg.pickPlace && typeof cfg.pickPlace === 'object') {
+      if (cfg.pickPlace.irPin !== undefined) {
+        var ip = parsePinNumber(cfg.pickPlace.irPin);
+        if (ip >= 0 && ip <= 19) base.pickPlace.irPin = ip;
+      }
+      if (cfg.pickPlace.irActiveLow !== undefined) {
+        base.pickPlace.irActiveLow = Boolean(cfg.pickPlace.irActiveLow);
+      }
+      if (cfg.pickPlace.servoPin !== undefined) {
+        var sp = parsePinNumber(cfg.pickPlace.servoPin);
+        if (sp >= 0 && sp <= 19) base.pickPlace.servoPin = sp;
+      }
     }
 
     return base;
@@ -312,6 +331,71 @@
   };
 
   /**
+   * Pelacak lebar pulsa Servo (544..2400 us -> 0..180 derajat) berbasis siklus CPU.
+   */
+  function ServoPulseTracker(simEngine) {
+    this.simEngine = simEngine;
+    this.pinMap = (simEngineMod && simEngineMod.ARDUINO_PIN_MAP) || {};
+    this.tracked = {}; // pinNum -> { port, bit, prevHigh, riseCycle, lastPulseUs, angle }
+    var self = this;
+
+    simEngine.onPinChange(function(portName, value, oldValue, cycles) {
+      var changed = value ^ oldValue;
+      if (!changed) return;
+      for (var pinStr in self.tracked) {
+        if (!Object.prototype.hasOwnProperty.call(self.tracked, pinStr)) continue;
+        var st = self.tracked[pinStr];
+        if (st.port !== portName) continue;
+        if (!(changed & (1 << st.bit))) continue;
+
+        var isHigh = self.simEngine.isPinHigh(st.pin);
+        if (isHigh && !st.prevHigh) {
+          st.riseCycle = cycles;
+        } else if (!isHigh && st.prevHigh && st.riseCycle > 0) {
+          var pulseUs = (cycles - st.riseCycle) / 16; // 16 siklus = 1 us @ 16 MHz
+          if (pulseUs >= 400 && pulseUs <= 2600) {
+            st.lastPulseUs = pulseUs;
+            var deg = ((pulseUs - 544) / (2400 - 544)) * 180;
+            st.angle = Math.max(0, Math.min(180, Math.round(deg)));
+          }
+        }
+        st.prevHigh = isHigh;
+      }
+    });
+  }
+
+  ServoPulseTracker.prototype.trackPin = function(pinNum) {
+    if (pinNum < 0 || pinNum > 19 || this.tracked[pinNum]) return;
+    var m = this.pinMap[pinNum];
+    if (!m) return;
+    this.tracked[pinNum] = {
+      pin: pinNum,
+      port: m.port,
+      bit: m.bit,
+      prevHigh: false,
+      riseCycle: 0,
+      lastPulseUs: 0,
+      angle: 0
+    };
+  };
+
+  ServoPulseTracker.prototype.reset = function() {
+    for (var pinStr in this.tracked) {
+      if (!Object.prototype.hasOwnProperty.call(this.tracked, pinStr)) continue;
+      var st = this.tracked[pinStr];
+      st.prevHigh = false;
+      st.riseCycle = 0;
+      st.lastPulseUs = 0;
+      st.angle = 0;
+    }
+  };
+
+  ServoPulseTracker.prototype.getAngle = function(pinNum) {
+    var st = this.tracked[pinNum];
+    return st ? st.angle : 0;
+  };
+
+  /**
    * Jembatan antara SimEngine, SensorArray, TrackManager, dan RobotPhysics.
    */
   function PinBridge(simEngine, robotConfig) {
@@ -319,6 +403,7 @@
     this.config = normalizeRobotConfig(robotConfig || getDefaultRobotConfig());
     this.pwmTracker = new PwmTracker(simEngine);
     this.shiftReg74HC595 = new ShiftRegister74HC595(simEngine);
+    this.servoTracker = new ServoPulseTracker(simEngine);
     this.lastMotorCmd = {
       left: { duty: 0, dir: 0, brake: false },
       right: { duty: 0, dir: 0, brake: false }
@@ -345,15 +430,32 @@
     [11, 3, 6, 5].forEach(function(p) {
       this.pwmTracker.trackPin(p);
     }, this);
+    if (this.servoTracker && c.pickPlace && c.pickPlace.servoPin >= 0) {
+      this.servoTracker.trackPin(c.pickPlace.servoPin);
+    }
   };
 
   PinBridge.prototype.reset = function() {
     this.pwmTracker.reset();
     if (this.shiftReg74HC595) this.shiftReg74HC595.reset();
+    if (this.servoTracker) this.servoTracker.reset();
     this.lastMotorCmd = {
       left: { duty: 0, dir: 0, brake: false },
       right: { duty: 0, dir: 0, brake: false }
     };
+  };
+
+  PinBridge.prototype.writeIrObjectPin = function(detected) {
+    var pp = this.config.pickPlace || { irPin: 19, irActiveLow: true };
+    if (pp.irPin < 0) return;
+    var level = pp.irActiveLow ? !detected : Boolean(detected);
+    this.simEngine.setDigitalPin(pp.irPin, level);
+  };
+
+  PinBridge.prototype.getServoGripperAngle = function() {
+    var pp = this.config.pickPlace || { servoPin: 9 };
+    if (!this.servoTracker || pp.servoPin < 0) return 0;
+    return this.servoTracker.getAngle(pp.servoPin);
   };
 
   /**

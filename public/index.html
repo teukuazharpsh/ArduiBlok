@@ -1843,6 +1843,14 @@
           </shadow>
         </value>
       </block>
+      <block type="lf_ir_object_detected">
+        <field name="IR_PIN">19</field>
+        <field name="ACTIVE_LEVEL">LOW</field>
+      </block>
+      <block type="lf_gripper_servo">
+        <field name="SERVO_PIN">9</field>
+        <field name="ANGLE">90</field>
+      </block>
     </category>
 
     <!-- Category: Input / Output -->
@@ -2059,6 +2067,13 @@
         <button class="btn btn-secondary" id="btnSimStep" disabled title="Jalankan 10 ms langkah simulasi">Langkah (+10ms)</button>
         <button class="btn btn-secondary" id="btnSimReset" disabled>Atur Ulang</button>
 
+        <label class="sim-inline-label">Mode Robot:
+          <select id="simRobotModeSelect" class="form-select sim-compact-select">
+            <option value="line_only" selected>Line Follower Murni</option>
+            <option value="pick_place">Line Follower Pick &amp; Place</option>
+          </select>
+        </label>
+
         <label class="sim-inline-label">Kecepatan:
           <select id="simSpeedSelect" class="form-select sim-compact-select">
             <option value="0.25">0.25x</option>
@@ -2093,6 +2108,12 @@
         <div class="sim-marker-mode-group" title="Pilih penanda yang akan digeser/diletakkan di kanvas">
           <button type="button" class="btn btn-secondary sim-marker-btn active" id="btnSimModeStart">📍 Tandai Start</button>
           <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimModeFinish">🏁 Tandai Finish</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimModeBox">📦 Geser Box</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimAddBox" title="Tambah Box baru ke lintasan">➕ Box</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimModeDropZone">🎯 Drop Zone</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimAddDropZone" title="Tambah Drop Zone baru ke lintasan">➕ Drop Zone</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimRemovePP" title="Hapus Box atau Drop Zone yang dipilih (minimal 1)">🗑️ Hapus</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimResetBoxes" title="Kembalikan Box ke posisi awal">🔄 Reset Box</button>
           <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimCalibrateScale" title="Ukur jarak 2 titik (A-B) di track untuk menyesuaikan skala ukuran track">📏 Skala Track</button>
         </div>
         <span class="sim-finish-coord" id="simFinishCoordLabel">Finish: (1100, 1120)</span>
@@ -2143,6 +2164,9 @@
               <div class="sim-tel-item"><span>PWM Kanan</span><strong id="simTelPwmR">■ 0%</strong></div>
               <div class="sim-tel-item"><span>Lap</span><strong id="simTelLap">0</strong></div>
               <div class="sim-tel-item sim-tel-wide"><span>Waktu Start ➔ Finish / Lap</span><strong id="simTelLapTime">--:--.--</strong></div>
+              <div class="sim-tel-item sim-pp-only sim-pp-hidden"><span>Sensor IR Depan</span><strong id="simTelIr">AMAN</strong></div>
+              <div class="sim-tel-item sim-pp-only sim-pp-hidden"><span>Sudut Capit</span><strong id="simTelGripper">0°</strong></div>
+              <div class="sim-tel-item sim-pp-only sim-pp-hidden"><span>Status Box</span><strong id="simTelBoxState">SIAP</strong></div>
             </div>
             <div class="sim-sensors-row" id="simTelSensors"></div>
           </div>
@@ -2158,6 +2182,7 @@
             <button class="sim-cfg-tab-btn active" data-sim-tab="simTabDriver">Driver &amp; Pin</button>
             <button class="sim-cfg-tab-btn" data-sim-tab="simTabPhysics">Fisika &amp; Motor</button>
             <button class="sim-cfg-tab-btn" data-sim-tab="simTabSensors">Sensor</button>
+            <button class="sim-cfg-tab-btn sim-pp-only sim-pp-hidden" data-sim-tab="simTabPickPlace">IR &amp; Capit</button>
           </div>
 
           <div class="sim-cfg-body">
@@ -2235,6 +2260,23 @@
                 </select>
               </div>
               <label class="sim-checkbox-row"><input type="checkbox" id="simCfgSensorNoise"> Tambahkan derau Gaussian</label>
+            </div>
+
+            <!-- Tab 4: IR & Capit (Khusus Mode Pick & Place) -->
+            <div class="sim-cfg-pane hidden" id="simTabPickPlace">
+              <div class="sim-field-grid">
+                <div class="sim-field"><label>Pin Sensor IR Depan</label><input type="text" id="simCfgIrPin" value="A5" placeholder="A5 atau 19"></div>
+                <div class="sim-field"><label>Jarak Deteksi IR (mm)</label><input type="number" id="simCfgIrRange" min="20" max="300" value="85"></div>
+                <div class="sim-field"><label>Pin Servo Capit</label><input type="number" id="simCfgServoPin" min="2" max="13" value="9"></div>
+                <div class="sim-field"><label>Sudut Buka Maks (°)</label><input type="number" id="simCfgGripOpen" min="0" max="180" value="35"></div>
+                <div class="sim-field"><label>Sudut Tutup Min (°)</label><input type="number" id="simCfgGripClose" min="0" max="180" value="65"></div>
+              </div>
+              <div class="sim-field"><label>Polaritas Sensor IR</label>
+                <select id="simCfgIrActiveLow" class="form-select">
+                  <option value="true" selected>Active LOW (Umum FC-51)</option>
+                  <option value="false">Active HIGH</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -2347,6 +2389,7 @@
   <script src="simulator/track.js"></script>
   <script src="simulator/sensors.js"></script>
   <script src="simulator/pin_bridge.js"></script>
+  <script src="simulator/pick_place.js"></script>
   <script src="simulator/robot_designer.js"></script>
   <script src="simulator/sim_ui.js"></script>
 

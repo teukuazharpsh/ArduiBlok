@@ -1438,6 +1438,39 @@ Blockly.defineBlocksWithJsonArray([
     "colour": 290,
     "tooltip": "Menggerakkan motor kiri dan kanan (-255 mundur penuh .. 0 berhenti .. 255 maju penuh).",
     "helpUrl": ""
+  },
+  {
+    "type": "lf_ir_object_detected",
+    "message0": "objek terdeteksi di IR depan pin %1 (aktif %2)",
+    "args0": [
+      { "type": "field_number", "name": "IR_PIN", "value": 19, "min": 0, "max": 19 },
+      {
+        "type": "field_dropdown",
+        "name": "ACTIVE_LEVEL",
+        "options": [
+          ["LOW (FC-51)", "LOW"],
+          ["HIGH", "HIGH"]
+        ]
+      }
+    ],
+    "output": "Boolean",
+    "colour": 290,
+    "tooltip": "Mengembalikan true jika sensor IR depan mendeteksi objek Box.",
+    "helpUrl": ""
+  },
+  {
+    "type": "lf_gripper_servo",
+    "message0": "capit servo pin %1 ke sudut %2°",
+    "args0": [
+      { "type": "field_number", "name": "SERVO_PIN", "value": 9, "min": 2, "max": 13 },
+      { "type": "field_number", "name": "ANGLE", "value": 90, "min": 0, "max": 180 }
+    ],
+    "inputsInline": true,
+    "previousStatement": null,
+    "nextStatement": null,
+    "colour": 290,
+    "tooltip": "Menggerakkan servo capit (mis. 0° untuk buka, 90°-120° untuk mencapit Box).",
+    "helpUrl": ""
   }
 ]);
 

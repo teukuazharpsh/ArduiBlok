@@ -12,6 +12,134 @@
   var trackManager = null;
   var sensorArray = null;
   var pinBridge = null;
+  var pickPlace = null;
+
+  var robotMode = (typeof localStorage !== 'undefined' && localStorage.getItem('arduiblok_sim_robot_mode')) || 'line_only';
+  var lastPickPlaceStatus = null;
+  var TRACK_STORAGE_KEY = 'arduiblok_sim_track_state';
+
+  function openSimAssetDb(cb) {
+    if (typeof indexedDB === 'undefined') { cb(null); return; }
+    try {
+      var req = indexedDB.open('arduiblok_sim_db', 1);
+      req.onupgradeneeded = function(ev) {
+        var db = ev.target.result;
+        if (!db.objectStoreNames.contains('assets')) {
+          db.createObjectStore('assets');
+        }
+      };
+      req.onsuccess = function(ev) { cb(ev.target.result); };
+      req.onerror = function() { cb(null); };
+    } catch (e) {
+      cb(null);
+    }
+  }
+
+  function saveTrackAsset(key, value) {
+    openSimAssetDb(function(db) {
+      if (!db) return;
+      try {
+        var tx = db.transaction('assets', 'readwrite');
+        tx.objectStore('assets').put(value, key);
+      } catch (e) {}
+    });
+  }
+
+  function loadTrackAsset(key, cb) {
+    openSimAssetDb(function(db) {
+      if (!db) { cb(null); return; }
+      try {
+        var tx = db.transaction('assets', 'readonly');
+        var req = tx.objectStore('assets').get(key);
+        req.onsuccess = function() { cb(req.result || null); };
+        req.onerror = function() { cb(null); };
+      } catch (e) {
+        cb(null);
+      }
+    });
+  }
+
+  function savePersistedTrackState() {
+    if (!trackManager || typeof localStorage === 'undefined') return;
+    try {
+      var payload = {
+        trackId: trackManager.trackId || 'oval',
+        widthMm: Math.round(trackManager.widthMm),
+        heightMm: Math.round(trackManager.heightMm),
+        lineWidthMm: trackManager.lineWidthMm || 20,
+        startPose: trackManager.startPose ? {
+          xMm: Math.round(trackManager.startPose.xMm),
+          yMm: Math.round(trackManager.startPose.yMm),
+          theta: trackManager.startPose.theta || 0
+        } : null,
+        finishPoint: trackManager.finishPoint ? {
+          xMm: Math.round(trackManager.finishPoint.xMm),
+          yMm: Math.round(trackManager.finishPoint.yMm),
+          radiusMm: trackManager.finishPoint.radiusMm || 60
+        } : null
+      };
+      localStorage.setItem(TRACK_STORAGE_KEY, JSON.stringify(payload));
+    } catch (e) {}
+  }
+
+  function applySavedPoseAndRefresh(saved) {
+    if (!trackManager || !saved) return;
+    if (saved.startPose) {
+      trackManager.setStartPose(saved.startPose.xMm, saved.startPose.yMm, saved.startPose.theta || 0, false);
+    }
+    if (saved.finishPoint) {
+      trackManager.setFinishPoint(saved.finishPoint.xMm, saved.finishPoint.yMm, saved.finishPoint.radiusMm);
+    }
+    resetSimulationWorld();
+    updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+  }
+
+  function restorePersistedTrackState() {
+    if (!trackManager || typeof localStorage === 'undefined') return;
+    try {
+      var raw = localStorage.getItem(TRACK_STORAGE_KEY);
+      if (!raw) return;
+      var saved = JSON.parse(raw);
+      if (!saved || !saved.trackId) return;
+
+      if (saved.trackId === 'custom') {
+        loadTrackAsset('custom_track_image', function(dataUrl) {
+          if (!dataUrl || !trackManager) return;
+          var img = new Image();
+          img.onload = function() {
+            trackManager.loadCustomImage(img, saved.widthMm, saved.heightMm);
+            applySavedPoseAndRefresh(saved);
+          };
+          img.src = dataUrl;
+        });
+      } else if (saved.trackId === 'custom_dxf') {
+        loadTrackAsset('custom_track_dxf', function(dxfText) {
+          if (!dxfText || !trackManager) return;
+          try {
+            trackManager.loadDxf(dxfText, saved.lineWidthMm);
+            if (saved.widthMm && trackManager.widthMm > 0) {
+              var ratio = saved.widthMm / trackManager.widthMm;
+              if (Math.abs(ratio - 1) > 0.005) {
+                trackManager.rescaleTrack(ratio);
+              }
+            }
+            applySavedPoseAndRefresh(saved);
+          } catch (e) {}
+        });
+      } else {
+        trackManager.loadPreset(saved.trackId);
+        var selTrack = document.getElementById('simTrackSelect');
+        if (selTrack) selTrack.value = saved.trackId;
+        if (saved.widthMm && trackManager.widthMm > 0) {
+          var ratioP = saved.widthMm / trackManager.widthMm;
+          if (Math.abs(ratioP - 1) > 0.005) {
+            trackManager.rescaleTrack(ratioP);
+          }
+        }
+        applySavedPoseAndRefresh(saved);
+      }
+    } catch (e) {}
+  }
 
   var lastReading = null;
   var lastCmds = { left: { duty: 0, dir: 0 }, right: { duty: 0, dir: 0 } };
@@ -117,8 +245,13 @@
     });
     sensorArray = new root.ArduiBlokSensors.SensorArray(sensorCfg);
     pinBridge = new root.ArduiBlokPinBridge.PinBridge(simEngine, robotCfg);
+    if (root.ArduiBlokPickPlace) {
+      pickPlace = new root.ArduiBlokPickPlace.PickPlaceManager();
+      pickPlace.loadState();
+    }
 
     resetSimulationWorld();
+    restorePersistedTrackState();
 
     // Setiap 1 ms (16.000 siklus AVR), sinkronkan sensor -> CPU -> motor -> fisika -> lap
     simEngine.onChunk(function(simMs, endCycle) {
@@ -128,6 +261,12 @@
       lastCmds = pinBridge.readMotorCommands(endCycle);
       var nextState = physics.step(lastCmds.left, lastCmds.right, 0.001);
       lastLapInfo = trackManager.updateLap(nextState.xMm, nextState.yMm, simMs);
+
+      if (robotMode === 'pick_place' && pickPlace) {
+        var servoDeg = pinBridge.getServoGripperAngle();
+        lastPickPlaceStatus = pickPlace.step(nextState.xMm, nextState.yMm, nextState.theta, servoDeg, 1);
+        pinBridge.writeIrObjectPin(lastPickPlaceStatus.irDetected);
+      }
 
       if (trailPoints.length === 0) {
         trailPoints.push([nextState.xMm, nextState.yMm]);
@@ -160,6 +299,13 @@
     lastCmds = { left: { duty: 0, dir: 0 }, right: { duty: 0, dir: 0 } };
     lastLapInfo = { lapCount: 0, currentLapMs: 0, lastLapMs: null, bestLapMs: null };
     lastReading = sensorArray.read(trackManager.startPose.xMm, trackManager.startPose.yMm, trackManager.startPose.theta, trackManager, 0);
+    if (pickPlace) {
+      pickPlace.reset();
+      if (robotMode === 'pick_place' && pinBridge) {
+        lastPickPlaceStatus = pickPlace.step(trackManager.startPose.xMm, trackManager.startPose.yMm, trackManager.startPose.theta, 0, 1);
+        pinBridge.writeIrObjectPin(lastPickPlaceStatus.irDetected);
+      }
+    }
     syncPoseInputs();
   }
 
@@ -377,6 +523,16 @@
       }
       elSensors.innerHTML = html;
     }
+
+    if (robotMode === 'pick_place' && pickPlace) {
+      var ppSt = lastPickPlaceStatus || pickPlace.getStatus();
+      var elIr = document.getElementById('simTelIr');
+      var elGrip = document.getElementById('simTelGripper');
+      var elBox = document.getElementById('simTelBoxState');
+      if (elIr) elIr.textContent = ppSt.irDetected ? 'OBJEK TERDETEKSI' : 'AMAN';
+      if (elGrip) elGrip.textContent = ppSt.visualAngle + '°';
+      if (elBox) elBox.textContent = ppSt.boxStatusText;
+    }
   }
 
   function renderCanvasFrame() {
@@ -498,6 +654,11 @@
       ctx.restore();
     }
 
+    // 3.5. Gambar Box & Drop Zone (Mode Pick & Place)
+    if (robotMode === 'pick_place' && pickPlace) {
+      pickPlace.drawWorld(ctx);
+    }
+
     // 4. Gambar bodi robot (kustom PNG atau standar), roda, LED D13, dan larik sensor
     var st = physics.getState();
     var ledOn = pinBridge ? pinBridge.getLedState() : false;
@@ -541,6 +702,11 @@
       ctx.arc(-10, 0, 7, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+    }
+
+    // 4.5. Gambar Sensor IR & Animasi Rahang Capit di depan robot (Mode Pick & Place)
+    if (robotMode === 'pick_place' && pickPlace) {
+      pickPlace.drawGripperOnRobot(ctx, st.xMm, st.yMm, st.theta);
     }
 
     // 5. Titik sensor di atas lintasan (koordinat dunia)
@@ -654,6 +820,16 @@
     setVal('simCfgSensorPolarity', s.polarity);
     setVal('simCfgSensorThresh', s.threshold);
     setChk('simCfgSensorNoise', s.enableNoise);
+
+    var ppCfg = r.pickPlace || { irPin: 19, irActiveLow: true, servoPin: 9 };
+    setVal('simCfgIrPin', ppCfg.irPin === 19 ? 'A5' : ppCfg.irPin);
+    setVal('simCfgIrActiveLow', ppCfg.irActiveLow ? 'true' : 'false');
+    setVal('simCfgServoPin', ppCfg.servoPin);
+    if (pickPlace) {
+      setVal('simCfgIrRange', pickPlace.config.irRangeMm);
+      setVal('simCfgGripOpen', pickPlace.config.openThresholdDeg);
+      setVal('simCfgGripClose', pickPlace.config.closeThresholdDeg);
+    }
   }
 
   function applyConfigFromInputs() {
@@ -673,8 +849,21 @@
       right: { en: getNum('simCfgRPwm', 6), pwm: getNum('simCfgRPwm', 6), in1: getNum('simCfgRIn1', 9), in2: getNum('simCfgRIn2', 10), dir: getNum('simCfgRIn1', 9), channel: getNum('simCfgRChannel', 2) },
       stby: getNum('simCfgStby', 4),
       sensors: { mode: sMode, pins: pins },
-      ledPin: 13
+      ledPin: 13,
+      pickPlace: {
+        irPin: root.ArduiBlokPinBridge.parsePinNumber(getVal('simCfgIrPin')) >= 0 ? root.ArduiBlokPinBridge.parsePinNumber(getVal('simCfgIrPin')) : 19,
+        irActiveLow: getVal('simCfgIrActiveLow') !== 'false',
+        servoPin: getNum('simCfgServoPin', 9)
+      }
     }, true);
+
+    if (pickPlace) {
+      pickPlace.setConfig({
+        irRangeMm: getNum('simCfgIrRange', 85),
+        openThresholdDeg: getNum('simCfgGripOpen', 35),
+        closeThresholdDeg: getNum('simCfgGripClose', 65)
+      });
+    }
 
     physics.setParams({
       wheelDiameterMm: getNum('simCfgWheelMm', 65),
@@ -797,6 +986,7 @@
       selTrack.addEventListener('change', function() {
         if (trackManager) {
           trackManager.loadPreset(selTrack.value);
+          savePersistedTrackState();
           resetSimulationWorld();
           updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
         }
@@ -810,7 +1000,10 @@
           var reader = new FileReader();
           reader.onload = function(ev) {
             try {
-              var info = trackManager.loadDxf(String(ev.target.result || ''));
+              var dxfStr = String(ev.target.result || '');
+              var info = trackManager.loadDxf(dxfStr);
+              saveTrackAsset('custom_track_dxf', dxfStr);
+              savePersistedTrackState();
               resetSimulationWorld();
               updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
               setStatusMessage('Lintasan DXF berhasil dimuat: ' + f.name + ' (' + info.entitiesCount + ' entitas, ' + info.widthMm + 'x' + info.heightMm + ' mm).', 'success');
@@ -820,14 +1013,108 @@
           };
           reader.readAsText(f);
         } else {
-          var img = new Image();
-          img.onload = function() {
-            var info = trackManager.loadCustomImage(img);
-            resetSimulationWorld();
-            updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
-            setStatusMessage('Gambar lintasan kustom berhasil dimuat: ' + f.name + ' (' + info.widthMm + 'x' + info.heightMm + ' mm, asli ' + info.naturalWidth + 'x' + info.naturalHeight + ' px). Geser robot di kanvas atau atur Posisi Start.', 'success');
+          var imgReader = new FileReader();
+          imgReader.onload = function(evImg) {
+            var dataUrl = String(evImg.target.result || '');
+            var img = new Image();
+            img.onload = function() {
+              var info = trackManager.loadCustomImage(img);
+              saveTrackAsset('custom_track_image', dataUrl);
+              savePersistedTrackState();
+              resetSimulationWorld();
+              updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+              setStatusMessage('Gambar lintasan kustom berhasil dimuat: ' + f.name + ' (' + info.widthMm + 'x' + info.heightMm + ' mm, asli ' + info.naturalWidth + 'x' + info.naturalHeight + ' px). Geser robot di kanvas atau atur Posisi Start.', 'success');
+            };
+            img.src = dataUrl;
           };
-          img.src = URL.createObjectURL(f);
+          imgReader.readAsDataURL(f);
+        }
+      });
+    }
+
+    // Mode Robot (Line Follower Murni vs Pick & Place)
+    var selRobotMode = document.getElementById('simRobotModeSelect');
+    var btnModeBox = document.getElementById('btnSimModeBox');
+    var btnAddBox = document.getElementById('btnSimAddBox');
+    var btnModeDropZone = document.getElementById('btnSimModeDropZone');
+    var btnAddDropZone = document.getElementById('btnSimAddDropZone');
+    var btnRemovePP = document.getElementById('btnSimRemovePP');
+    var btnResetBoxes = document.getElementById('btnSimResetBoxes');
+
+    function applyRobotMode(mode) {
+      robotMode = (mode === 'pick_place') ? 'pick_place' : 'line_only';
+      if (typeof localStorage !== 'undefined') {
+        try { localStorage.setItem('arduiblok_sim_robot_mode', robotMode); } catch (e) {}
+      }
+      if (selRobotMode) selRobotMode.value = robotMode;
+      document.querySelectorAll('.sim-pp-only').forEach(function(el) {
+        el.classList.toggle('sim-pp-hidden', robotMode !== 'pick_place');
+      });
+      if (robotMode !== 'pick_place' && (placementMode === 'box' || placementMode === 'dropzone')) {
+        setPlacementMode('start');
+      }
+      resetSimulationWorld();
+      updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+    }
+    if (selRobotMode) {
+      selRobotMode.addEventListener('change', function() {
+        applyRobotMode(selRobotMode.value);
+      });
+    }
+    if (btnModeBox) btnModeBox.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('box'); });
+    if (btnAddBox) {
+      btnAddBox.addEventListener('click', function() {
+        if (!pickPlace) return;
+        if (simEngine && simEngine.running) simEngine.pause();
+        scalePtA = null; scalePtB = null;
+        var lastB = pickPlace.boxes.length > 0 ? pickPlace.boxes[pickPlace.boxes.length - 1] : null;
+        var maxW = (trackManager && trackManager.widthMm) ? trackManager.widthMm - 40 : 2800;
+        var maxH = (trackManager && trackManager.heightMm) ? trackManager.heightMm - 40 : 1800;
+        var nx = Math.min(maxW, Math.max(40, lastB ? lastB.xMm + 70 : 1450));
+        var ny = Math.min(maxH, Math.max(40, lastB ? lastB.yMm + 40 : 1120));
+        pickPlace.addBox(nx, ny);
+        pickPlace.saveState();
+        setPlacementMode('box');
+        resetSimulationWorld();
+        updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+      });
+    }
+    if (btnModeDropZone) btnModeDropZone.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('dropzone'); });
+    if (btnAddDropZone) {
+      btnAddDropZone.addEventListener('click', function() {
+        if (!pickPlace) return;
+        if (simEngine && simEngine.running) simEngine.pause();
+        scalePtA = null; scalePtB = null;
+        var lastDz = pickPlace.dropZones.length > 0 ? pickPlace.dropZones[pickPlace.dropZones.length - 1] : null;
+        var maxW = (trackManager && trackManager.widthMm) ? trackManager.widthMm - 70 : 2800;
+        var maxH = (trackManager && trackManager.heightMm) ? trackManager.heightMm - 70 : 1800;
+        var nx = Math.min(maxW, Math.max(70, lastDz ? lastDz.xMm + 110 : 1500));
+        var ny = Math.min(maxH, Math.max(70, lastDz ? lastDz.yMm + 40 : 950));
+        pickPlace.addDropZone(nx, ny, 65);
+        pickPlace.saveState();
+        setPlacementMode('dropzone');
+        resetSimulationWorld();
+        updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+      });
+    }
+    if (btnRemovePP) {
+      btnRemovePP.addEventListener('click', function() {
+        if (!pickPlace || (simEngine && simEngine.running)) return;
+        if (placementMode === 'dropzone') {
+          pickPlace.removeDropZone(pickPlace.activeDropZoneId);
+        } else {
+          pickPlace.removeBox(pickPlace.activeBoxId);
+        }
+        pickPlace.saveState();
+        resetSimulationWorld();
+        updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+      });
+    }
+    if (btnResetBoxes) {
+      btnResetBoxes.addEventListener('click', function() {
+        if (pickPlace) {
+          pickPlace.reset();
+          updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
         }
       });
     }
@@ -845,6 +1132,8 @@
       placementMode = mode || 'start';
       if (btnModeStart) btnModeStart.classList.toggle('active', placementMode === 'start');
       if (btnModeFinish) btnModeFinish.classList.toggle('active', placementMode === 'finish');
+      if (btnModeBox) btnModeBox.classList.toggle('active', placementMode === 'box');
+      if (btnModeDropZone) btnModeDropZone.classList.toggle('active', placementMode === 'dropzone');
       if (btnCalibrateScale) {
         btnCalibrateScale.classList.toggle('active', placementMode === 'calibrate_a' || placementMode === 'calibrate_b');
       }
@@ -890,6 +1179,7 @@
         try {
           var ratio = realMm / measuredMm;
           var info = trackManager.rescaleTrack(ratio);
+          savePersistedTrackState();
           scalePtA = null;
           scalePtB = null;
           setPlacementMode('start');
@@ -912,6 +1202,7 @@
         var yMm = parseFloat(document.getElementById('simStartY').value) || 0;
         var deg = parseFloat(document.getElementById('simStartTheta').value) || 0;
         trackManager.setStartPose(xMm, yMm, (deg * Math.PI) / 180, false);
+        savePersistedTrackState();
         resetSimulationWorld();
         updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
       });
@@ -926,6 +1217,7 @@
       while (nextDeg > 180) nextDeg -= 360;
       while (nextDeg < -180) nextDeg += 360;
       trackManager.setStartPose(sp.xMm, sp.yMm, (nextDeg * Math.PI) / 180, false);
+      savePersistedTrackState();
       resetSimulationWorld();
       updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
     }
@@ -970,16 +1262,41 @@
         var pt = canvasClientToMm(clientX, clientY);
         if (placementMode === 'finish') {
           trackManager.setFinishPoint(pt.xMm, pt.yMm);
+          savePersistedTrackState();
+        } else if (placementMode === 'box' && pickPlace) {
+          pickPlace.setPrimaryBoxPos(pt.xMm, pt.yMm);
+          pickPlace.saveState();
+        } else if (placementMode === 'dropzone' && pickPlace) {
+          pickPlace.setDropZone(pt.xMm, pt.yMm);
+          pickPlace.saveState();
         } else {
           var curTheta = trackManager.startPose ? trackManager.startPose.theta : 0;
           trackManager.setStartPose(pt.xMm, pt.yMm, curTheta, false);
+          savePersistedTrackState();
         }
         resetSimulationWorld();
         updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
       };
+      var selectNearestPickPlaceItem = function(clientX, clientY) {
+        if (!pickPlace) return;
+        var pt = canvasClientToMm(clientX, clientY);
+        if (placementMode === 'box') {
+          var nb = pickPlace.findNearestBox(pt.xMm, pt.yMm, 55);
+          if (nb) pickPlace.activeBoxId = nb.id;
+        } else if (placementMode === 'dropzone') {
+          var ndz = pickPlace.findNearestDropZone(pt.xMm, pt.yMm, 25);
+          if (ndz) pickPlace.activeDropZoneId = ndz.id;
+        }
+      };
       var isNearActiveMarker = function(clientX, clientY) {
         if (!trackManager) return true;
         var pt = canvasClientToMm(clientX, clientY);
+        if (placementMode === 'box' && pickPlace) {
+          return !!pickPlace.findNearestBox(pt.xMm, pt.yMm, 120);
+        }
+        if (placementMode === 'dropzone' && pickPlace) {
+          return !!pickPlace.findNearestDropZone(pt.xMm, pt.yMm, 80);
+        }
         var ref = (placementMode === 'finish' && trackManager.finishPoint)
           ? trackManager.finishPoint
           : (physics ? physics.getState() : trackManager.startPose);
@@ -991,6 +1308,7 @@
       trackCanvas.addEventListener('mousedown', function(e) {
         if (simEngine && simEngine.running) return;
         if (handleCalibrationTap(e.clientX, e.clientY)) return;
+        selectNearestPickPlaceItem(e.clientX, e.clientY);
         isDraggingRobot = true;
         moveRobotToPointer(e.clientX, e.clientY);
       });
@@ -1012,6 +1330,7 @@
           return;
         }
         if (canvasZoom <= 1.0 || placementMode === 'finish' || isNearActiveMarker(t.clientX, t.clientY)) {
+          selectNearestPickPlaceItem(t.clientX, t.clientY);
           isDraggingRobot = true;
           e.preventDefault();
           moveRobotToPointer(t.clientX, t.clientY);
@@ -1144,6 +1463,7 @@
       });
     }
 
+    applyRobotMode(robotMode);
     updateBoardButtonState();
   }
 
