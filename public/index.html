@@ -2066,6 +2066,7 @@
         <button class="btn btn-secondary" id="btnSimPause" disabled>Jeda</button>
         <button class="btn btn-secondary" id="btnSimStep" disabled title="Jalankan 10 ms langkah simulasi">Langkah (+10ms)</button>
         <button class="btn btn-secondary" id="btnSimReset" disabled>Atur Ulang</button>
+        <button class="btn btn-secondary" id="btnSimRetryCheckpoint" disabled title="Koreksi posisi robot ke Checkpoint terdekat (saat dijeda, waktu &amp; box tetap lanjut)">🚩 Ke Checkpoint</button>
 
         <label class="sim-inline-label">Mode Robot:
           <select id="simRobotModeSelect" class="form-select sim-compact-select">
@@ -2108,6 +2109,8 @@
         <div class="sim-marker-mode-group" title="Pilih penanda yang akan digeser/diletakkan di kanvas">
           <button type="button" class="btn btn-secondary sim-marker-btn active" id="btnSimModeStart">📍 Tandai Start</button>
           <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimModeFinish">🏁 Tandai Finish</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimModeCheckpoint" title="Klik di kanvas untuk menaruh atau menggeser titik Checkpoint">🚩 Checkpoint</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimAddCheckpoint" title="Tambah titik Checkpoint baru">➕ CP</button>
           <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimModeBox">📦 Geser Box</button>
           <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimAddBox" title="Tambah Box baru ke lintasan">➕ Box</button>
           <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimModeDropZone">🎯 Drop Zone</button>
@@ -2167,6 +2170,9 @@
                 <button type="button" class="btn btn-compile btn-sm" id="btnSimFsRun">▶ Jalankan</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsPause">⏸ Jeda</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsReset">↺ Ulang</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsRetryCp" title="Pindahkan robot ke Checkpoint tanpa mereset waktu">🚩 Retry CP</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsMainRotLeft" title="Putar sudut robot berlawanan arah jarum jam (-15°)">↺ -15°</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsMainRotRight" title="Putar sudut robot searah jarum jam (+15°)">+15° ↻</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsToggleLayout" title="Tampilkan/sembunyikan alat tata letak &amp; skala">🛠️ Tata Letak</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsFollow">🎯 Ikuti Robot</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsZoomOut">-</button>
@@ -2180,6 +2186,8 @@
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsRotLeft" title="Putar robot -15°">↺ -15°</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsRotRight" title="Putar robot +15°">+15° ↻</button>
                 <button type="button" class="btn btn-secondary btn-sm sim-marker-btn" id="btnSimFsModeFinish">🏁 Finish</button>
+                <button type="button" class="btn btn-secondary btn-sm sim-marker-btn" id="btnSimFsModeCheckpoint">🚩 Checkpoint</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsAddCheckpoint">➕ CP</button>
                 <button type="button" class="btn btn-secondary btn-sm sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimFsModeBox">📦 Geser Box</button>
                 <button type="button" class="btn btn-secondary btn-sm sim-pp-only sim-pp-hidden" id="btnSimFsAddBox">➕ Box</button>
                 <button type="button" class="btn btn-secondary btn-sm sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimFsModeDropZone">🎯 Drop Zone</button>
@@ -2386,7 +2394,17 @@
             <button type="button" class="btn btn-secondary rd-tool-btn active" data-rd-tool="wheel_l">🛞 Roda Kiri (L)</button>
             <button type="button" class="btn btn-secondary rd-tool-btn" data-rd-tool="wheel_r">🛞 Roda Kanan (R)</button>
             <button type="button" class="btn btn-secondary rd-tool-btn" data-rd-tool="sensor">🟢 Geser Sensor</button>
+            <button type="button" class="btn btn-secondary rd-tool-btn sim-pp-only sim-pp-hidden" data-rd-tool="gripper">🦾 Capit &amp; IR</button>
             <button type="button" class="btn btn-secondary rd-tool-btn" data-rd-tool="led">💡 LED D13</button>
+            <span class="rd-tool-sep"></span>
+            <button type="button" class="btn btn-secondary btn-sm" id="rdZoomOut" title="Perkecil kanvas">-</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="rdZoomFit" title="Reset Zoom 100%"><span id="rdZoomLabel">100%</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" id="rdZoomIn" title="Perbesar kanvas">+</button>
+            <label class="rd-bg-picker-label" title="Ganti warna background kanvas robot">
+              🎨 BG:
+              <input type="color" id="rdBgColor" value="#0f172a">
+            </label>
+            <button type="button" class="btn btn-secondary btn-sm" id="rdBgReset" title="Kembalikan background ke tema bawaan">Tema</button>
           </div>
           <div class="rd-canvas-wrap">
             <canvas id="robotDesignerCanvas"></canvas>

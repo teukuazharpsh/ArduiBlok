@@ -9,11 +9,12 @@
   'use strict';
 
   var STORAGE_KEY = 'arduiblok_sim_custom_robot';
-  var activeTool = 'wheel_l'; // 'wheel_l' | 'wheel_r' | 'sensor' | 'led'
-  var draggingTarget = null; // { kind: 'wheel_l' | 'wheel_r' | 'led' | 'sensor', index?: number }
+  var activeTool = 'wheel_l'; // 'wheel_l' | 'wheel_r' | 'sensor' | 'gripper' | 'led'
+  var draggingTarget = null; // { kind: 'wheel_l' | 'wheel_r' | 'led' | 'gripper' | 'sensor', index?: number }
   var spriteImg = null;
   var spriteImgSrc = '';
   var onApplyCallback = null;
+  var editorZoom = 1.0;
 
   function buildArraySensors(count, spacingMm, forwardFromAxleMm, axleX, axleY) {
     var list = [];
@@ -37,6 +38,8 @@
       wheelL: { xMm: -20, yMm: -67.5 },
       wheelR: { xMm: -20, yMm: 67.5 },
       ledPos: { xMm: -35, yMm: 0 },
+      gripperPos: { xMm: 75, yMm: 0 },
+      canvasBgColor: '',
       sensorMode: 'array', // 'array' | 'free'
       sensorCount: 5,
       sensorSpacingMm: 14,
@@ -74,6 +77,12 @@
       }
       if (p.ledPos && isFinite(p.ledPos.xMm) && isFinite(p.ledPos.yMm)) {
         base.ledPos = { xMm: Number(p.ledPos.xMm), yMm: Number(p.ledPos.yMm) };
+      }
+      if (p.gripperPos && isFinite(p.gripperPos.xMm) && isFinite(p.gripperPos.yMm)) {
+        base.gripperPos = { xMm: Number(p.gripperPos.xMm), yMm: Number(p.gripperPos.yMm) };
+      }
+      if (typeof p.canvasBgColor === 'string') {
+        base.canvasBgColor = p.canvasBgColor;
       }
       if (p.sensorMode === 'free' || p.sensorMode === 'array') {
         base.sensorMode = p.sensorMode;
@@ -210,6 +219,28 @@
   // ── Editor Canvas Rendering & Interaction ─────────────────
   var editorTransform = { scale: 1.5, cx: 220, cy: 170 };
 
+  function isLightColor(hex) {
+    if (!hex || hex.charAt(0) !== '#' || hex.length < 7) return false;
+    var r = parseInt(hex.substr(1, 2), 16);
+    var g = parseInt(hex.substr(3, 2), 16);
+    var b = parseInt(hex.substr(5, 2), 16);
+    return (0.299 * r + 0.587 * g + 0.114 * b) > 145;
+  }
+
+  function drawEditorArrow(ctx, x1, y1, x2, y2, headLen) {
+    var ang = Math.atan2(y2 - y1, x2 - x1);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - headLen * Math.cos(ang - 0.45), y2 - headLen * Math.sin(ang - 0.45));
+    ctx.lineTo(x2 - headLen * Math.cos(ang + 0.45), y2 - headLen * Math.sin(ang + 0.45));
+    ctx.closePath();
+    ctx.fill();
+  }
+
   function renderEditorCanvas() {
     var canvas = document.getElementById('robotDesignerCanvas');
     if (!canvas) return;
@@ -228,30 +259,83 @@
     var ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, cw, ch);
 
+    // Background kustom jika diatur, atau transparan mengikuti tema
+    var lightBg = false;
+    if (design.canvasBgColor) {
+      ctx.fillStyle = design.canvasBgColor;
+      ctx.fillRect(0, 0, cw, ch);
+      lightBg = isLightColor(design.canvasBgColor);
+    }
+
     var lenMm = design.physicalLengthMm || 170;
     var widMm = lenMm * getEffectiveAspect(design);
     var viewSpanMm = Math.max(lenMm + 110, widMm + 110, 260);
-    var scale = Math.min(cw / viewSpanMm, ch / viewSpanMm);
+    var scale = Math.min(cw / viewSpanMm, ch / viewSpanMm) * editorZoom;
     var cx = cw * 0.5;
     var cy = ch * 0.5;
     editorTransform = { scale: scale, cx: cx, cy: cy };
 
     // Grid latar 20 mm
     ctx.save();
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.strokeStyle = lightBg ? 'rgba(15, 23, 42, 0.14)' : 'rgba(148, 163, 184, 0.16)';
     ctx.lineWidth = 1;
     var stepPx = 20 * scale;
-    for (var gx = cx % stepPx; gx < cw; gx += stepPx) {
-      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, ch); ctx.stroke();
-    }
-    for (var gy = cy % stepPx; gy < ch; gy += stepPx) {
-      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(cw, gy); ctx.stroke();
+    if (stepPx >= 6) {
+      for (var gx = cx % stepPx; gx < cw; gx += stepPx) {
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, ch); ctx.stroke();
+      }
+      for (var gy = cy % stepPx; gy < ch; gy += stepPx) {
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(cw, gy); ctx.stroke();
+      }
     }
     ctx.restore();
 
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(scale, scale);
+
+    // Panduan Arah Panjang (Horizontal: Belakang -> Depan) & Lebar (Vertikal: Kiri <-> Kanan)
+    var guideColor = lightBg ? 'rgba(30, 41, 59, 0.65)' : 'rgba(148, 163, 184, 0.65)';
+    var accentGuide = lightBg ? '#0284c7' : '#38bdf8';
+    ctx.save();
+    ctx.strokeStyle = guideColor;
+    ctx.fillStyle = guideColor;
+    ctx.lineWidth = 1.5 / scale;
+    var headMm = 6 / scale;
+    var dimY = widMm * 0.5 + 18 / scale;
+    var dimX = -lenMm * 0.5 - 18 / scale;
+
+    // Garis dimensi Panjang (bawah)
+    ctx.beginPath();
+    ctx.moveTo(-lenMm * 0.5, dimY);
+    ctx.lineTo(lenMm * 0.5, dimY);
+    ctx.stroke();
+    drawEditorArrow(ctx, 0, dimY, -lenMm * 0.5, dimY, headMm);
+    drawEditorArrow(ctx, 0, dimY, lenMm * 0.5, dimY, headMm);
+    ctx.font = 'bold ' + Math.round(11 / scale) + 'px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('PANJANG: ' + Math.round(lenMm) + ' mm (Depan = Kanan →)', 0, dimY + 5 / scale);
+
+    // Garis dimensi Lebar (kiri)
+    drawEditorArrow(ctx, dimX, 0, dimX, -widMm * 0.5, headMm);
+    drawEditorArrow(ctx, dimX, 0, dimX, widMm * 0.5, headMm);
+    ctx.save();
+    ctx.translate(dimX - 6 / scale, 0);
+    ctx.rotate(-Math.PI / 2);
+    ctx.textBaseline = 'bottom';
+    ctx.fillText('LEBAR: ' + Math.round(widMm) + ' mm', 0, 0);
+    ctx.restore();
+
+    // Label arah sisi
+    ctx.fillStyle = accentGuide;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillText('DEPAN →', lenMm * 0.5 + 10 / scale, 0);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = guideColor;
+    ctx.fillText('KIRI (L)', 0, -widMm * 0.5 - 14 / scale);
+    ctx.restore();
 
     // Gambar PNG robot atau placeholder bodi
     if (spriteImg && spriteImg.complete && spriteImg.naturalWidth > 0) {
@@ -336,6 +420,39 @@
     ctx.strokeStyle = '#ffffff';
     ctx.stroke();
 
+    // Penanda Capit & IR (Mode Pick & Place atau saat tool gripper aktif)
+    var robotModeNow = (typeof localStorage !== 'undefined' && localStorage.getItem('arduiblok_sim_robot_mode')) || 'line_only';
+    if (robotModeNow === 'pick_place' || activeTool === 'gripper') {
+      var gp = design.gripperPos || { xMm: axle.xMm + 95, yMm: axle.yMm };
+      ctx.save();
+      ctx.translate(gp.xMm, gp.yMm);
+      // Kerucut IR depan
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.22)';
+      ctx.beginPath();
+      ctx.moveTo(-10, 0);
+      ctx.lineTo(35, -16);
+      ctx.lineTo(35, 16);
+      ctx.closePath();
+      ctx.fill();
+      // Rahang capit
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 3 / scale;
+      ctx.beginPath();
+      ctx.moveTo(-14, -14); ctx.lineTo(12, -14); ctx.lineTo(16, -8);
+      ctx.moveTo(-14, 14); ctx.lineTo(12, 14); ctx.lineTo(16, 8);
+      ctx.stroke();
+      // Titik pusat capit
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.arc(0, 0, 5 / scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = lightBg ? '#c2410c' : '#fed7aa';
+      ctx.font = 'bold ' + Math.round(9 / scale) + 'px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('CAPIT & IR', 0, -18 / scale);
+      ctx.restore();
+    }
+
     ctx.restore();
 
     var elStats = document.getElementById('rdComputedStats');
@@ -359,11 +476,15 @@
     var elMode = document.getElementById('rdSensorMode');
     var elCount = document.getElementById('rdSensorCount');
     var elSpace = document.getElementById('rdSensorSpacing');
+    var elBg = document.getElementById('rdBgColor');
     if (elUse) elUse.checked = design.enabled;
     if (elLen) elLen.value = design.physicalLengthMm;
     if (elMode) elMode.value = design.sensorMode;
     if (elCount) elCount.value = design.sensorCount;
     if (elSpace) elSpace.value = design.sensorSpacingMm;
+    if (elBg && design.canvasBgColor) elBg.value = design.canvasBgColor;
+    var elZoomLbl = document.getElementById('rdZoomLabel');
+    if (elZoomLbl) elZoomLbl.textContent = Math.round(editorZoom * 100) + '%';
   }
 
   function rebuildArrayFromInputs() {
@@ -402,8 +523,48 @@
         activeTool = btn.getAttribute('data-rd-tool') || 'wheel_l';
         document.querySelectorAll('.rd-tool-btn').forEach(function(b) { b.classList.remove('active'); });
         btn.classList.add('active');
+        renderEditorCanvas();
       });
     });
+
+    // Zoom In / Out / Fit & Background Color
+    function setEditorZoom(nextZ) {
+      editorZoom = Math.max(0.5, Math.min(4.0, Math.round(nextZ * 100) / 100));
+      var lbl = document.getElementById('rdZoomLabel');
+      if (lbl) lbl.textContent = Math.round(editorZoom * 100) + '%';
+      renderEditorCanvas();
+    }
+    var btnZoomOut = document.getElementById('rdZoomOut');
+    var btnZoomFit = document.getElementById('rdZoomFit');
+    var btnZoomIn = document.getElementById('rdZoomIn');
+    if (btnZoomOut) btnZoomOut.addEventListener('click', function() { setEditorZoom(editorZoom - 0.25); });
+    if (btnZoomFit) btnZoomFit.addEventListener('click', function() { setEditorZoom(1.0); });
+    if (btnZoomIn) btnZoomIn.addEventListener('click', function() { setEditorZoom(editorZoom + 0.25); });
+
+    var elBgColor = document.getElementById('rdBgColor');
+    var btnBgReset = document.getElementById('rdBgReset');
+    if (elBgColor) {
+      elBgColor.addEventListener('input', function() {
+        design.canvasBgColor = elBgColor.value;
+        saveDesign(design);
+        renderEditorCanvas();
+      });
+    }
+    if (btnBgReset) {
+      btnBgReset.addEventListener('click', function() {
+        design.canvasBgColor = '';
+        saveDesign(design);
+        renderEditorCanvas();
+      });
+    }
+    if (canvas) {
+      canvas.addEventListener('wheel', function(e) {
+        if (e.ctrlKey) {
+          e.preventDefault();
+          setEditorZoom(editorZoom + (e.deltaY < 0 ? 0.2 : -0.2));
+        }
+      }, { passive: false });
+    }
 
     // Upload PNG (kompresi maksimal 480px agar muat di localStorage)
     var fileInput = document.getElementById('rdUploadPng');
@@ -512,6 +673,7 @@
         if (activeTool === 'wheel_l') return { kind: 'wheel_l' };
         if (activeTool === 'wheel_r') return { kind: 'wheel_r' };
         if (activeTool === 'led') return { kind: 'led' };
+        if (activeTool === 'gripper') return { kind: 'gripper' };
         if (activeTool === 'sensor') {
           if (design.sensorMode === 'free') {
             var bestIdx = 0;
@@ -534,6 +696,7 @@
         if (draggingTarget.kind === 'wheel_l') design.wheelL = { xMm: rx, yMm: ry };
         else if (draggingTarget.kind === 'wheel_r') design.wheelR = { xMm: rx, yMm: ry };
         else if (draggingTarget.kind === 'led') design.ledPos = { xMm: rx, yMm: ry };
+        else if (draggingTarget.kind === 'gripper') design.gripperPos = { xMm: rx, yMm: ry };
         else if (draggingTarget.kind === 'sensor_single') {
           design.sensors[draggingTarget.index] = { xMm: rx, yMm: ry };
         } else if (draggingTarget.kind === 'sensor_array') {
@@ -578,12 +741,18 @@
   }
 
   function getApplyPayload() {
+    var axle = getAxleCenter(design);
+    var gp = design.gripperPos || { xMm: axle.xMm + 95, yMm: axle.yMm };
+    var gripperOffsetMm = Math.max(20, Math.round(gp.xMm - axle.xMm));
+    var irOffsetMm = Math.max(15, gripperOffsetMm - 15);
     return {
       enabled: design.enabled,
       trackWidthMm: getTrackWidthMm(design),
       sensorCount: design.sensors.length,
       sensorSpacingMm: design.sensorSpacingMm,
-      sensorOffsets: getSensorOffsetsFromAxle(design)
+      sensorOffsets: getSensorOffsetsFromAxle(design),
+      gripperOffsetMm: gripperOffsetMm,
+      irOffsetMm: irOffsetMm
     };
   }
 

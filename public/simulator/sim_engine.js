@@ -344,12 +344,24 @@
 
   SimEngine.prototype.reset = function() {
     this.pause();
+    this._simTimeOffsetMs = 0;
     this._simDebtMs = 0;
     this._perfWindowRealMs = 0;
     this._perfWindowSimMs = 0;
     this.actualSpeedFactor = 0;
     this._initHardware();
     this._notifyStatus('reset');
+  };
+
+  SimEngine.prototype.resetKeepClock = function() {
+    this.pause();
+    this._simTimeOffsetMs = this.getSimTimeMs();
+    this._simDebtMs = 0;
+    this._perfWindowRealMs = 0;
+    this._perfWindowSimMs = 0;
+    this.actualSpeedFactor = 0;
+    this._initHardware();
+    this._notifyStatus('pause');
   };
 
   SimEngine.prototype.setSpeed = function(factor) {
@@ -487,7 +499,7 @@
   };
 
   SimEngine.prototype.getSimTimeMs = function() {
-    return this.cpu ? (this.cpu.cycles / CYCLES_PER_MS) : 0;
+    return (this._simTimeOffsetMs || 0) + (this.cpu ? (this.cpu.cycles / CYCLES_PER_MS) : 0);
   };
 
   SimEngine.prototype.getStats = function() {

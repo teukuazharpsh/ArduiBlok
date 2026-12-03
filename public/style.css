@@ -7629,6 +7629,33 @@ body.mode-text #blocklyDiv {
   padding: 4px 9px;
   font-size: 0.76rem;
 }
+.rd-tool-sep {
+  width: 1px;
+  height: 22px;
+  background: var(--border-color);
+  margin: 0 2px;
+  align-self: center;
+}
+.rd-bg-picker-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.rd-bg-picker-label input[type="color"] {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
 .rd-tool-btn.active {
   background: var(--accent-primary);
   color: #ffffff;
