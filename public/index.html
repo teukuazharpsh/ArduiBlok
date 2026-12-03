@@ -670,6 +670,37 @@
               </div>
             </div>
           </div>
+
+          <!-- Kartu Google Drive Auto-Backup -->
+          <div class="admin-tool-card" style="grid-column: 1 / -1;">
+            <div class="tool-card-icon">☁️</div>
+            <div class="tool-card-content">
+              <h4>3. Auto-Backup Google Drive (01:00 AM + Retry Tiap Jam)</h4>
+              <p id="gdriveConnStatus">Status: Memuat...</p>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0;">
+                <button type="button" class="btn btn-compile admin-action-btn" id="btnGdriveConnect">
+                  <span>🔗 Hubungkan Google Drive</span>
+                </button>
+                <button type="button" class="btn btn-secondary admin-action-btn hidden" id="btnGdriveDisconnect">
+                  <span>Putuskan Koneksi</span>
+                </button>
+                <button type="button" class="btn btn-secondary admin-action-btn" id="btnGdriveBackupNow">
+                  <span>☁️ Backup Sekarang</span>
+                </button>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
+                <input type="text" id="inputGdriveFolder" class="auth-input" style="flex:1;min-width:240px;" placeholder="Tempel Link Folder Google Drive (https://drive.google.com/drive/folders/...)">
+                <button type="button" class="btn btn-secondary admin-action-btn" id="btnGdriveSaveFolder">
+                  <span>Simpan Folder</span>
+                </button>
+              </div>
+              <label style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:0.85rem;">
+                <input type="checkbox" id="chkGdriveEnabled" checked>
+                <span>Aktifkan Auto-Backup otomatis setiap hari jam 01:00 AM (retry tiap jam jika gagal)</span>
+              </label>
+              <p id="gdriveLastBackupInfo" style="margin-top:6px;font-size:0.8rem;opacity:0.85;"></p>
+            </div>
+          </div>
         </div>
 
         <!-- 3. Pembaruan Sistem Otomatis (OTA Git Updater) -->

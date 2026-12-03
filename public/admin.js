@@ -117,6 +117,26 @@
         updaterLogBox.classList.add('hidden');
       });
     }
+
+    // Event: Google Drive Auto-Backup
+    const btnGdConnect = document.getElementById('btnGdriveConnect');
+    const btnGdDisconnect = document.getElementById('btnGdriveDisconnect');
+    const btnGdSaveFolder = document.getElementById('btnGdriveSaveFolder');
+    const btnGdBackupNow = document.getElementById('btnGdriveBackupNow');
+    const chkGdEnabled = document.getElementById('chkGdriveEnabled');
+
+    if (btnGdConnect) btnGdConnect.addEventListener('click', handleGdriveConnect);
+    if (btnGdDisconnect) btnGdDisconnect.addEventListener('click', handleGdriveDisconnect);
+    if (btnGdSaveFolder) btnGdSaveFolder.addEventListener('click', handleGdriveSaveFolder);
+    if (btnGdBackupNow) btnGdBackupNow.addEventListener('click', handleGdriveBackupNow);
+    if (chkGdEnabled) chkGdEnabled.addEventListener('change', handleGdriveSaveFolder);
+
+    window.addEventListener('message', (ev) => {
+      if (ev && ev.data && ev.data.type === 'arduiblok_gdrive_connected') {
+        showAlert('Google Drive berhasil terhubung: ' + (ev.data.email || ''), 'success');
+        loadGdriveStatus();
+      }
+    });
   }
 
   function getAuthHeader() {
@@ -205,6 +225,7 @@
     await loadServerStats();
     await loadUsersList();
     await loadBranchesList();
+    await loadGdriveStatus();
 
     // Auto-refresh data setiap 20 detik selama modal admin terbuka
     if (adminRefreshInterval) clearInterval(adminRefreshInterval);
@@ -683,6 +704,129 @@
           ? `<span>Beralih ke "${escapeHtml(targetBranch)}" & Muat Ulang</span>`
           : '<span>Terapkan Pembaruan Sekarang</span>';
       }
+    }
+  }
+
+  function renderGdriveStatus(st) {
+    const elConn = document.getElementById('gdriveConnStatus');
+    const elLast = document.getElementById('gdriveLastBackupInfo');
+    const btnConnect = document.getElementById('btnGdriveConnect');
+    const btnDisconnect = document.getElementById('btnGdriveDisconnect');
+    const btnBackupNow = document.getElementById('btnGdriveBackupNow');
+    const inpFolder = document.getElementById('inputGdriveFolder');
+    const chkEnabled = document.getElementById('chkGdriveEnabled');
+
+    if (!st) return;
+    if (elConn) {
+      if (!st.oauthConfigured) {
+        elConn.innerHTML = 'Status: <b>Belum dikonfigurasi</b> (Tambahkan <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> di <code>.env</code>, Redirect URI: <code>' + escapeHtml(st.redirectUri || '') + '</code>)';
+      } else if (st.connected) {
+        elConn.innerHTML = 'Status: <b style="color:#10b981;">Terhubung (' + escapeHtml(st.connectedEmail || 'Google Drive') + ')</b>';
+      } else {
+        elConn.textContent = 'Status: Belum terhubung ke Google Drive. Klik tombol Hubungkan lalu tempel link folder.';
+      }
+    }
+    if (btnConnect) btnConnect.classList.toggle('hidden', Boolean(st.connected));
+    if (btnDisconnect) btnDisconnect.classList.toggle('hidden', !st.connected);
+    if (btnBackupNow) btnBackupNow.disabled = !st.connected || !st.folderId;
+    if (inpFolder && !inpFolder.matches(':focus')) {
+      inpFolder.value = st.folderInput || st.folderId || '';
+    }
+    if (chkEnabled) chkEnabled.checked = Boolean(st.enabled);
+    if (elLast) {
+      let infoTxt = '';
+      if (st.lastSuccessAt) {
+        infoTxt = '✅ Sukses terakhir: ' + escapeHtml(st.lastSuccessFile || '') + ' (' + formatRelativeTime(st.lastSuccessAt) + ')';
+      } else {
+        infoTxt = 'Belum ada riwayat backup ke Google Drive.';
+      }
+      if (st.lastError) {
+        infoTxt += ' | ⚠️ Error terakhir: ' + escapeHtml(st.lastError);
+      }
+      elLast.textContent = infoTxt;
+    }
+  }
+
+  async function loadGdriveStatus() {
+    try {
+      const res = await fetch('/api/admin/gdrive/status', { headers: getAuthHeader() });
+      const data = await res.json();
+      if (res.ok && data.success) renderGdriveStatus(data.status);
+    } catch (e) {}
+  }
+
+  async function handleGdriveConnect() {
+    try {
+      const res = await fetch('/api/admin/gdrive/auth-url', { headers: getAuthHeader() });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.url) {
+        showAlert(data.error || 'Gagal membuat URL login Google.', 'error');
+        return;
+      }
+      window.open(data.url, 'arduiblok_gdrive_oauth', 'width=540,height=660');
+    } catch (e) {
+      showAlert('Gagal menghubungi server: ' + e.message, 'error');
+    }
+  }
+
+  async function handleGdriveDisconnect() {
+    if (!confirm('Putuskan koneksi Google Drive untuk auto-backup?')) return;
+    try {
+      const res = await fetch('/api/admin/gdrive/disconnect', {
+        method: 'POST',
+        headers: getAuthHeader()
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        renderGdriveStatus(data.status);
+        showAlert('Koneksi Google Drive diputuskan.', 'success');
+      }
+    } catch (e) {}
+  }
+
+  async function handleGdriveSaveFolder() {
+    const inp = document.getElementById('inputGdriveFolder');
+    const chk = document.getElementById('chkGdriveEnabled');
+    try {
+      const res = await fetch('/api/admin/gdrive/folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+        body: JSON.stringify({
+          folderInput: inp ? inp.value : '',
+          enabled: chk ? chk.checked : true
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        renderGdriveStatus(data.status);
+        showAlert('Pengaturan folder & jadwal Google Drive disimpan.', 'success');
+      } else {
+        showAlert(data.error || 'Gagal menyimpan folder.', 'error');
+      }
+    } catch (e) {
+      showAlert('Gagal menyimpan folder: ' + e.message, 'error');
+    }
+  }
+
+  async function handleGdriveBackupNow() {
+    const btn = document.getElementById('btnGdriveBackupNow');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch('/api/admin/gdrive/backup-now', {
+        method: 'POST',
+        headers: getAuthHeader()
+      });
+      const data = await res.json();
+      if (data.status) renderGdriveStatus(data.status);
+      if (res.ok && data.success) {
+        showAlert('Backup berhasil diunggah ke Google Drive: ' + data.result.fileName, 'success');
+      } else {
+        showAlert(data.error || 'Gagal mengunggah ke Google Drive.', 'error');
+      }
+    } catch (e) {
+      showAlert('Gagal mengunggah ke Google Drive: ' + e.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 

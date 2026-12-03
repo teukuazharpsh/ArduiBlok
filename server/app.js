@@ -16,6 +16,7 @@ const path = require('path');
 const { router: authRouter } = require('./auth');
 const { router: adminRouter } = require('./admin');
 const { router: projectsRouter } = require('./projects');
+const gdriveBackup = require('./gdrive_backup');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -797,6 +798,7 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log('  ║   🤖 ArduiBlok Server is running!       ║');
   console.log(`  ║   📡 HTTP:  http://localhost:${PORT}        ║`);
   console.log('  ╚══════════════════════════════════════════╝');
+  gdriveBackup.startScheduler();
 });
 
 // ── Start HTTPS Server (for Android WebUSB/WebSerial Secure Context) ──

@@ -9,6 +9,7 @@ const jwt = require('jsonwebtoken');
 const path = require('path');
 const { execSync, spawn } = require('child_process');
 const db = require('./db');
+const gdriveBackup = require('./gdrive_backup');
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'arduiblok_jwt_secret_key_2026';
@@ -49,6 +50,37 @@ function requireSuperAdmin(req, res, next) {
     return res.status(401).json({ success: false, error: 'Sesi autentikasi telah kedaluwarsa atau tidak valid.' });
   }
 }
+
+// Callback OAuth2 Google Drive (divalidasi dengan signed state JWT, dipanggil oleh redirect Google)
+router.get('/gdrive/callback', async (req, res) => {
+  try {
+    if (req.query.error) {
+      throw new Error('Otorisasi dibatalkan: ' + req.query.error);
+    }
+    const result = await gdriveBackup.handleOAuthCallback(req.query.code, req.query.state, req);
+    return res.send(`<!DOCTYPE html><html><body style="font-family:sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;">
+      <div>
+        <h2>✅ Google Drive Terhubung!</h2>
+        <p>Akun: <b>${String(result.email || '').replace(/[<>&"]/g, '')}</b></p>
+        <p>Jendela ini akan menutup otomatis...</p>
+      </div>
+      <script>
+        if (window.opener) {
+          window.opener.postMessage({ type: 'arduiblok_gdrive_connected', email: ${JSON.stringify(result.email || '')} }, '*');
+        }
+        setTimeout(() => window.close(), 1200);
+      </script>
+    </body></html>`);
+  } catch (err) {
+    return res.status(400).send(`<!DOCTYPE html><html><body style="font-family:sans-serif;background:#0f172a;color:#fecaca;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;">
+      <div>
+        <h2>❌ Gagal Menghubungkan Google Drive</h2>
+        <p>${String(err.message || '').replace(/[<>&"]/g, '')}</p>
+        <button onclick="window.close()" style="padding:8px 16px;border-radius:6px;border:none;background:#334155;color:#fff;cursor:pointer;">Tutup</button>
+      </div>
+    </body></html>`);
+  }
+});
 
 // Pasang proteksi superadmin pada seluruh rute di bawah ini
 router.use(requireSuperAdmin);
@@ -400,6 +432,54 @@ router.post('/update/apply', (req, res) => {
   } catch (err) {
     console.error('[OTA Apply Error]:', err);
     return res.status(500).json({ success: false, error: 'Gagal menerapkan pembaruan: ' + err.message });
+  }
+});
+
+// ── 7. Google Drive Auto-Backup (01:00 AM + Retry Tiap Jam) ──
+router.get('/gdrive/status', (req, res) => {
+  try {
+    return res.json({ success: true, status: gdriveBackup.getStatus(req) });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/gdrive/auth-url', (req, res) => {
+  try {
+    const data = gdriveBackup.createAuthUrl(req, req.adminUser && req.adminUser.email);
+    return res.json({ success: true, url: data.url, redirectUri: data.redirectUri });
+  } catch (err) {
+    return res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/gdrive/folder', (req, res) => {
+  try {
+    const { folderInput, enabled } = req.body || {};
+    gdriveBackup.updateFolderSettings({ folderInput, enabled });
+    return res.json({ success: true, status: gdriveBackup.getStatus(req) });
+  } catch (err) {
+    return res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/gdrive/backup-now', async (req, res) => {
+  try {
+    const result = await gdriveBackup.uploadBackupToDrive(
+      (req.adminUser && req.adminUser.username) || 'manual_admin'
+    );
+    return res.json({ success: true, result, status: gdriveBackup.getStatus(req) });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message, status: gdriveBackup.getStatus(req) });
+  }
+});
+
+router.post('/gdrive/disconnect', (req, res) => {
+  try {
+    gdriveBackup.disconnect();
+    return res.json({ success: true, status: gdriveBackup.getStatus(req) });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
   }
 });
 
