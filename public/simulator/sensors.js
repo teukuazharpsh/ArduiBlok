@@ -28,7 +28,9 @@
       threshold: 512,        // 0..1023
       hysteresis: 60,        // 0..400
       polarity: 'dark_line', // 'dark_line' | 'light_line'
-      offTrackDelayMs: 500
+      offTrackDelayMs: 500,
+      useCustomOffsets: false,
+      customOffsets: [] // [{ dxMm, dyMm }, ...] relatif terhadap titik tengah poros roda
     };
   }
 
@@ -36,7 +38,13 @@
     var out = {};
     for (var k in src) {
       if (Object.prototype.hasOwnProperty.call(src, k)) {
-        out[k] = src[k];
+        if (Array.isArray(src[k])) {
+          out[k] = src[k].map(function(pt) {
+            return { dxMm: Number(pt.dxMm) || 0, dyMm: Number(pt.dyMm) || 0 };
+          });
+        } else {
+          out[k] = src[k];
+        }
       }
     }
     return out;
@@ -62,11 +70,15 @@
       if (parsed && typeof parsed === 'object') {
         for (var k in base) {
           if (Object.prototype.hasOwnProperty.call(parsed, k)) {
-            if (typeof base[k] === 'boolean') base[k] = Boolean(parsed[k]);
+            if (Array.isArray(base[k]) && Array.isArray(parsed[k])) {
+              base[k] = parsed[k].slice(0, 16).map(function(pt) {
+                return { dxMm: Number(pt.dxMm) || 0, dyMm: Number(pt.dyMm) || 0 };
+              });
+            } else if (typeof base[k] === 'boolean') base[k] = Boolean(parsed[k]);
             else if (typeof base[k] === 'number') {
               var n = Number(parsed[k]);
               if (isFinite(n)) base[k] = n;
-            } else {
+            } else if (!Array.isArray(base[k])) {
               base[k] = String(parsed[k]);
             }
           }
@@ -103,11 +115,15 @@
     var base = cloneConfig(this.config);
     for (var k in newCfg) {
       if (Object.prototype.hasOwnProperty.call(newCfg, k) && Object.prototype.hasOwnProperty.call(base, k)) {
-        if (typeof base[k] === 'boolean') base[k] = Boolean(newCfg[k]);
+        if (Array.isArray(base[k]) && Array.isArray(newCfg[k])) {
+          base[k] = newCfg[k].slice(0, 16).map(function(pt) {
+            return { dxMm: Number(pt.dxMm) || 0, dyMm: Number(pt.dyMm) || 0 };
+          });
+        } else if (typeof base[k] === 'boolean') base[k] = Boolean(newCfg[k]);
         else if (typeof base[k] === 'number') {
           var n = Number(newCfg[k]);
           if (isFinite(n)) base[k] = n;
-        } else {
+        } else if (!Array.isArray(base[k])) {
           base[k] = String(newCfg[k]);
         }
       }
@@ -134,8 +150,23 @@
     var cosT = Math.cos(theta);
     var sinT = Math.sin(theta);
     var positions = [];
-    var half = (c.count - 1) * 0.5;
 
+    if (c.useCustomOffsets && Array.isArray(c.customOffsets) && c.customOffsets.length > 0) {
+      for (var k = 0; k < c.customOffsets.length; k++) {
+        var off = c.customOffsets[k];
+        var dx = Number(off.dxMm) || 0;
+        var dy = Number(off.dyMm) || 0;
+        positions.push({
+          index: k,
+          xMm: xMm + dx * cosT - dy * sinT,
+          yMm: yMm + dx * sinT + dy * cosT,
+          latOffsetMm: dy
+        });
+      }
+      return positions;
+    }
+
+    var half = (c.count - 1) * 0.5;
     for (var i = 0; i < c.count; i++) {
       var latOffset = (i - half) * c.spacingMm;
       var sx = xMm + c.forwardOffsetMm * cosT - latOffset * sinT;

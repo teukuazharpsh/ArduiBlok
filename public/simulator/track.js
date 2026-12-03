@@ -222,6 +222,9 @@
     this.startPose = { xMm: 1100, yMm: 1120, theta: 0 };
     this.finishLine = { xMm: 1100, yMm: 1120, halfLengthMm: 65, nx: 1, ny: 0 };
     this.finishPoint = { xMm: 1100, yMm: 1120, radiusMm: 60 };
+    this._customImageSource = null;
+    this._customDxfText = null;
+    this._lastGeom = null;
 
     // State lap & finish
     this.lapCount = 0;
@@ -271,7 +274,11 @@
       radiusMm: 60
     };
 
+    this.pxPerMm = DEFAULT_PX_PER_MM;
+    this._customImageSource = null;
+    this._customDxfText = null;
     var geom = getTrackWaypoints(this.trackId);
+    this._lastGeom = geom;
     this._renderGeometry(geom);
     this.resetLapState(0);
     return preset;
@@ -374,6 +381,9 @@
    */
   TrackManager.prototype.loadCustomImage = function(imgOrCanvas, widthMm, heightMm) {
     this.trackId = 'custom';
+    this._customImageSource = imgOrCanvas;
+    this._customDxfText = null;
+    this._lastGeom = null;
     var natW = imgOrCanvas.naturalWidth || imgOrCanvas.videoWidth || imgOrCanvas.width || 2200;
     var natH = imgOrCanvas.naturalHeight || imgOrCanvas.videoHeight || imgOrCanvas.height || 1400;
 
@@ -393,8 +403,9 @@
       }
     }
 
-    var wPx = Math.round(this.widthMm * this.pxPerMm);
-    var hPx = Math.round(this.heightMm * this.pxPerMm);
+    this.pxPerMm = Math.min(1, 3600 / Math.max(1, this.widthMm, this.heightMm));
+    var wPx = Math.max(100, Math.round(this.widthMm * this.pxPerMm));
+    var hPx = Math.max(100, Math.round(this.heightMm * this.pxPerMm));
 
     if (typeof document !== 'undefined') {
       if (!this.canvas) this.canvas = document.createElement('canvas');
@@ -425,6 +436,80 @@
     };
     this.resetLapState(0);
     return { widthMm: this.widthMm, heightMm: this.heightMm, naturalWidth: natW, naturalHeight: natH };
+  };
+
+  /**
+   * Skalakan ulang ukuran fisik track (mm) dengan rasio tertentu (dari kalibrasi titik A-B)
+   * tanpa mengubah ukuran fisik robot. Posisi start & finish ikut diskalakan proporsional.
+   */
+  TrackManager.prototype.rescaleTrack = function(ratio) {
+    var r = Number(ratio);
+    if (!isFinite(r) || r <= 0.05 || r > 50) {
+      throw new Error('Rasio skala tidak valid (harus antara 0.05 dan 50).');
+    }
+
+    var newW = Math.max(200, Math.round(this.widthMm * r));
+    var newH = Math.max(200, Math.round(this.heightMm * r));
+    var prevStart = {
+      xMm: this.startPose.xMm * r,
+      yMm: this.startPose.yMm * r,
+      theta: this.startPose.theta
+    };
+    var prevFinish = {
+      xMm: this.finishPoint.xMm * r,
+      yMm: this.finishPoint.yMm * r,
+      radiusMm: this.finishPoint.radiusMm
+    };
+
+    if (this.trackId === 'custom' && this._customImageSource) {
+      this.loadCustomImage(this._customImageSource, newW, newH);
+    } else if (this.trackId === 'custom_dxf' && this._customDxfPolys) {
+      this.widthMm = newW;
+      this.heightMm = newH;
+      this.pxPerMm = Math.min(1, 3600 / Math.max(1, newW, newH));
+      this._customDxfPolys = this._customDxfPolys.map(function(pl) {
+        return {
+          closed: pl.closed,
+          points: pl.points.map(function(pt) { return [pt[0] * r, pt[1] * r]; })
+        };
+      });
+      this._renderDxfPolys(this._customDxfPolys);
+    } else {
+      this.widthMm = newW;
+      this.heightMm = newH;
+      this.pxPerMm = Math.min(1, 3600 / Math.max(1, newW, newH));
+      if (this._lastGeom) {
+        // Skalakan titik geometri preset jika preset
+        var scaledPts = this._lastGeom.points.map(function(pt) {
+          return [pt[0] * r, pt[1] * r];
+        });
+        this._lastGeom = {
+          closed: this._lastGeom.closed,
+          dashed: this._lastGeom.dashed,
+          dashMm: this._lastGeom.dashMm ? this._lastGeom.dashMm * r : undefined,
+          gapMm: this._lastGeom.gapMm ? this._lastGeom.gapMm * r : undefined,
+          points: scaledPts
+        };
+        this._renderGeometry(this._lastGeom);
+      } else if (this.canvas && typeof document !== 'undefined') {
+        // Fallback: salin kanvas lama ke ukuran pxPerMm baru
+        var oldCanvas = this.canvas;
+        var wPx = Math.max(100, Math.round(newW * this.pxPerMm));
+        var hPx = Math.max(100, Math.round(newH * this.pxPerMm));
+        var nextCanvas = document.createElement('canvas');
+        nextCanvas.width = wPx;
+        nextCanvas.height = hPx;
+        var nCtx = nextCanvas.getContext('2d', { willReadFrequently: true });
+        nCtx.drawImage(oldCanvas, 0, 0, wPx, hPx);
+        this.canvas = nextCanvas;
+        this.ctx = nCtx;
+        this.imageData = nCtx.getImageData(0, 0, wPx, hPx);
+      }
+    }
+
+    this.setStartPose(prevStart.xMm, prevStart.yMm, prevStart.theta, false);
+    this.setFinishPoint(prevFinish.xMm, prevFinish.yMm, prevFinish.radiusMm);
+    return { widthMm: this.widthMm, heightMm: this.heightMm, pxPerMm: this.pxPerMm };
   };
 
   /**
@@ -650,12 +735,32 @@
     }
 
     this.trackId = 'custom_dxf';
+    this._customImageSource = null;
+    this._lastGeom = null;
+    this._customDxfPolys = scaledPolys;
     this.widthMm = Math.max(400, Math.ceil(spanX * scale + 2 * marginMm));
     this.heightMm = Math.max(400, Math.ceil(spanY * scale + 2 * marginMm));
+    this.pxPerMm = Math.min(1, 3600 / Math.max(1, this.widthMm, this.heightMm));
     this.lineWidthMm = lineWidthMm || 20;
 
-    var wPx = Math.round(this.widthMm * this.pxPerMm);
-    var hPx = Math.round(this.heightMm * this.pxPerMm);
+    this._renderDxfPolys(scaledPolys);
+
+    // Set startPose pada titik tengah segmen pertama DXF
+    var first = scaledPolys[0].points;
+    var mx = (first[0][0] + first[1][0]) * 0.5;
+    var my = (first[0][1] + first[1][1]) * 0.5;
+    var ang = Math.atan2(first[1][1] - first[0][1], first[1][0] - first[0][0]);
+    this.setStartPose(mx, my, ang, true);
+    return {
+      widthMm: this.widthMm,
+      heightMm: this.heightMm,
+      entitiesCount: scaledPolys.length
+    };
+  };
+
+  TrackManager.prototype._renderDxfPolys = function(polys) {
+    var wPx = Math.max(100, Math.round(this.widthMm * this.pxPerMm));
+    var hPx = Math.max(100, Math.round(this.heightMm * this.pxPerMm));
     var bgColor = this.polarity === 'light_line' ? '#18181b' : '#f8fafc';
     var lineColor = this.polarity === 'light_line' ? '#f8fafc' : '#111827';
     var bgRgb = this.polarity === 'light_line' ? [24, 24, 27] : [248, 250, 252];
@@ -672,8 +777,8 @@
       this.ctx.lineWidth = this.lineWidthMm * this.pxPerMm;
       this.ctx.lineCap = 'round';
       this.ctx.lineJoin = 'round';
-      for (var pIdx = 0; pIdx < scaledPolys.length; pIdx++) {
-        var sp = scaledPolys[pIdx];
+      for (var pIdx = 0; pIdx < polys.length; pIdx++) {
+        var sp = polys[pIdx];
         this.ctx.beginPath();
         for (var q = 0; q < sp.points.length; q++) {
           var px = sp.points[q][0] * this.pxPerMm;
@@ -688,8 +793,8 @@
     } else {
       var buf = createSoftwareBuffer(wPx, hPx, bgRgb);
       var rPx = (this.lineWidthMm * this.pxPerMm) * 0.5;
-      for (var nIdx = 0; nIdx < scaledPolys.length; nIdx++) {
-        var np = scaledPolys[nIdx];
+      for (var nIdx = 0; nIdx < polys.length; nIdx++) {
+        var np = polys[nIdx];
         var cnt = np.closed ? np.points.length : np.points.length - 1;
         for (var sIdx = 0; sIdx < cnt; sIdx++) {
           var a = np.points[sIdx];
@@ -699,18 +804,6 @@
       }
       this.imageData = buf;
     }
-
-    // Set startPose pada titik tengah segmen pertama DXF
-    var first = scaledPolys[0].points;
-    var mx = (first[0][0] + first[1][0]) * 0.5;
-    var my = (first[0][1] + first[1][1]) * 0.5;
-    var ang = Math.atan2(first[1][1] - first[0][1], first[1][0] - first[0][0]);
-    this.setStartPose(mx, my, ang, true);
-    return {
-      widthMm: this.widthMm,
-      heightMm: this.heightMm,
-      entitiesCount: scaledPolys.length
-    };
   };
 
   /**

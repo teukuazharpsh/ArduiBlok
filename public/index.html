@@ -2086,12 +2086,14 @@
 
         <button class="btn btn-secondary" id="btnSimOpenSerialMonitor">Serial Monitor</button>
         <button class="btn btn-secondary" id="btnSimOpenSerialPlotter">Serial Plotter</button>
+        <button class="btn btn-secondary" id="btnSimOpenRobotDesigner" title="Upload desain robot (.PNG) &amp; atur posisi roda/sensor secara visual">🤖 Desain Robot</button>
       </div>
 
       <div class="sim-pose-bar">
         <div class="sim-marker-mode-group" title="Pilih penanda yang akan digeser/diletakkan di kanvas">
           <button type="button" class="btn btn-secondary sim-marker-btn active" id="btnSimModeStart">📍 Tandai Start</button>
           <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimModeFinish">🏁 Tandai Finish</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimCalibrateScale" title="Ukur jarak 2 titik (A-B) di track untuk menyesuaikan skala ukuran track">📏 Skala Track</button>
         </div>
         <span class="sim-finish-coord" id="simFinishCoordLabel">Finish: (1100, 1120)</span>
         <label>X (mm): <input type="number" id="simStartX" step="10" value="1100"></label>
@@ -2107,6 +2109,18 @@
           <button class="btn btn-secondary sim-zoom-btn" id="btnSimZoomFit">Fit (<span id="simZoomLabel">100%</span>)</button>
           <button class="btn btn-secondary sim-zoom-btn" id="btnSimZoomIn">+</button>
         </div>
+      </div>
+
+      <div class="sim-scale-bar hidden" id="simScaleBar">
+        <span id="simScaleStatus">Klik/tap Titik A pada track...</span>
+        <label>Jarak Asli: <input type="number" id="simScaleInput" step="any" min="1" value="2"></label>
+        <select id="simScaleUnit" class="form-select sim-compact-select">
+          <option value="m" selected>meter</option>
+          <option value="cm">cm</option>
+          <option value="mm">mm</option>
+        </select>
+        <button type="button" class="btn btn-compile" id="btnSimApplyScale" disabled>Terapkan Skala</button>
+        <button type="button" class="btn btn-secondary" id="btnSimCancelScale">Batal</button>
       </div>
 
       <div id="simCompileStatus" class="sim-status-banner hidden"></div>
@@ -2264,15 +2278,76 @@
     </div>
   </div>
 
+  <!-- Modal Desainer Robot Kustom (Floating Editor) -->
+  <div class="modal-overlay hidden" id="robotDesignerModal">
+    <div class="modal-content rd-modal-content">
+      <div class="modal-header sim-modal-header">
+        <div>
+          <h2>🤖 Desainer Robot Kustom (.PNG)</h2>
+          <span class="rd-stats-badge" id="rdComputedStats">Lebar Roda W: 135 mm | Sensor: 5 titik</span>
+        </div>
+        <button class="modal-close-btn" id="btnCloseRobotDesignerModal" title="Tutup Desainer Robot">&times;</button>
+      </div>
+
+      <div class="rd-layout">
+        <div class="rd-canvas-col">
+          <div class="rd-tool-bar">
+            <button type="button" class="btn btn-secondary rd-tool-btn active" data-rd-tool="wheel_l">🛞 Roda Kiri (L)</button>
+            <button type="button" class="btn btn-secondary rd-tool-btn" data-rd-tool="wheel_r">🛞 Roda Kanan (R)</button>
+            <button type="button" class="btn btn-secondary rd-tool-btn" data-rd-tool="sensor">🟢 Geser Sensor</button>
+            <button type="button" class="btn btn-secondary rd-tool-btn" data-rd-tool="led">💡 LED D13</button>
+          </div>
+          <div class="rd-canvas-wrap">
+            <canvas id="robotDesignerCanvas"></canvas>
+          </div>
+        </div>
+
+        <div class="rd-controls-col">
+          <label class="btn btn-compile rd-upload-btn">
+            Unggah Gambar Robot (.PNG)
+            <input type="file" id="rdUploadPng" accept="image/png,image/*" style="display:none;">
+          </label>
+          <button type="button" class="btn btn-secondary" id="rdRotate90">↻ Putar Gambar 90° (Depan = Kanan)</button>
+
+          <div class="sim-field">
+            <label>Panjang Fisik Robot (mm)</label>
+            <input type="number" id="rdLengthMm" min="50" max="600" step="5" value="170">
+          </div>
+
+          <div class="sim-field">
+            <label>Mode Penempatan Sensor</label>
+            <select id="rdSensorMode" class="form-select">
+              <option value="array">Larik Simetris (Geser Semua)</option>
+              <option value="free">Bebas Per-Sensor (S0..Sn)</option>
+            </select>
+          </div>
+
+          <div class="sim-field-grid">
+            <div class="sim-field"><label>Jumlah Sensor</label><input type="number" id="rdSensorCount" min="1" max="16" value="5"></div>
+            <div class="sim-field"><label>Jarak Sensor (mm)</label><input type="number" id="rdSensorSpacing" min="2" max="60" value="14"></div>
+          </div>
+
+          <label class="sim-checkbox-row"><input type="checkbox" id="rdUseCustom"> Gunakan Desain Kustom di Simulator</label>
+
+          <div class="rd-footer-actions">
+            <button type="button" class="btn btn-compile" id="rdSaveApply">Simpan &amp; Terapkan</button>
+            <button type="button" class="btn btn-secondary" id="rdResetDefault">Reset Default</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Native Toolbox Block Search -->
   <script src="toolbox_search.js?v=2.0"></script>
-  <!-- AVR8js Simulator Engine (Fase 1-5) -->
+  <!-- AVR8js Simulator Engine (Fase 1-6) -->
   <script src="simulator/avr8js_bundle.js"></script>
   <script src="simulator/sim_engine.js"></script>
   <script src="simulator/physics.js"></script>
   <script src="simulator/track.js"></script>
   <script src="simulator/sensors.js"></script>
   <script src="simulator/pin_bridge.js"></script>
+  <script src="simulator/robot_designer.js"></script>
   <script src="simulator/sim_ui.js"></script>
 
   <!-- Application Logic -->

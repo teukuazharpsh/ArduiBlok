@@ -25,7 +25,9 @@
   var isDraggingRobot = false;
   var canvasZoom = 1.0;
   var lastFitBox = null;
-  var placementMode = 'start'; // 'start' | 'finish'
+  var placementMode = 'start'; // 'start' | 'finish' | 'calibrate_a' | 'calibrate_b'
+  var scalePtA = null;
+  var scalePtB = null;
 
   function isBoardSupportedForSim(cfg) {
     if (!cfg) return false;
@@ -496,46 +498,50 @@
       ctx.restore();
     }
 
-    // 4. Gambar bodi robot, roda, LED D13, dan larik sensor
+    // 4. Gambar bodi robot (kustom PNG atau standar), roda, LED D13, dan larik sensor
     var st = physics.getState();
-    var W = physics.params.trackWidthMm || 135;
-    var wheelD = physics.params.wheelDiameterMm || 65;
-    var fwdOff = sensorArray ? sensorArray.config.forwardOffsetMm : 75;
-
-    ctx.save();
-    ctx.translate(st.xMm, st.yMm);
-    ctx.rotate(st.theta);
-
-    // Roda kiri & kanan
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(-wheelD * 0.45, -W * 0.5 - 10, wheelD * 0.9, 12);
-    ctx.fillRect(-wheelD * 0.45, W * 0.5 - 2, wheelD * 0.9, 12);
-
-    // Bodi sasis
-    ctx.fillStyle = st.isSlipping ? 'rgba(245, 158, 11, 0.9)' : 'rgba(0, 135, 138, 0.9)';
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(-35, -W * 0.44, fwdOff + 30, W * 0.88, 14);
-    ctx.fill();
-    ctx.stroke();
-
-    // Panah arah depan
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.moveTo(fwdOff - 12, 0);
-    ctx.lineTo(fwdOff - 32, -11);
-    ctx.lineTo(fwdOff - 32, 11);
-    ctx.closePath();
-    ctx.fill();
-
-    // LED D13 virtual pada sasis
     var ledOn = pinBridge ? pinBridge.getLedState() : false;
-    ctx.fillStyle = ledOn ? '#facc15' : '#475569';
-    ctx.beginPath();
-    ctx.arc(-10, 0, 7, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    if (root.ArduiBlokRobotDesigner && root.ArduiBlokRobotDesigner.isEnabled()) {
+      root.ArduiBlokRobotDesigner.drawCustomRobot(ctx, st.xMm, st.yMm, st.theta, ledOn);
+    } else {
+      var W = physics.params.trackWidthMm || 135;
+      var wheelD = physics.params.wheelDiameterMm || 65;
+      var fwdOff = sensorArray ? sensorArray.config.forwardOffsetMm : 75;
+
+      ctx.save();
+      ctx.translate(st.xMm, st.yMm);
+      ctx.rotate(st.theta);
+
+      // Roda kiri & kanan
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(-wheelD * 0.45, -W * 0.5 - 10, wheelD * 0.9, 12);
+      ctx.fillRect(-wheelD * 0.45, W * 0.5 - 2, wheelD * 0.9, 12);
+
+      // Bodi sasis
+      ctx.fillStyle = st.isSlipping ? 'rgba(245, 158, 11, 0.9)' : 'rgba(0, 135, 138, 0.9)';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(-35, -W * 0.44, fwdOff + 30, W * 0.88, 14);
+      ctx.fill();
+      ctx.stroke();
+
+      // Panah arah depan
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(fwdOff - 12, 0);
+      ctx.lineTo(fwdOff - 32, -11);
+      ctx.lineTo(fwdOff - 32, 11);
+      ctx.closePath();
+      ctx.fill();
+
+      // LED D13 virtual pada sasis
+      ctx.fillStyle = ledOn ? '#facc15' : '#475569';
+      ctx.beginPath();
+      ctx.arc(-10, 0, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
 
     // 5. Titik sensor di atas lintasan (koordinat dunia)
     if (lastReading && lastReading.sensors) {
@@ -550,6 +556,48 @@
         ctx.strokeStyle = '#ffffff';
         ctx.stroke();
       }
+    }
+
+    // 6. Penggaris Kalibrasi Skala Titik A -> Titik B
+    if (scalePtA) {
+      ctx.save();
+      if (scalePtB) {
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([12, 8]);
+        ctx.beginPath();
+        ctx.moveTo(scalePtA.xMm, scalePtA.yMm);
+        ctx.lineTo(scalePtB.xMm, scalePtB.yMm);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        var dMm = Math.round(Math.hypot(scalePtB.xMm - scalePtA.xMm, scalePtB.yMm - scalePtA.yMm));
+        var midX = (scalePtA.xMm + scalePtB.xMm) * 0.5;
+        var midY = (scalePtA.yMm + scalePtB.yMm) * 0.5;
+        ctx.fillStyle = '#d97706';
+        ctx.font = 'bold 22px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(dMm + ' mm', midX, midY - 12);
+      }
+      [
+        { pt: scalePtA, label: 'A' },
+        scalePtB ? { pt: scalePtB, label: 'B' } : null
+      ].forEach(function(item) {
+        if (!item) return;
+        ctx.beginPath();
+        ctx.arc(item.pt.xMm, item.pt.yMm, 14, 0, Math.PI * 2);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 16px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(item.label, item.pt.xMm, item.pt.yMm);
+      });
+      ctx.restore();
     }
 
     ctx.restore();
@@ -784,16 +832,75 @@
       });
     }
 
-    // Mode Penanda Start vs Finish
+    // Mode Penanda Start vs Finish & Kalibrasi Skala Track
     var btnModeStart = document.getElementById('btnSimModeStart');
     var btnModeFinish = document.getElementById('btnSimModeFinish');
+    var btnCalibrateScale = document.getElementById('btnSimCalibrateScale');
+    var elScaleBar = document.getElementById('simScaleBar');
+    var elScaleStatus = document.getElementById('simScaleStatus');
+    var btnApplyScale = document.getElementById('btnSimApplyScale');
+    var btnCancelScale = document.getElementById('btnSimCancelScale');
+
     function setPlacementMode(mode) {
-      placementMode = (mode === 'finish') ? 'finish' : 'start';
+      placementMode = mode || 'start';
       if (btnModeStart) btnModeStart.classList.toggle('active', placementMode === 'start');
       if (btnModeFinish) btnModeFinish.classList.toggle('active', placementMode === 'finish');
+      if (btnCalibrateScale) {
+        btnCalibrateScale.classList.toggle('active', placementMode === 'calibrate_a' || placementMode === 'calibrate_b');
+      }
+      if (elScaleBar) {
+        elScaleBar.classList.toggle('hidden', placementMode !== 'calibrate_a' && placementMode !== 'calibrate_b');
+      }
     }
-    if (btnModeStart) btnModeStart.addEventListener('click', function() { setPlacementMode('start'); });
-    if (btnModeFinish) btnModeFinish.addEventListener('click', function() { setPlacementMode('finish'); });
+    if (btnModeStart) btnModeStart.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('start'); });
+    if (btnModeFinish) btnModeFinish.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('finish'); });
+    if (btnCalibrateScale) {
+      btnCalibrateScale.addEventListener('click', function() {
+        if (simEngine && simEngine.running) simEngine.pause();
+        scalePtA = null;
+        scalePtB = null;
+        if (elScaleStatus) elScaleStatus.textContent = 'Langkah 1/2: Klik/tap Titik A pada track...';
+        if (btnApplyScale) btnApplyScale.disabled = true;
+        setPlacementMode('calibrate_a');
+      });
+    }
+    if (btnCancelScale) {
+      btnCancelScale.addEventListener('click', function() {
+        scalePtA = null;
+        scalePtB = null;
+        setPlacementMode('start');
+      });
+    }
+    if (btnApplyScale) {
+      btnApplyScale.addEventListener('click', function() {
+        if (!trackManager || !scalePtA || !scalePtB) return;
+        var measuredMm = Math.hypot(scalePtB.xMm - scalePtA.xMm, scalePtB.yMm - scalePtA.yMm);
+        if (measuredMm < 10) {
+          setStatusMessage('Jarak titik A dan B terlalu dekat. Pilih 2 titik yang lebih berjauhan.', 'error');
+          return;
+        }
+        var rawVal = parseFloat(document.getElementById('simScaleInput').value);
+        var unit = document.getElementById('simScaleUnit').value || 'm';
+        var mult = unit === 'm' ? 1000 : (unit === 'cm' ? 10 : 1);
+        var realMm = rawVal * mult;
+        if (!isFinite(realMm) || realMm <= 0) {
+          setStatusMessage('Masukkan jarak asli yang valid (> 0).', 'error');
+          return;
+        }
+        try {
+          var ratio = realMm / measuredMm;
+          var info = trackManager.rescaleTrack(ratio);
+          scalePtA = null;
+          scalePtB = null;
+          setPlacementMode('start');
+          resetSimulationWorld();
+          updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+          setStatusMessage('Skala track berhasil disesuaikan menjadi ' + info.widthMm + '×' + info.heightMm + ' mm (ukuran fisik robot tetap konstan).', 'success');
+        } catch (scaleErr) {
+          setStatusMessage('Gagal mengubah skala track: ' + scaleErr.message, 'error');
+        }
+      });
+    }
 
     // Atur Posisi Start Robot via input atau drag langsung di kanvas
     var btnApplyPose = document.getElementById('btnSimApplyPose');
@@ -838,8 +945,28 @@
           yMm: (cy - lastRenderTransform.offsetY) / (lastRenderTransform.scale || 1)
         };
       };
+      var handleCalibrationTap = function(clientX, clientY) {
+        var pt = canvasClientToMm(clientX, clientY);
+        if (placementMode === 'calibrate_a') {
+          scalePtA = { xMm: pt.xMm, yMm: pt.yMm };
+          scalePtB = null;
+          if (elScaleStatus) elScaleStatus.textContent = 'Langkah 2/2: Klik/tap Titik B pada track...';
+          if (btnApplyScale) btnApplyScale.disabled = true;
+          setPlacementMode('calibrate_b');
+          return true;
+        }
+        if (placementMode === 'calibrate_b') {
+          scalePtB = { xMm: pt.xMm, yMm: pt.yMm };
+          var distMm = Math.round(Math.hypot(scalePtB.xMm - scalePtA.xMm, scalePtB.yMm - scalePtA.yMm));
+          if (elScaleStatus) elScaleStatus.textContent = 'Jarak A–B saat ini: ' + distMm + ' mm. Jarak asli:';
+          if (btnApplyScale) btnApplyScale.disabled = false;
+          return true;
+        }
+        return false;
+      };
       var moveRobotToPointer = function(clientX, clientY) {
         if (!trackManager || !physics || (simEngine && simEngine.running)) return;
+        if (placementMode === 'calibrate_a' || placementMode === 'calibrate_b') return;
         var pt = canvasClientToMm(clientX, clientY);
         if (placementMode === 'finish') {
           trackManager.setFinishPoint(pt.xMm, pt.yMm);
@@ -863,6 +990,7 @@
       // Mouse drag (desktop)
       trackCanvas.addEventListener('mousedown', function(e) {
         if (simEngine && simEngine.running) return;
+        if (handleCalibrationTap(e.clientX, e.clientY)) return;
         isDraggingRobot = true;
         moveRobotToPointer(e.clientX, e.clientY);
       });
@@ -879,6 +1007,10 @@
         if (simEngine && simEngine.running) return;
         if (!e.touches || e.touches.length !== 1) return;
         var t = e.touches[0];
+        if (handleCalibrationTap(t.clientX, t.clientY)) {
+          e.preventDefault();
+          return;
+        }
         if (canvasZoom <= 1.0 || placementMode === 'finish' || isNearActiveMarker(t.clientX, t.clientY)) {
           isDraggingRobot = true;
           e.preventDefault();
@@ -988,6 +1120,29 @@
         });
       });
     });
+
+    if (root.ArduiBlokRobotDesigner && typeof root.ArduiBlokRobotDesigner.setOnApply === 'function') {
+      root.ArduiBlokRobotDesigner.setOnApply(function(payload) {
+        initModules();
+        if (physics && payload.trackWidthMm) {
+          physics.setParams({ trackWidthMm: payload.trackWidthMm }, true);
+        }
+        if (sensorArray) {
+          sensorArray.setConfig({
+            count: payload.sensorCount,
+            spacingMm: payload.sensorSpacingMm,
+            useCustomOffsets: Boolean(payload.enabled),
+            customOffsets: payload.sensorOffsets || []
+          }, true);
+        }
+        syncConfigInputsFromState();
+        resetSimulationWorld();
+        updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+        setStatusMessage(payload.enabled
+          ? 'Desain robot kustom diterapkan (Lebar roda: ' + payload.trackWidthMm + ' mm, Sensor: ' + payload.sensorCount + ').'
+          : 'Desain robot dikembalikan ke bodi standar.', 'success');
+      });
+    }
 
     updateBoardButtonState();
   }
