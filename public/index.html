@@ -511,7 +511,7 @@
           </svg>
           <div>
             <h2>Proyek Saya di Cloud</h2>
-            <p class="modal-subtitle">Kelola proyek Blockly yang tersimpan di akun Anda</p>
+            <p class="modal-subtitle">Kelola proyek Blockly dan Mode Teks C++ yang tersimpan di akun Anda</p>
           </div>
         </div>
         <button class="modal-close-btn" id="btnCloseCloudProjects" title="Tutup">
@@ -560,7 +560,7 @@
         <div class="cloud-projects-empty hidden" id="cloudProjectsEmpty">
           <div class="cloud-empty-icon">☁️</div>
           <h3>Belum Ada Proyek</h3>
-          <p>Simpan proyek Blockly Anda ke cloud agar bisa diakses dari mana saja dan kapan saja!</p>
+          <p>Simpan proyek Blockly atau Mode Teks C++ Anda ke cloud agar bisa diakses dari mana saja dan kapan saja!</p>
         </div>
       </div>
 
@@ -3494,11 +3494,13 @@
           }) : '-';
           const isActive = currentCloudProjectId === p.id;
           const boardLabel = (p.board || 'arduino_uno').replace(/_/g, ' ');
+          const modeLabel = p.mode === 'text' ? '⌨️ Mode Teks' : '🧩 Mode Block';
 
           html += '<div class="cloud-project-card' + (isActive ? ' active' : '') + '" data-project-id="' + p.id + '">';
           html += '  <div class="cloud-project-info">';
           html += '    <div class="cloud-project-name">' + escapeHtml(p.name) + (isActive ? ' <span class="cloud-active-badge">AKTIF</span>' : '') + '</div>';
           html += '    <div class="cloud-project-meta">';
+          html += '      <span class="cloud-meta-item">' + modeLabel + '</span>';
           html += '      <span class="cloud-meta-item">📋 ' + boardLabel + '</span>';
           html += '      <span class="cloud-meta-item">📅 ' + updatedDate + '</span>';
           html += '    </div>';
@@ -3559,11 +3561,11 @@
         let cppCode = '';
         let board = 'arduino_uno';
 
-        // Dapatkan XML dari blockly workspace
+        // Dapatkan XML dari blockly workspace atau kode dari mode teks
         if (currentAppMode === 'text' && window.ArduiBlokEditor) {
           cppCode = window.ArduiBlokEditor.getValue() || '';
-          // Untuk mode teks, simpan kode teks saja
-          xmlText = '<xml xmlns="https://developers.google.com/blockly/xml"></xml>';
+          // Untuk mode teks, tandai XML agar saat dimuat kembali langsung membuka Mode Teks
+          xmlText = '<xml xmlns="https://developers.google.com/blockly/xml" data-mode="text"></xml>';
         } else if (workspace) {
           try {
             const xmlDom = Blockly.Xml.workspaceToDom(workspace);
@@ -3652,7 +3654,8 @@
         if (!headers) return;
 
         const currentBlocks = workspace ? workspace.getAllBlocks(false) : [];
-        if (currentBlocks.length > 2) {
+        const hasTextCode = currentAppMode === 'text' && window.ArduiBlokEditor && (window.ArduiBlokEditor.getValue() || '').trim().length > 0;
+        if (currentBlocks.length > 2 || hasTextCode) {
           if (!confirm('Muat proyek dari Cloud?\n\nPerhatian: Workspace saat ini akan digantikan oleh proyek cloud yang dipilih.')) return;
         }
 
@@ -3662,25 +3665,37 @@
 
           if (res.ok && data.success && data.project) {
             const proj = data.project;
+            let loadedAsText = false;
 
-            // Load XML ke Blockly workspace
+            // Cek apakah proyek ini berasal dari Mode Teks (data-mode="text" atau XML kosong tanpa blok + ada cppCode)
             if (proj.xml && workspace) {
               try {
-                workspace.clear();
                 const xmlDom = Blockly.utils.xml.textToDom(proj.xml);
-                Blockly.Xml.domToWorkspace(xmlDom, workspace);
-                setAppMode('block');
-                generateCode();
+                const hasBlocksInXml = xmlDom && xmlDom.querySelector && xmlDom.querySelector('block');
+                const isExplicitText = proj.xml.indexOf('data-mode="text"') !== -1;
+
+                if ((isExplicitText || !hasBlocksInXml) && proj.cppCode && window.ArduiBlokEditor) {
+                  setAppMode('text');
+                  window.ArduiBlokEditor.setValue(proj.cppCode, -1);
+                  loadedAsText = true;
+                } else {
+                  workspace.clear();
+                  Blockly.Xml.domToWorkspace(xmlDom, workspace);
+                  setAppMode('block');
+                  generateCode();
+                }
               } catch (e) {
                 // Jika XML gagal, coba load kode C++ ke text editor
                 if (proj.cppCode && window.ArduiBlokEditor) {
                   setAppMode('text');
-                  window.ArduiBlokEditor.setValue(proj.cppCode);
+                  window.ArduiBlokEditor.setValue(proj.cppCode, -1);
+                  loadedAsText = true;
                 }
               }
             } else if (proj.cppCode && window.ArduiBlokEditor) {
               setAppMode('text');
-              window.ArduiBlokEditor.setValue(proj.cppCode);
+              window.ArduiBlokEditor.setValue(proj.cppCode, -1);
+              loadedAsText = true;
             }
 
             // Update nama project
@@ -3701,11 +3716,15 @@
 
             currentCloudProjectId = proj.id;
 
-            // Auto-save ke localStorage
+            // Auto-save ke localStorage sesuai mode
             try {
-              const dom = Blockly.Xml.workspaceToDom(workspace);
-              const xmlSave = Blockly.Xml.domToText(dom);
-              localStorage.setItem('arduiblok_saved_workspace', xmlSave);
+              if (loadedAsText && window.ArduiBlokEditor) {
+                localStorage.setItem('arduiblok_saved_text_code', window.ArduiBlokEditor.getValue() || '');
+              } else if (workspace) {
+                const dom = Blockly.Xml.workspaceToDom(workspace);
+                const xmlSave = Blockly.Xml.domToText(dom);
+                localStorage.setItem('arduiblok_saved_workspace', xmlSave);
+              }
             } catch (e) {}
 
             closeCloudModal();

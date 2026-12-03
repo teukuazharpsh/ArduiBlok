@@ -280,6 +280,7 @@ function getUserProjects(userId) {
       id: p.id,
       name: p.name || 'Proyek Tanpa Judul',
       board: p.board || 'arduino_uno',
+      mode: (p.xml && (p.xml.indexOf('data-mode="text"') !== -1 || (p.xml.indexOf('<block') === -1 && p.cppCode))) ? 'text' : 'block',
       createdAt: p.createdAt,
       updatedAt: p.updatedAt
     }))
