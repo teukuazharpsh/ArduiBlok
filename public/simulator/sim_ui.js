@@ -344,6 +344,40 @@
       updateControlButtons(stats);
       updateTelemetryUI(stats);
     });
+
+    if (typeof simEngine.onSerialData === 'function') {
+      simEngine.onSerialData(function(ch) {
+        appendFsSerialChar(ch);
+      });
+    }
+  }
+
+  var fsSerialBuffer = '';
+  var fsSerialPaused = false;
+  var fsSerialFlushScheduled = false;
+  var MAX_FS_SERIAL_CHARS = 8000;
+
+  function flushFsSerialOutput() {
+    fsSerialFlushScheduled = false;
+    var elOut = document.getElementById('simFsSerialOutput');
+    if (!elOut) return;
+    elOut.textContent = fsSerialBuffer || 'Menunggu output Serial.print() dari program simulasi...';
+    if (!fsSerialPaused) {
+      elOut.scrollTop = elOut.scrollHeight;
+    }
+  }
+
+  function appendFsSerialChar(ch) {
+    if (fsSerialPaused) return;
+    fsSerialBuffer += ch;
+    if (fsSerialBuffer.length > MAX_FS_SERIAL_CHARS) {
+      fsSerialBuffer = fsSerialBuffer.slice(-MAX_FS_SERIAL_CHARS);
+    }
+    var panel = document.getElementById('simFsSerialPanel');
+    if (panel && !panel.classList.contains('hidden') && !fsSerialFlushScheduled) {
+      fsSerialFlushScheduled = true;
+      setTimeout(flushFsSerialOutput, 50);
+    }
   }
 
   function resetSimulationWorld() {
@@ -2077,10 +2111,109 @@
     document.addEventListener('fullscreenchange', function() {
       var isFsNow = (document.fullscreenElement === canvasWrapEl);
       if (fsHudEl) fsHudEl.classList.toggle('hidden', !isFsNow);
+      var fsSerialPanelEl = document.getElementById('simFsSerialPanel');
+      var btnFsSerialEl = document.getElementById('btnSimFsSerial');
+      if (!isFsNow && fsSerialPanelEl) {
+        fsSerialPanelEl.classList.add('hidden');
+        if (btnFsSerialEl) btnFsSerialEl.classList.remove('active');
+      }
       if (btnFullscreen) btnFullscreen.classList.toggle('active', isFsNow && !fsLayoutActive);
       if (btnFsLayout) btnFsLayout.classList.toggle('active', isFsNow && fsLayoutActive);
       lastFitBox = null;
     });
+
+    // Floating Serial Monitor Simulasi di Fullscreen
+    var btnFsSerial = document.getElementById('btnSimFsSerial');
+    var fsSerialPanel = document.getElementById('simFsSerialPanel');
+    var fsSerialHeader = document.getElementById('simFsSerialHeader');
+    var btnFsSerialPause = document.getElementById('btnSimFsSerialPause');
+    var btnFsSerialClear = document.getElementById('btnSimFsSerialClear');
+    var btnFsSerialClose = document.getElementById('btnSimFsSerialClose');
+    var fsSerialInput = document.getElementById('simFsSerialInput');
+    var btnFsSerialSend = document.getElementById('btnSimFsSerialSend');
+
+    function toggleFsSerialPanel(forceShow) {
+      if (!fsSerialPanel) return;
+      var show = (typeof forceShow === 'boolean') ? forceShow : fsSerialPanel.classList.contains('hidden');
+      fsSerialPanel.classList.toggle('hidden', !show);
+      if (btnFsSerial) btnFsSerial.classList.toggle('active', show);
+      if (show) flushFsSerialOutput();
+    }
+    if (btnFsSerial) btnFsSerial.addEventListener('click', function() { toggleFsSerialPanel(); });
+    if (btnFsSerialClose) btnFsSerialClose.addEventListener('click', function() { toggleFsSerialPanel(false); });
+    if (btnFsSerialClear) {
+      btnFsSerialClear.addEventListener('click', function() {
+        fsSerialBuffer = '';
+        flushFsSerialOutput();
+      });
+    }
+    if (btnFsSerialPause) {
+      btnFsSerialPause.addEventListener('click', function() {
+        fsSerialPaused = !fsSerialPaused;
+        btnFsSerialPause.textContent = fsSerialPaused ? '▶ Lanjut' : '⏸ Jeda Log';
+        btnFsSerialPause.classList.toggle('active', fsSerialPaused);
+        if (!fsSerialPaused) flushFsSerialOutput();
+      });
+    }
+    function sendFsSerialText() {
+      if (!fsSerialInput || !simEngine || typeof simEngine.sendSerial !== 'function') return;
+      var txt = fsSerialInput.value;
+      if (!txt) return;
+      simEngine.sendSerial(txt + '\n');
+      fsSerialInput.value = '';
+    }
+    if (btnFsSerialSend) btnFsSerialSend.addEventListener('click', sendFsSerialText);
+    if (fsSerialInput) {
+      fsSerialInput.addEventListener('keydown', function(e) {
+        e.stopPropagation();
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          sendFsSerialText();
+        }
+      });
+    }
+
+    if (fsSerialPanel && fsSerialHeader) {
+      var serDragging = false, serStartX = 0, serStartY = 0, serOrigL = 0, serOrigT = 0;
+      var startSerDrag = function(cx, cy) {
+        var r = fsSerialPanel.getBoundingClientRect();
+        fsSerialPanel.style.right = 'auto';
+        fsSerialPanel.style.bottom = 'auto';
+        fsSerialPanel.style.left = r.left + 'px';
+        fsSerialPanel.style.top = r.top + 'px';
+        serStartX = cx; serStartY = cy; serOrigL = r.left; serOrigT = r.top;
+        serDragging = true;
+      };
+      var moveSerDrag = function(cx, cy) {
+        if (!serDragging) return;
+        var maxL = Math.max(8, window.innerWidth - fsSerialPanel.offsetWidth - 8);
+        var maxT = Math.max(8, window.innerHeight - fsSerialPanel.offsetHeight - 8);
+        fsSerialPanel.style.left = Math.max(8, Math.min(maxL, serOrigL + (cx - serStartX))) + 'px';
+        fsSerialPanel.style.top = Math.max(8, Math.min(maxT, serOrigT + (cy - serStartY))) + 'px';
+      };
+      fsSerialPanel.addEventListener('mousedown', function(e) { e.stopPropagation(); });
+      fsSerialPanel.addEventListener('touchstart', function(e) { e.stopPropagation(); }, { passive: true });
+      fsSerialHeader.addEventListener('mousedown', function(e) {
+        if (e.target && e.target.closest('button')) return;
+        e.stopPropagation();
+        startSerDrag(e.clientX, e.clientY);
+      });
+      window.addEventListener('mousemove', function(e) { if (serDragging) moveSerDrag(e.clientX, e.clientY); });
+      window.addEventListener('mouseup', function() { serDragging = false; });
+      fsSerialHeader.addEventListener('touchstart', function(e) {
+        if (e.target && e.target.closest('button')) return;
+        if (!e.touches || e.touches.length !== 1) return;
+        e.stopPropagation();
+        e.preventDefault();
+        startSerDrag(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: false });
+      window.addEventListener('touchmove', function(e) {
+        if (serDragging && e.touches && e.touches.length === 1) {
+          moveSerDrag(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }, { passive: false });
+      window.addEventListener('touchend', function() { serDragging = false; });
+    }
 
     var btnFsRotLeft = document.getElementById('btnSimFsRotLeft');
     var btnFsRotRight = document.getElementById('btnSimFsRotRight');

@@ -2205,6 +2205,7 @@
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsMainRotLeft" title="Putar sudut robot berlawanan arah jarum jam (-15°)">↺ -15°</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsMainRotRight" title="Putar sudut robot searah jarum jam (+15°)">+15° ↻</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsToggleLayout" title="Tampilkan/sembunyikan alat tata letak &amp; skala">🛠️ Tata Letak</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsSerial" title="Tampilkan/sembunyikan Serial Monitor simulasi (Serial.print)">📟 Serial</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsFollow">🎯 Ikuti Robot</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsZoomOut">-</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsZoomFit">Fit</button>
@@ -2239,6 +2240,21 @@
                 </select>
                 <button type="button" class="btn btn-compile btn-sm" id="btnSimFsApplyScale" disabled>Terapkan Skala</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsCancelScale">Batal</button>
+              </div>
+            </div>
+            <div id="simFsSerialPanel" class="sim-fs-serial-panel hidden">
+              <div class="sim-fs-serial-header" id="simFsSerialHeader" title="Tahan &amp; geser panel Serial Monitor">
+                <span>📟 Serial Monitor Simulasi</span>
+                <div class="sim-fs-serial-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsSerialPause" title="Jeda/Lanjut auto-scroll log">⏸ Jeda Log</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsSerialClear" title="Bersihkan log">🗑️</button>
+                  <button type="button" class="btn btn-danger btn-sm" id="btnSimFsSerialClose" title="Tutup">✕</button>
+                </div>
+              </div>
+              <pre id="simFsSerialOutput" class="sim-fs-serial-output">Menunggu output Serial.print() dari program simulasi...</pre>
+              <div class="sim-fs-serial-input-row">
+                <input type="text" id="simFsSerialInput" placeholder="Kirim teks ke Serial.read()..." autocomplete="off">
+                <button type="button" class="btn btn-compile btn-sm" id="btnSimFsSerialSend">Kirim</button>
               </div>
             </div>
           </div>
