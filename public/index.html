@@ -808,6 +808,53 @@
             </tbody>
           </table>
         </div>
+
+        <!-- 5. Pembaca Program Cloud Seluruh User -->
+        <div class="admin-section-title" style="margin-top: 26px;">
+          <span>☁️</span>
+          <h3>Program Cloud Seluruh User (<span id="adminProjectsCountBadge">0</span>)</h3>
+          <div style="margin-left: auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <span id="adminProjectUserFilterBadge" class="hidden" style="font-size:0.78rem;padding:3px 8px;border-radius:999px;background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.35);"></span>
+            <button type="button" class="btn btn-secondary btn-sm hidden" id="btnClearAdminProjectFilter">Semua User</button>
+            <input type="text" id="adminProjectSearchInput" class="admin-search-input" placeholder="Cari program / user / email...">
+          </div>
+        </div>
+
+        <div id="adminCodeViewerBox" class="hidden" style="margin-bottom:14px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-primary);overflow:hidden;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:var(--bg-card);border-bottom:1px solid var(--border-color);flex-wrap:wrap;">
+            <div style="font-size:0.85rem;">
+              <strong id="adminCodeViewerTitle">Preview Kode</strong>
+              <span id="adminCodeViewerMeta" style="margin-left:8px;font-size:0.76rem;opacity:0.8;"></span>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnAdminCopyCode">📋 Salin Kode</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnAdminDownloadIno">⬇️ Unduh .INO</button>
+              <button type="button" class="btn btn-compile btn-sm" id="btnAdminLoadToStudio">🚀 Muat ke Studio</button>
+              <button type="button" class="btn btn-danger btn-sm" id="btnCloseAdminCodeViewer">✕</button>
+            </div>
+          </div>
+          <pre id="adminCodeViewerPre" style="margin:0;padding:12px;max-height:300px;overflow:auto;font-family:'JetBrains Mono',monospace;font-size:0.78rem;line-height:1.45;white-space:pre-wrap;word-break:break-word;color:#a7f3d0;"></pre>
+        </div>
+
+        <div class="admin-table-wrapper">
+          <table class="admin-users-table">
+            <thead>
+              <tr>
+                <th style="width: 45px;">No</th>
+                <th style="min-width: 150px;">Pemilik (User)</th>
+                <th style="min-width: 170px;">Nama Program</th>
+                <th style="width: 130px;">Mode / Board</th>
+                <th style="width: 150px;">Diperbarui</th>
+                <th style="min-width: 220px; text-align: center;">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="adminProjectsTableBody">
+              <tr>
+                <td colspan="6" style="text-align: center; color: var(--text-secondary); padding: 24px;">Memuat program cloud...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div class="modal-footer admin-modal-footer">

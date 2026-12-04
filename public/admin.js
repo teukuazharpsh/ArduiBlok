@@ -137,6 +137,54 @@
         loadGdriveStatus();
       }
     });
+
+    // Event: Pembaca Program Cloud Seluruh User
+    const inpProjSearch = document.getElementById('adminProjectSearchInput');
+    const btnClearProjFilter = document.getElementById('btnClearAdminProjectFilter');
+    const btnCopyProjCode = document.getElementById('btnAdminCopyCode');
+    const btnDlProjIno = document.getElementById('btnAdminDownloadIno');
+    const btnLoadProjStudio = document.getElementById('btnAdminLoadToStudio');
+    const btnCloseProjViewer = document.getElementById('btnCloseAdminCodeViewer');
+
+    if (inpProjSearch) {
+      inpProjSearch.addEventListener('input', () => renderAdminProjectsTable());
+    }
+    if (btnClearProjFilter) {
+      btnClearProjFilter.addEventListener('click', () => {
+        selectedProjectUserFilter = null;
+        renderAdminProjectsTable();
+      });
+    }
+    if (btnCloseProjViewer) {
+      btnCloseProjViewer.addEventListener('click', () => {
+        const box = document.getElementById('adminCodeViewerBox');
+        if (box) box.classList.add('hidden');
+      });
+    }
+    if (btnCopyProjCode) {
+      btnCopyProjCode.addEventListener('click', async () => {
+        if (!currentViewedProject) return;
+        const code = currentViewedProject.cppCode || '';
+        try {
+          await navigator.clipboard.writeText(code);
+          showAlert('Kode program "' + currentViewedProject.name + '" disalin ke clipboard!', 'success');
+        } catch (e) {
+          showAlert('Gagal menyalin otomatis. Silakan salin manual dari kotak preview.', 'error');
+        }
+      });
+    }
+    if (btnDlProjIno) {
+      btnDlProjIno.addEventListener('click', () => {
+        if (!currentViewedProject) return;
+        downloadProjectAsIno(currentViewedProject);
+      });
+    }
+    if (btnLoadProjStudio) {
+      btnLoadProjStudio.addEventListener('click', () => {
+        if (!currentViewedProject) return;
+        loadProjectIntoStudio(currentViewedProject);
+      });
+    }
   }
 
   function getAuthHeader() {
@@ -226,6 +274,7 @@
     await loadUsersList();
     await loadBranchesList();
     await loadGdriveStatus();
+    await loadAdminProjectsList();
 
     // Auto-refresh data setiap 20 detik selama modal admin terbuka
     if (adminRefreshInterval) clearInterval(adminRefreshInterval);
@@ -828,6 +877,196 @@
     } finally {
       if (btn) btn.disabled = false;
     }
+  }
+
+  let cachedAdminProjects = [];
+  let selectedProjectUserFilter = null; // { id, username }
+  let currentViewedProject = null;
+
+  async function loadAdminProjectsList() {
+    const tbody = document.getElementById('adminProjectsTableBody');
+    if (!tbody) return;
+    try {
+      const res = await fetch('/api/admin/projects', { headers: getAuthHeader() });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        cachedAdminProjects = Array.isArray(data.projects) ? data.projects : [];
+        renderAdminProjectsTable();
+      }
+    } catch (e) {}
+  }
+
+  function renderAdminProjectsTable() {
+    const tbody = document.getElementById('adminProjectsTableBody');
+    const badgeCount = document.getElementById('adminProjectsCountBadge');
+    const badgeFilter = document.getElementById('adminProjectUserFilterBadge');
+    const btnClear = document.getElementById('btnClearAdminProjectFilter');
+    const inpSearch = document.getElementById('adminProjectSearchInput');
+    if (!tbody) return;
+
+    const q = (inpSearch ? inpSearch.value : '').trim().toLowerCase();
+    let list = cachedAdminProjects;
+    if (selectedProjectUserFilter && selectedProjectUserFilter.id) {
+      list = list.filter(p => p.userId === selectedProjectUserFilter.id);
+      if (badgeFilter) {
+        badgeFilter.textContent = 'User: ' + selectedProjectUserFilter.username;
+        badgeFilter.classList.remove('hidden');
+      }
+      if (btnClear) btnClear.classList.remove('hidden');
+    } else {
+      if (badgeFilter) badgeFilter.classList.add('hidden');
+      if (btnClear) btnClear.classList.add('hidden');
+    }
+
+    if (q) {
+      list = list.filter(p =>
+        (p.name || '').toLowerCase().includes(q) ||
+        (p.ownerUsername || '').toLowerCase().includes(q) ||
+        (p.ownerEmail || '').toLowerCase().includes(q)
+      );
+    }
+
+    if (badgeCount) badgeCount.textContent = String(list.length);
+
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-secondary);padding:24px;">Tidak ada program cloud yang cocok.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = list.map((p, idx) => {
+      const modeText = p.mode === 'text' ? '⌨️ Teks' : '🧩 Block';
+      const boardText = (p.board || 'arduino_uno').replace(/_/g, ' ');
+      const updatedText = formatRelativeTime(p.updatedAt);
+      return `<tr>
+        <td>${idx + 1}</td>
+        <td>
+          <div><strong>${escapeHtml(p.ownerUsername)}</strong></div>
+          <div style="font-size:0.74rem;opacity:0.75;">${escapeHtml(p.ownerEmail)}</div>
+        </td>
+        <td><strong>${escapeHtml(p.name)}</strong></td>
+        <td><span style="font-size:0.78rem;">${modeText}</span><br><span style="font-size:0.72rem;opacity:0.75;">${escapeHtml(boardText)}</span></td>
+        <td style="font-size:0.78rem;">${escapeHtml(updatedText)}</td>
+        <td style="text-align:center;">
+          <div style="display:inline-flex;gap:4px;flex-wrap:wrap;justify-content:center;">
+            <button type="button" class="btn btn-secondary btn-sm btn-admin-proj-view" data-id="${escapeHtml(p.id)}" title="Baca kode program">👁️ Baca</button>
+            <button type="button" class="btn btn-secondary btn-sm btn-admin-proj-copy" data-id="${escapeHtml(p.id)}" title="Salin kode C++">📋 Salin</button>
+            <button type="button" class="btn btn-compile btn-sm btn-admin-proj-load" data-id="${escapeHtml(p.id)}" title="Muat ke editor saya">🚀 Muat</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+
+    tbody.querySelectorAll('.btn-admin-proj-view').forEach(btn => {
+      btn.addEventListener('click', () => handleAdminViewProject(btn.getAttribute('data-id')));
+    });
+    tbody.querySelectorAll('.btn-admin-proj-copy').forEach(btn => {
+      btn.addEventListener('click', () => handleAdminCopyProject(btn.getAttribute('data-id')));
+    });
+    tbody.querySelectorAll('.btn-admin-proj-load').forEach(btn => {
+      btn.addEventListener('click', () => handleAdminLoadProject(btn.getAttribute('data-id')));
+    });
+  }
+
+  async function fetchAdminProjectDetail(projectId) {
+    const res = await fetch('/api/admin/projects/' + encodeURIComponent(projectId), { headers: getAuthHeader() });
+    const data = await res.json();
+    if (!res.ok || !data.success || !data.project) {
+      throw new Error((data && data.error) || 'Gagal mengambil detail program.');
+    }
+    return data.project;
+  }
+
+  async function handleAdminViewProject(projectId) {
+    try {
+      const proj = await fetchAdminProjectDetail(projectId);
+      currentViewedProject = proj;
+      const box = document.getElementById('adminCodeViewerBox');
+      const title = document.getElementById('adminCodeViewerTitle');
+      const meta = document.getElementById('adminCodeViewerMeta');
+      const pre = document.getElementById('adminCodeViewerPre');
+      if (title) title.textContent = proj.name || 'Program User';
+      if (meta) meta.textContent = 'oleh ' + proj.ownerUsername + ' (' + (proj.mode === 'text' ? 'Mode Teks' : 'Mode Block') + ' • ' + (proj.board || 'arduino_uno') + ')';
+      if (pre) pre.textContent = proj.cppCode || '// (Tidak ada kode C++ tersimpan; gunakan tombol Muat ke Studio untuk membuka Blockly XML)';
+      if (box) {
+        box.classList.remove('hidden');
+        box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    } catch (e) {
+      showAlert(e.message, 'error');
+    }
+  }
+
+  async function handleAdminCopyProject(projectId) {
+    try {
+      const proj = await fetchAdminProjectDetail(projectId);
+      const code = proj.cppCode || '';
+      if (!code.trim()) {
+        showAlert('Proyek ini belum memiliki cppCode; silakan klik Muat ke Studio.', 'error');
+        return;
+      }
+      await navigator.clipboard.writeText(code);
+      showAlert('Kode "' + proj.name + '" milik ' + proj.ownerUsername + ' berhasil disalin!', 'success');
+    } catch (e) {
+      showAlert('Gagal menyalin: ' + e.message, 'error');
+    }
+  }
+
+  function downloadProjectAsIno(proj) {
+    const code = proj.cppCode || '';
+    const safeName = (proj.name || 'program_user').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const blob = new Blob([code], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = safeName + '.ino';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleAdminLoadProject(projectId) {
+    try {
+      const proj = await fetchAdminProjectDetail(projectId);
+      loadProjectIntoStudio(proj);
+    } catch (e) {
+      showAlert(e.message, 'error');
+    }
+  }
+
+  function loadProjectIntoStudio(proj) {
+    if (!confirm('Muat program "' + proj.name + '" milik ' + proj.ownerUsername + ' ke studio Anda?\n\nWorkspace Anda saat ini akan digantikan sementara oleh program tersebut.')) return;
+    const ws = typeof Blockly !== 'undefined' && Blockly.getMainWorkspace ? Blockly.getMainWorkspace() : null;
+    let loadedText = false;
+    if (proj.mode === 'text' || (proj.cppCode && (!proj.xml || proj.xml.indexOf('<block') === -1))) {
+      if (typeof root.setAppMode === 'function') root.setAppMode('text');
+      if (root.ArduiBlokEditor && typeof root.ArduiBlokEditor.setValue === 'function') {
+        root.ArduiBlokEditor.setValue(proj.cppCode || '', -1);
+        loadedText = true;
+      }
+    } else if (proj.xml && ws) {
+      try {
+        ws.clear();
+        const dom = Blockly.utils.xml.textToDom(proj.xml);
+        Blockly.Xml.domToWorkspace(dom, ws);
+        if (typeof root.setAppMode === 'function') root.setAppMode('block');
+      } catch (e) {
+        if (proj.cppCode && root.ArduiBlokEditor) {
+          if (typeof root.setAppMode === 'function') root.setAppMode('text');
+          root.ArduiBlokEditor.setValue(proj.cppCode, -1);
+          loadedText = true;
+        }
+      }
+    }
+    const selBoard = document.getElementById('selectBoardType');
+    if (selBoard && proj.board) {
+      selBoard.value = proj.board;
+      selBoard.dispatchEvent(new Event('change'));
+    }
+    const projNameInp = document.getElementById('projectNameInput');
+    if (projNameInp) projNameInp.value = proj.name + ' (' + proj.ownerUsername + ')';
+    closeAdminModal();
+    showAlert('Program "' + proj.name + '" (' + (loadedText ? 'Mode Teks' : 'Mode Block') + ') dimuat ke studio.', 'success');
   }
 
   function escapeHtml(str) {

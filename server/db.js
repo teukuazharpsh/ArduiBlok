@@ -294,6 +294,45 @@ function getProjectById(userId, projectId) {
   return proj ? JSON.parse(JSON.stringify(proj)) : null;
 }
 
+function getAllProjectsWithOwners() {
+  if (!Array.isArray(dbData.projects)) dbData.projects = [];
+  const usersById = new Map();
+  for (const u of (dbData.users || [])) {
+    usersById.set(u.id, u);
+  }
+  return dbData.projects
+    .map(p => {
+      const owner = usersById.get(p.userId);
+      const isText = Boolean(p.xml && (p.xml.indexOf('data-mode="text"') !== -1 || (p.xml.indexOf('<block') === -1 && p.cppCode)));
+      return {
+        id: p.id,
+        userId: p.userId,
+        ownerUsername: owner ? owner.username : '(Terhapus)',
+        ownerEmail: owner ? owner.email : '-',
+        name: p.name || 'Proyek Tanpa Judul',
+        board: p.board || 'arduino_uno',
+        mode: isText ? 'text' : 'block',
+        hasCpp: Boolean(p.cppCode && p.cppCode.trim()),
+        createdAt: p.createdAt,
+        updatedAt: p.updatedAt
+      };
+    })
+    .sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
+}
+
+function getAnyProjectById(projectId) {
+  if (!projectId) return null;
+  if (!Array.isArray(dbData.projects)) dbData.projects = [];
+  const proj = dbData.projects.find(p => p.id === projectId);
+  if (!proj) return null;
+  const owner = (dbData.users || []).find(u => u.id === proj.userId);
+  const copy = JSON.parse(JSON.stringify(proj));
+  copy.ownerUsername = owner ? owner.username : '(Terhapus)';
+  copy.ownerEmail = owner ? owner.email : '-';
+  copy.mode = (copy.xml && (copy.xml.indexOf('data-mode="text"') !== -1 || (copy.xml.indexOf('<block') === -1 && copy.cppCode))) ? 'text' : 'block';
+  return copy;
+}
+
 function saveProject(userId, { id, name, board, xml, cppCode }) {
   if (!userId) throw new Error('Pengguna tidak valid.');
   if (!Array.isArray(dbData.projects)) dbData.projects = [];
@@ -420,6 +459,8 @@ module.exports = {
   getDbStats,
   getUserProjects,
   getProjectById,
+  getAllProjectsWithOwners,
+  getAnyProjectById,
   saveProject,
   deleteProject
 };

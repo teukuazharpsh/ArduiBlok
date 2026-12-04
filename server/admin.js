@@ -483,6 +483,40 @@ router.post('/gdrive/disconnect', (req, res) => {
   }
 });
 
+// ── 8. Pembaca & Pengambil Program Cloud Seluruh User ─────────
+router.get('/projects', (req, res) => {
+  try {
+    const userIdFilter = (req.query.userId || '').trim();
+    const q = (req.query.q || '').trim().toLowerCase();
+    let list = db.getAllProjectsWithOwners();
+    if (userIdFilter) {
+      list = list.filter(p => p.userId === userIdFilter);
+    }
+    if (q) {
+      list = list.filter(p =>
+        (p.name || '').toLowerCase().includes(q) ||
+        (p.ownerUsername || '').toLowerCase().includes(q) ||
+        (p.ownerEmail || '').toLowerCase().includes(q)
+      );
+    }
+    return res.json({ success: true, total: list.length, projects: list });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Gagal memuat proyek cloud user: ' + err.message });
+  }
+});
+
+router.get('/projects/:id', (req, res) => {
+  try {
+    const proj = db.getAnyProjectById(req.params.id);
+    if (!proj) {
+      return res.status(404).json({ success: false, error: 'Proyek tidak ditemukan.' });
+    }
+    return res.json({ success: true, project: proj });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Gagal memuat detail proyek: ' + err.message });
+  }
+});
+
 module.exports = {
   router,
   isSuperAdmin
