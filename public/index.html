@@ -533,13 +533,19 @@
             </svg>
             <span>Simpan workspace saat ini ke Cloud dengan nama:</span>
           </div>
-          <div class="cloud-save-form">
+          <div class="cloud-save-form" style="flex-wrap:wrap;gap:6px;">
             <input type="text" id="cloudProjectNameInput" class="cloud-project-name-input" placeholder="Nama proyek..." maxlength="80" spellcheck="false" autocomplete="off">
-            <button class="btn btn-compile cloud-save-btn" id="btnSaveToCloud" title="Simpan proyek ke Cloud">
+            <button class="btn btn-compile cloud-save-btn" id="btnSaveToCloud" title="Simpan / perbarui proyek aktif ke Cloud">
               <svg class="svg-icon" viewBox="0 0 24 24" style="width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;">
                 <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
               </svg>
               <span>Simpan ke Cloud</span>
+            </button>
+            <button type="button" class="btn btn-secondary" id="btnSaveAsNewCloud" title="Simpan sebagai file Cloud baru tanpa menimpa file yang sedang aktif">
+              <span>➕ Simpan Baru</span>
+            </button>
+            <button type="button" class="btn btn-secondary" id="btnNewCloudFile" title="Mulai file program baru yang kosong">
+              <span>📄 File Baru</span>
             </button>
           </div>
         </div>
@@ -3708,8 +3714,9 @@
         return div.innerHTML;
       }
 
-      // Simpan workspace saat ini ke cloud
-      async function saveToCloud() {
+      // Simpan workspace saat ini ke cloud (asNew = true untuk membuat file baru tanpa menimpa)
+      async function saveToCloud(asNew) {
+        const forceNew = asNew === true;
         const headers = getAuthHeaders();
         if (!headers) {
           alert('Silakan masuk ke akun terlebih dahulu.');
@@ -3757,7 +3764,7 @@
 
         try {
           const body = {
-            id: currentCloudProjectId || undefined,
+            id: forceNew ? undefined : (currentCloudProjectId || undefined),
             name: projectName,
             board: board,
             xml: xmlText,
@@ -3928,11 +3935,40 @@
         }
       }
 
+      // Buat file program baru kosong (lepas keterkaitan dengan proyek aktif)
+      function startNewCloudFile() {
+        const hasBlocks = workspace ? workspace.getAllBlocks(false).length > 0 : false;
+        const hasText = currentAppMode === 'text' && window.ArduiBlokEditor && (window.ArduiBlokEditor.getValue() || '').trim().length > 0;
+        if (hasBlocks || hasText) {
+          if (!confirm('Buat file program baru yang kosong?\n\nPastikan perubahan Anda saat ini sudah disimpan ke Cloud jika masih diperlukan.')) return;
+        }
+        currentCloudProjectId = null;
+        if (currentAppMode === 'text' && window.ArduiBlokEditor) {
+          window.ArduiBlokEditor.setValue('void setup() {\n  \n}\n\nvoid loop() {\n  \n}\n', -1);
+          try { localStorage.setItem('arduiblok_saved_text_code', window.ArduiBlokEditor.getValue() || ''); } catch (e) {}
+        } else if (workspace) {
+          workspace.clear();
+          if (typeof generateCode === 'function') generateCode();
+          try { localStorage.setItem('arduiblok_saved_workspace', ''); } catch (e) {}
+        }
+        if (projectNameInput) {
+          projectNameInput.value = 'Proyek Baru';
+          try { localStorage.setItem('arduiblok_current_project_name', 'Proyek Baru'); } catch (e) {}
+        }
+        if (cloudNameInput) cloudNameInput.value = 'Proyek Baru';
+        fetchCloudProjects();
+        closeCloudModal();
+      }
+
       // Event listeners
+      const btnSaveAsNewCloud = document.getElementById('btnSaveAsNewCloud');
+      const btnNewCloudFile = document.getElementById('btnNewCloudFile');
       if (btnCloudProjects) btnCloudProjects.addEventListener('click', openCloudModal);
       if (btnCloseCloud) btnCloseCloud.addEventListener('click', closeCloudModal);
       if (btnCloseCloudFooter) btnCloseCloudFooter.addEventListener('click', closeCloudModal);
-      if (btnSaveToCloud) btnSaveToCloud.addEventListener('click', saveToCloud);
+      if (btnSaveToCloud) btnSaveToCloud.addEventListener('click', function() { saveToCloud(false); });
+      if (btnSaveAsNewCloud) btnSaveAsNewCloud.addEventListener('click', function() { saveToCloud(true); });
+      if (btnNewCloudFile) btnNewCloudFile.addEventListener('click', startNewCloudFile);
 
       // Buka dari Dropdown Profil Pengguna
       const btnOpenCloudProjectsDropdown = document.getElementById('btnOpenCloudProjectsDropdown');
