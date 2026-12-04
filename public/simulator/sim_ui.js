@@ -1642,6 +1642,7 @@
       }
       updateControlButtons(simEngine.getStats());
       updateTelemetryUI(simEngine.getStats());
+      setPlacementMode('start');
       robotKeyboardSelected = true;
       if (document.activeElement && document.activeElement.tagName === 'BUTTON') {
         document.activeElement.blur();
@@ -1712,6 +1713,23 @@
       if (simEngine && simEngine.running) simEngine.pause();
       pushSimHistorySnapshot();
       var isMidRunPause = simEngine && simEngine.getSimTimeMs() > 0;
+      var isFsNormalNow = (typeof document !== 'undefined' && document.fullscreenElement === canvasWrapEl && !fsLayoutActive);
+      if (isMidRunPause || isFsNormalNow) {
+        var curSt = physics.getState();
+        var nextLiveDeg = Math.round(curSt.thetaDeg) + deltaDeg;
+        while (nextLiveDeg > 180) nextLiveDeg -= 360;
+        while (nextLiveDeg < -180) nextLiveDeg += 360;
+        var nextLiveRad = (nextLiveDeg * Math.PI) / 180;
+        physics.resetMm(curSt.xMm, curSt.yMm, nextLiveRad);
+        if (!isMidRunPause && trackManager.startPose) {
+          trackManager.setStartPose(curSt.xMm, curSt.yMm, nextLiveRad, false);
+          savePersistedTrackState();
+        }
+        if (sensorArray) sensorArray.reset();
+        lastReading = sensorArray ? sensorArray.read(curSt.xMm, curSt.yMm, nextLiveRad, trackManager, 0) : lastReading;
+        updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+        return;
+      }
       if (placementMode === 'checkpoint' && checkpoints.length > 0) {
         var cpTarget = checkpoints.find(function(c) { return c.id === activeCheckpointId; }) || checkpoints[0];
         var cpDeg = Math.round(((cpTarget.theta || 0) * 180) / Math.PI) + deltaDeg;
@@ -1720,18 +1738,6 @@
         cpTarget.theta = (cpDeg * Math.PI) / 180;
         savePersistedTrackState();
         updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
-        return;
-      }
-      if (isMidRunPause) {
-        var curSt = physics.getState();
-        var nextLiveDeg = Math.round(curSt.thetaDeg) + deltaDeg;
-        while (nextLiveDeg > 180) nextLiveDeg -= 360;
-        while (nextLiveDeg < -180) nextLiveDeg += 360;
-        var nextLiveRad = (nextLiveDeg * Math.PI) / 180;
-        physics.resetMm(curSt.xMm, curSt.yMm, nextLiveRad);
-        if (sensorArray) sensorArray.reset();
-        lastReading = sensorArray ? sensorArray.read(curSt.xMm, curSt.yMm, nextLiveRad, trackManager, 0) : lastReading;
-        updateTelemetryUI(simEngine.getStats());
         return;
       }
       var sp = trackManager.startPose || { xMm: 1100, yMm: 1120, theta: 0 };
@@ -1855,10 +1861,19 @@
       // Mouse drag (desktop)
       trackCanvas.addEventListener('mousedown', function(e) {
         if (simEngine && simEngine.running) return;
-        if (handleCalibrationTap(e.clientX, e.clientY)) return;
+        var isFsNormal = (typeof document !== 'undefined' && document.fullscreenElement === canvasWrapEl && !fsLayoutActive);
         var ptClick = canvasClientToMm(e.clientX, e.clientY);
         var stNow = physics ? physics.getState() : null;
         var nearRobot = stNow ? (Math.hypot(ptClick.xMm - stNow.xMm, ptClick.yMm - stNow.yMm) <= 110) : false;
+
+        if (isFsNormal) {
+          // Di mode Fullscreen normal: kunci tata letak (CP, Box, Drop Zone, Finish tidak bisa digeser),
+          // cukup klik robot untuk memilih kontrol keyboard (Panah / PgUp / PgDn)
+          robotKeyboardSelected = nearRobot;
+          return;
+        }
+
+        if (handleCalibrationTap(e.clientX, e.clientY)) return;
         robotKeyboardSelected = (placementMode === 'start' || nearRobot);
         pushSimHistorySnapshot();
         selectNearestPickPlaceItem(e.clientX, e.clientY);
@@ -1876,6 +1891,8 @@
       // Touch drag (mobile): sentuh di dekat robot untuk geser robot, sentuh di area lain untuk scroll kanvas
       trackCanvas.addEventListener('touchstart', function(e) {
         if (simEngine && simEngine.running) return;
+        var isFsNormalT = (typeof document !== 'undefined' && document.fullscreenElement === canvasWrapEl && !fsLayoutActive);
+        if (isFsNormalT) return;
         if (!e.touches || e.touches.length !== 1) return;
         var t = e.touches[0];
         if (handleCalibrationTap(t.clientX, t.clientY)) {
@@ -2024,6 +2041,9 @@
     if (btnFullscreen && canvasWrapEl) {
       btnFullscreen.addEventListener('click', function() {
         setFsLayoutActive(false);
+        if (placementMode !== 'calibrate_a' && placementMode !== 'calibrate_b') {
+          setPlacementMode('start');
+        }
         if (!document.fullscreenElement) {
           canvasWrapEl.requestFullscreen && canvasWrapEl.requestFullscreen();
         } else {

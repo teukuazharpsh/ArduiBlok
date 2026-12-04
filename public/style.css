@@ -7334,25 +7334,26 @@ body.mode-text #blocklyDiv {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   padding: 5px 8px;
   background: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   color: var(--text-secondary);
 }
 
 .sim-pose-bar label {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  white-space: nowrap;
 }
 
 .sim-pose-bar input {
-  width: 68px;
-  padding: 3px 6px;
-  font-size: 0.76rem;
+  width: 56px;
+  padding: 3px 5px;
+  font-size: 0.75rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-color);
   background: var(--bg-secondary);
@@ -7365,17 +7366,18 @@ body.mode-text #blocklyDiv {
 }
 
 .sim-zoom-group {
-  margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  white-space: nowrap;
 }
 
 .sim-view-group {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 
 .sim-fs-hud {
