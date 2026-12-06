@@ -2187,7 +2187,7 @@
         <button class="btn btn-secondary" id="btnSimOpenSerialMonitor">Serial Monitor</button>
         <button class="btn btn-secondary" id="btnSimOpenSerialPlotter">Serial Plotter</button>
         <button class="btn btn-secondary" id="btnSimOpenRobotDesigner" title="Upload desain robot (.PNG) &amp; atur posisi roda/sensor secara visual">🤖 Desain Robot</button>
-        <button type="button" class="btn btn-secondary" id="btnSimRaceMode" title="Adu 2 Robot pada 1 track (pin sama, beda program)">⚔️ Adu 2 Robot</button>
+        <button type="button" class="btn btn-secondary" id="btnSimOpenOperator" title="Buka tab baru Arena Operator untuk pertandingan 2 robot (3 device)">🏟️ Operator Arena</button>
       </div>
 
       <div class="sim-pose-bar">
@@ -2241,35 +2241,19 @@
         <button type="button" class="btn btn-secondary" id="btnSimCancelScale">Batal</button>
       </div>
 
-      <div class="sim-race-bar hidden" id="simRaceBar">
-        <div class="sim-race-controls">
-          <select id="simRaceTargetSelect" class="form-select sim-compact-select" title="Pilih robot yang ingin dikonfigurasi">
-            <option value="r2">🤖 Robot 2 (Lawan)</option>
-            <option value="r1">🤖 Robot 1 (Utama)</option>
-          </select>
-
-          <span class="sim-race-r1-pill hidden" id="simRaceR1Info">Program: Editor Aktif</span>
-
-          <div class="sim-race-r2-controls" id="simRaceR2Controls">
-            <select id="simRaceUserSelect" class="form-select sim-compact-select hidden" title="Pilih nama user pemilik proyek Cloud (khusus Admin)">
-              <option value="">-- Pilih User --</option>
-            </select>
-            <select id="simRaceCloudSelect" class="form-select sim-compact-select" title="Pilih program Robot 2 dari Proyek Cloud">
-              <option value="">-- Pilih Proyek Cloud --</option>
-            </select>
-            <button type="button" class="btn btn-secondary btn-sm" id="btnSimRaceRefreshCloud" title="Muat ulang daftar proyek Cloud">🔄</button>
-            <label class="btn btn-secondary btn-sm sim-upload-track-btn" title="Unggah file program .ino untuk Robot 2">
-              📁 Upload .ino
-              <input type="file" id="simRaceUploadIno" accept=".ino" style="display:none;">
-            </label>
-            <span class="sim-race-r2-status" id="simRaceR2Status">Belum ada program R2</span>
-          </div>
-
-          <label class="sim-trail-color-label" title="Warna jejak robot yang dipilih">
-            Jejak: <input type="color" id="simRaceTrailColor" value="#ef4444">
+      <div class="sim-arena-bar" id="simArenaBar">
+        <div class="sim-arena-controls">
+          <strong class="sim-arena-title">🏟️ Arena Pertandingan:</strong>
+          <input type="text" id="simArenaCodeInput" class="sim-arena-code-input" maxlength="10" placeholder="Kode Arena (mis. AB4829)">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnSimArenaJoin">🔗 Gabung</button>
+          <button type="button" class="btn btn-secondary btn-sm hidden" id="btnSimArenaLeave">✕ Keluar</button>
+          <label class="sim-trail-color-label" title="Warna jejak robot Anda di Arena">
+            Jejak: <input type="color" id="simPlayerTrailColor" value="#0ea5e9">
           </label>
+          <button type="button" class="btn btn-compile btn-sm hidden" id="btnSimArenaSend" title="Compile program aktif dan kirim ke Arena Operator">🚀 Compile &amp; Kirim ke Arena</button>
+          <span class="sim-arena-status" id="simArenaStatus">Masukkan kode pertandingan dari Operator untuk bergabung</span>
         </div>
-        <div class="sim-race-score" id="simRaceScoreLabel">R1: - | R2: -</div>
+        <div class="sim-race-score hidden" id="simArenaLiveScore"></div>
       </div>
 
       <div id="simCompileStatus" class="sim-status-banner hidden"></div>

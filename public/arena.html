@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ArduiBlok — Arena Operator Pertandingan</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-main: #0b1120;
+      --bg-panel: #111827;
+      --bg-card: #1e293b;
+      --border: rgba(148, 163, 184, 0.2);
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --accent: #0ea5e9;
+      --p1: #0ea5e9;
+      --p2: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Inter', sans-serif;
+      background: var(--bg-main);
+      color: var(--text-primary);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+    .arena-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .arena-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .arena-brand h1 {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 700;
+    }
+    .arena-code-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 8px;
+      background: rgba(14, 165, 233, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+    }
+    .arena-code-value {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: 2px;
+      color: #38bdf8;
+    }
+    .arena-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 16px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      font-size: 0.78rem;
+    }
+    .btn {
+      padding: 6px 11px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-primary);
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .btn:hover:not(:disabled) { filter: brightness(1.15); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: #0284c7; border-color: #0ea5e9; }
+    .btn-success { background: #059669; border-color: #10b981; }
+    .btn-warn { background: #d97706; border-color: #f59e0b; }
+    .btn.active { background: #0d9488; border-color: #2dd4bf; color: #ffffff; }
+    select, input[type="number"] {
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-primary);
+      font-size: 0.78rem;
+    }
+    .arena-body {
+      flex: 1;
+      display: flex;
+      position: relative;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .arena-canvas-wrap {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      position: relative;
+      background: #020617;
+      overflow: auto;
+      display: flex;
+      align-items: flex-start;
+      justify-content: flex-start;
+    }
+    #arenaCanvas {
+      display: block;
+      margin: auto;
+    }
+    .arena-banner {
+      position: absolute;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 18px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.92);
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 0.92rem;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+      pointer-events: none;
+    }
+    .arena-banner.hidden { display: none; }
+    .arena-sidebar {
+      width: 330px;
+      flex-shrink: 0;
+      height: 100%;
+      background: var(--bg-panel);
+      border-left: 1px solid var(--border);
+      padding: 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: margin-right 0.25s ease, transform 0.25s ease;
+    }
+    .arena-sidebar.collapsed {
+      margin-right: -330px;
+      transform: translateX(100%);
+      pointer-events: none;
+    }
+    .arena-sidebar-edge-btn {
+      position: absolute;
+      top: 50%;
+      right: 0;
+      transform: translateY(-50%);
+      z-index: 20;
+      padding: 14px 7px;
+      border-radius: 8px 0 0 8px;
+      border: 1px solid var(--border);
+      border-right: none;
+      background: rgba(30, 41, 59, 0.92);
+      color: var(--text-primary);
+      font-size: 0.9rem;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      box-shadow: -4px 0 14px rgba(0, 0, 0, 0.4);
+    }
+    .arena-sidebar-edge-btn:hover {
+      background: #0284c7;
+    }
+    .player-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .player-card.p1 { border-left: 4px solid var(--p1); }
+    .player-card.p2 { border-left: 4px solid var(--p2); }
+    .player-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+      font-size: 0.85rem;
+    }
+    .player-meta {
+      font-size: 0.76rem;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .trail-dot {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border-radius: 4px;
+      border: 1px solid #fff;
+      vertical-align: middle;
+    }
+    .badge-ok { color: #34d399; font-weight: 600; }
+    .badge-wait { color: #fbbf24; font-weight: 600; }
+    .player-cfg-box {
+      margin-top: 6px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: rgba(15, 23, 42, 0.75);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.7rem;
+      line-height: 1.45;
+      color: var(--text-secondary);
+      white-space: pre-line;
+    }
+    .admin-cloud-box {
+      margin-top: 4px;
+      padding-top: 6px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .admin-cloud-box.hidden { display: none; }
+    .admin-cloud-row {
+      display: flex;
+      gap: 5px;
+      align-items: center;
+    }
+    .admin-cloud-row select {
+      flex: 1;
+      min-width: 0;
+      font-size: 0.73rem;
+      padding: 4px 6px;
+    }
+    .admin-cloud-status {
+      font-size: 0.71rem;
+      color: #94a3b8;
+    }
+    .objects-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .objects-card h3 {
+      margin: 0;
+      font-size: 0.84rem;
+    }
+    .obj-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      background: rgba(15, 23, 42, 0.7);
+      font-size: 0.76rem;
+    }
+    .timer-pill {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.92rem;
+      font-weight: 700;
+      padding: 5px 12px;
+      border-radius: 8px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: #38bdf8;
+    }
+    @media (max-width: 960px) {
+      .arena-sidebar {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 15;
+        width: min(330px, 88vw);
+        box-shadow: -8px 0 24px rgba(0, 0, 0, 0.5);
+      }
+      .arena-sidebar.collapsed {
+        margin-right: 0;
+        transform: translateX(100%);
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="arena-header">
+    <div class="arena-brand">
+      <h1>🏟️ Arena Operator Pertandingan</h1>
+      <div class="arena-code-box">
+        <span>Kode:</span>
+        <span class="arena-code-value" id="arenaCodeText">------</span>
+        <button type="button" class="btn" id="btnArenaCopyCode">📋 Salin</button>
+        <button type="button" class="btn" id="btnArenaNewRoom">🔄 Room Baru</button>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <select id="arenaSpeedSelect" title="Kecepatan simulasi">
+        <option value="1">1x</option>
+        <option value="2">2x</option>
+        <option value="4">4x</option>
+      </select>
+      <button type="button" class="btn btn-success" id="btnArenaRun">▶ Mulai Balapan</button>
+      <button type="button" class="btn btn-warn" id="btnArenaPause" disabled>⏸ Jeda</button>
+      <button type="button" class="btn" id="btnArenaReset">↺ Ulang</button>
+      <div class="timer-pill" id="arenaTimerLabel">00:00.00</div>
+      <button type="button" class="btn active" id="btnArenaToggleSidebar" title="Buka/tutup panel Pemain &amp; Pengaturan Objek">📋 Panel</button>
+    </div>
+  </header>
+
+  <div class="arena-toolbar">
+    <label>Lintasan:
+      <select id="arenaTrackSelect">
+        <option value="oval">Oval Standar</option>
+        <option value="s_curve">Kurva S</option>
+        <option value="sharp_turns">Tikungan Tajam</option>
+        <option value="intersection">Persimpangan</option>
+        <option value="dashed">Garis Putus-Putus</option>
+      </select>
+    </label>
+    <label class="btn" style="cursor:pointer;">
+      📁 Unggah Track
+      <input type="file" id="arenaTrackUpload" accept="image/*,.dxf" style="display:none;">
+    </label>
+    <button type="button" class="btn" id="btnArenaExportConfig" title="Ekspor seluruh konfigurasi Arena (termasuk gambar/DXF track, skala, Start, Finish, CP, Box, DZ) ke file .json">📤 Ekspor Arena</button>
+    <label class="btn" style="cursor:pointer;" title="Impor konfigurasi Arena dari file .json">
+      📥 Impor Arena
+      <input type="file" id="arenaImportConfigInput" accept=".json,application/json" style="display:none;">
+    </label>
+    <label>Mode:
+      <select id="arenaRobotModeSelect">
+        <option value="line_only">Line Follower</option>
+        <option value="pick_place">Pick &amp; Place</option>
+      </select>
+    </label>
+    <button type="button" class="btn active" id="btnArenaModePan">🖐️ Gerak Bebas</button>
+    <button type="button" class="btn" id="btnArenaModeStart1">📍 Start P1</button>
+    <button type="button" class="btn" id="btnArenaModeStart2">📍 Start P2</button>
+    <button type="button" class="btn" id="btnArenaRotLeft" title="Putar robot aktif -15°">↺ -15°</button>
+    <button type="button" class="btn" id="btnArenaRotRight" title="Putar robot aktif +15°">+15° ↻</button>
+    <button type="button" class="btn" id="btnArenaModeFinish">🏁 Finish</button>
+    <label title="Ukuran radius lingkaran Finish (mm)">R.Finish:
+      <input type="number" id="arenaFinishRadiusInput" min="20" max="500" step="10" value="60" style="width:62px;">
+    </label>
+    <button type="button" class="btn" id="btnArenaModeCp">🚩 CP</button>
+    <button type="button" class="btn" id="btnArenaAddCp">➕ CP</button>
+    <button type="button" class="btn" id="btnArenaModeBox">📦 Box</button>
+    <button type="button" class="btn" id="btnArenaAddBox">➕ Box</button>
+    <label title="Ukuran Panjang × Lebar Box (mm)">Box P×L:
+      <input type="number" id="arenaBoxWInput" min="10" max="300" step="5" value="40" style="width:54px;">×<input type="number" id="arenaBoxHInput" min="10" max="300" step="5" value="40" style="width:54px;">
+    </label>
+    <input type="color" id="arenaBoxColorInput" value="#f59e0b" title="Warna Box" style="width:28px;height:26px;padding:0;border:none;background:transparent;cursor:pointer;">
+    <button type="button" class="btn" id="btnArenaModeDz">🎯 Drop Zone</button>
+    <button type="button" class="btn" id="btnArenaAddDz">➕ DZ</button>
+    <label title="Ukuran radius lingkaran Drop Zone (mm)">R.DZ:
+      <input type="number" id="arenaDzRadiusInput" min="20" max="500" step="10" value="65" style="width:58px;">
+    </label>
+    <input type="color" id="arenaDzColorInput" value="#10b981" title="Warna Drop Zone" style="width:28px;height:26px;padding:0;border:none;background:transparent;cursor:pointer;">
+    <button type="button" class="btn" id="btnArenaScale" title="Kalibrasi skala track dengan 2 titik">📏 Skala Track</button>
+    <div style="display:inline-flex;align-items:center;gap:4px;">
+      <button type="button" class="btn" id="btnArenaZoomOut" title="Zoom Out">-</button>
+      <button type="button" class="btn" id="btnArenaZoomFit" title="Reset Zoom (Fit)">Fit (100%)</button>
+      <button type="button" class="btn" id="btnArenaZoomIn" title="Zoom In">+</button>
+    </div>
+    <label>Target Objek:
+      <select id="arenaOwnerSelect" title="Atur apakah CP/Box/Drop Zone ini untuk Pemain 1, Pemain 2, atau Keduanya">
+        <option value="both">👥 Untuk Keduanya</option>
+        <option value="p1">🔵 Khusus Pemain 1</option>
+        <option value="p2">🔴 Khusus Pemain 2</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="arena-toolbar hidden" id="arenaScaleBar" style="background:#0f172a;border-bottom:1px solid rgba(245,158,11,0.4);display:none;">
+    <span id="arenaScaleStatus" style="color:#fbbf24;font-weight:600;">Langkah 1/2: Klik Titik A pada track...</span>
+    <label>Jarak Asli: <input type="number" id="arenaScaleInput" step="any" min="1" value="2" style="width:75px;"></label>
+    <select id="arenaScaleUnit">
+      <option value="m">meter (m)</option>
+      <option value="cm">centimeter (cm)</option>
+      <option value="mm">milimeter (mm)</option>
+    </select>
+    <button type="button" class="btn btn-primary" id="btnArenaApplyScale" disabled>Terapkan Skala</button>
+    <button type="button" class="btn" id="btnArenaCancelScale">Batal</button>
+  </div>
+
+  <div class="arena-body">
+    <div class="arena-canvas-wrap">
+      <canvas id="arenaCanvas"></canvas>
+      <div class="arena-banner hidden" id="arenaWinnerBanner">🏆 MENANG!</div>
+      <button type="button" class="arena-sidebar-edge-btn" id="btnArenaSidebarEdgeToggle" title="Buka/tutup panel">▶</button>
+    </div>
+
+    <aside class="arena-sidebar" id="arenaSidebar">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <strong style="font-size:0.84rem;color:#38bdf8;">👥 Panel Pemain &amp; Objek</strong>
+        <button type="button" class="btn" id="btnArenaCloseSidebar" style="padding:3px 8px;font-size:0.74rem;" title="Tutup panel">✕ Tutup</button>
+      </div>
+      <div class="player-card p1">
+        <div class="player-head">
+          <span>🤖 Pemain 1: <span id="arenaP1Name">Menunggu...</span></span>
+          <span class="trail-dot" id="arenaP1ColorDot" style="background:#0ea5e9;"></span>
+        </div>
+        <div class="player-meta">
+          <span id="arenaP1Status" class="badge-wait">Belum bergabung</span>
+          <span id="arenaP1Time">00:00.00</span>
+        </div>
+        <details class="player-cfg-details">
+          <summary style="cursor:pointer;font-size:0.74rem;color:#38bdf8;font-weight:600;">⚙️ Konfigurasi Robot 1</summary>
+          <div id="arenaP1Config" class="player-cfg-box">Belum ada data konfigurasi.</div>
+        </details>
+        <div id="arenaP1AdminCloud" class="admin-cloud-box hidden">
+          <div style="font-size:0.72rem;font-weight:600;color:#38bdf8;">☁️ Pilih Program Cloud (Admin)</div>
+          <div class="admin-cloud-row">
+            <select id="arenaP1UserSelect"><option value="">-- Pilih User --</option></select>
+            <select id="arenaP1ProjSelect"><option value="">-- Pilih Proyek --</option></select>
+          </div>
+          <div class="admin-cloud-row">
+            <button type="button" class="btn btn-primary" id="btnArenaP1LoadCloud" style="padding:4px 9px;font-size:0.73rem;">🚀 Muat ke P1</button>
+            <span id="arenaP1CloudStatus" class="admin-cloud-status"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="player-card p2">
+        <div class="player-head">
+          <span>🤖 Pemain 2: <span id="arenaP2Name">Menunggu...</span></span>
+          <span class="trail-dot" id="arenaP2ColorDot" style="background:#ef4444;"></span>
+        </div>
+        <div class="player-meta">
+          <span id="arenaP2Status" class="badge-wait">Belum bergabung</span>
+          <span id="arenaP2Time">00:00.00</span>
+        </div>
+        <details class="player-cfg-details">
+          <summary style="cursor:pointer;font-size:0.74rem;color:#f87171;font-weight:600;">⚙️ Konfigurasi Robot 2</summary>
+          <div id="arenaP2Config" class="player-cfg-box">Belum ada data konfigurasi.</div>
+        </details>
+        <div id="arenaP2AdminCloud" class="admin-cloud-box hidden">
+          <div style="font-size:0.72rem;font-weight:600;color:#f87171;">☁️ Pilih Program Cloud (Admin)</div>
+          <div class="admin-cloud-row">
+            <select id="arenaP2UserSelect"><option value="">-- Pilih User --</option></select>
+            <select id="arenaP2ProjSelect"><option value="">-- Pilih Proyek --</option></select>
+          </div>
+          <div class="admin-cloud-row">
+            <button type="button" class="btn btn-primary" id="btnArenaP2LoadCloud" style="padding:4px 9px;font-size:0.73rem;">🚀 Muat ke P2</button>
+            <span id="arenaP2CloudStatus" class="admin-cloud-status"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="objects-card">
+        <h3>📋 Pengaturan CP / Box / Drop Zone</h3>
+        <div id="arenaTrackDims" style="font-size:0.73rem;color:#38bdf8;font-family:'JetBrains Mono',monospace;">Track: -</div>
+        <div style="font-size:0.73rem;color:var(--text-secondary);">
+          Pilih apakah setiap CP, Box, atau Drop Zone berlaku untuk <strong>Pemain 1</strong>, <strong>Pemain 2</strong>, atau <strong>Keduanya</strong>.
+        </div>
+        <div id="arenaObjectsList" style="display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="/simulator/avr8js_bundle.js"></script>
+  <script src="/simulator/sim_engine.js"></script>
+  <script src="/simulator/physics.js"></script>
+  <script src="/simulator/sensors.js"></script>
+  <script src="/simulator/pin_bridge.js"></script>
+  <script src="/simulator/track.js"></script>
+  <script src="/simulator/pick_place.js"></script>
+  <script src="/simulator/arena_ui.js"></script>
+</body>
+</html>

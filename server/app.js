@@ -16,6 +16,7 @@ const path = require('path');
 const { router: authRouter } = require('./auth');
 const { router: adminRouter } = require('./admin');
 const { router: projectsRouter } = require('./projects');
+const { router: arenaRouter } = require('./arena');
 const gdriveBackup = require('./gdrive_backup');
 
 const app = express();
@@ -29,6 +30,7 @@ app.use(express.json({ limit: '50mb' })); // Parse JSON body, max 50MB (mendukun
 app.use('/api/auth', authRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/projects', projectsRouter);
+app.use('/api/arena', arenaRouter);
 
 app.use(express.static(path.join(__dirname, '..', 'public'), {
   etag: false,

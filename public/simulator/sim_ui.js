@@ -26,71 +26,7 @@
   var liveBroadcastChannel = (typeof BroadcastChannel !== 'undefined') ? new BroadcastChannel('arduiblok_sim_live') : null;
   var popoutHasConnected = false;
 
-  // Mode Adu 2 Robot (1v1 Race)
-  var raceMode = false;
-  var simEngine2 = null;
-  var physics2 = null;
-  var sensorArray2 = null;
-  var pinBridge2 = null;
-  var trailPoints2 = [];
   var trailColor1 = '#0ea5e9';
-  var trailColor2 = '#ef4444';
-  var r2ProgramName = '';
-  var r2Ready = false;
-  var lastCmds2 = { left: { duty: 0, dir: 0 }, right: { duty: 0, dir: 0 } };
-  var lastReading2 = null;
-  var lapState2 = {
-    finished: false,
-    finishTimeMs: null,
-    lapCount: 0,
-    lastLapMs: null,
-    bestLapMs: null,
-    currentLapStartMs: 0,
-    _leftFinishArea: false,
-    _prevSide: null,
-    _lastCrossMs: -99999
-  };
-  var raceWinner = null;
-  var startPose2 = null;
-
-  function isConfiguringR2() {
-    var sel = document.getElementById('simRaceTargetSelect');
-    return Boolean(raceMode && sel && sel.value === 'r2');
-  }
-
-  function ensureStartPose2() {
-    if (!trackManager) return { xMm: 1100, yMm: 1120, theta: 0 };
-    if (!startPose2) {
-      var sp = trackManager.startPose || { xMm: 1100, yMm: 1120, theta: 0 };
-      var th = sp.theta || 0;
-      var ox = sp.xMm - Math.cos(th) * 140;
-      var oy = sp.yMm - Math.sin(th) * 140;
-      if (ox < 40 || ox > trackManager.widthMm - 40 || oy < 40 || oy > trackManager.heightMm - 40) {
-        ox = sp.xMm + Math.cos(th) * 140;
-        oy = sp.yMm + Math.sin(th) * 140;
-      }
-      startPose2 = {
-        xMm: Math.max(20, Math.min(trackManager.widthMm - 20, ox)),
-        yMm: Math.max(20, Math.min(trackManager.heightMm - 20, oy)),
-        theta: th
-      };
-    }
-    return startPose2;
-  }
-
-  function createEmptyLapState() {
-    return {
-      finished: false,
-      finishTimeMs: null,
-      lapCount: 0,
-      lastLapMs: null,
-      bestLapMs: null,
-      currentLapStartMs: 0,
-      _leftFinishArea: false,
-      _prevSide: null,
-      _lastCrossMs: -99999
-    };
-  }
 
   function hexToRgba(hex, alpha) {
     var clean = String(hex || '#0ea5e9').replace('#', '').trim();
@@ -104,56 +40,6 @@
       return 'rgba(14, 165, 233, ' + alpha + ')';
     }
     return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + alpha + ')';
-  }
-
-  function updateLapForState(tm, st, xMm, yMm, simTimeMs) {
-    if (!tm || !st) return st;
-    var fp = tm.finishPoint || { xMm: tm.finishLine.xMm, yMm: tm.finishLine.yMm, radiusMm: 60 };
-    var startToFinishDist = Math.hypot(fp.xMm - tm.startPose.xMm, fp.yMm - tm.startPose.yMm);
-    var isPointToPoint = startToFinishDist > (fp.radiusMm + 40);
-    var distToFinish = Math.hypot(xMm - fp.xMm, yMm - fp.yMm);
-
-    if (isPointToPoint) {
-      if (!st.finished && distToFinish <= fp.radiusMm && simTimeMs > 50) {
-        st.finished = true;
-        st.finishTimeMs = simTimeMs - st.currentLapStartMs;
-        st.lapCount += 1;
-        st.lastLapMs = st.finishTimeMs;
-        if (st.bestLapMs === null || st.finishTimeMs < st.bestLapMs) {
-          st.bestLapMs = st.finishTimeMs;
-        }
-      }
-    } else {
-      var fl = tm.finishLine;
-      if (fl) {
-        var dx = xMm - fl.xMm;
-        var dy = yMm - fl.yMm;
-        var signedDist = dx * fl.nx + dy * fl.ny;
-        var perpDist = Math.abs(-dx * fl.ny + dy * fl.nx);
-        if (Math.abs(signedDist) > 120 && distToFinish > 120) {
-          st._leftFinishArea = true;
-        }
-        if (st._prevSide !== null && st._prevSide < 0 && signedDist >= 0) {
-          if (perpDist <= fl.halfLengthMm && st._leftFinishArea && (simTimeMs - st._lastCrossMs > 1500)) {
-            st._lastCrossMs = simTimeMs;
-            st._leftFinishArea = false;
-            st.lapCount += 1;
-            var lapTime = simTimeMs - st.currentLapStartMs;
-            if (lapTime > 0) {
-              st.finished = true;
-              st.finishTimeMs = lapTime;
-              st.lastLapMs = lapTime;
-              if (st.bestLapMs === null || lapTime < st.bestLapMs) {
-                st.bestLapMs = lapTime;
-              }
-            }
-            st.currentLapStartMs = simTimeMs;
-          }
-        }
-        st._prevSide = signedDist;
-      }
-    }
-    return st;
   }
 
   function broadcastTrackSnapshot() {
@@ -424,11 +310,6 @@
     });
     sensorArray = new root.ArduiBlokSensors.SensorArray(sensorCfg);
     pinBridge = new root.ArduiBlokPinBridge.PinBridge(simEngine, robotCfg);
-
-    simEngine2 = new root.ArduiBlokSimEngine.SimEngine({ bridgeGlobalSerial: false });
-    physics2 = new root.ArduiBlokPhysics.RobotPhysics(physParams);
-    sensorArray2 = new root.ArduiBlokSensors.SensorArray(sensorCfg);
-    pinBridge2 = new root.ArduiBlokPinBridge.PinBridge(simEngine2, robotCfg);
     if (root.ArduiBlokPickPlace) {
       pickPlace = new root.ArduiBlokPickPlace.PickPlaceManager();
       pickPlace.loadState();
@@ -445,37 +326,6 @@
       lastCmds = pinBridge.readMotorCommands(endCycle);
       var nextState = physics.step(lastCmds.left, lastCmds.right, 0.001);
       lastLapInfo = trackManager.updateLap(nextState.xMm, nextState.yMm, simMs);
-
-      if (raceMode && simEngine2 && physics2 && sensorArray2 && pinBridge2 && simEngine2.lastFlashBytes) {
-        var st2 = physics2.getState();
-        lastReading2 = sensorArray2.read(st2.xMm, st2.yMm, st2.theta, trackManager, 1);
-        pinBridge2.writeSensorsToEmulator(lastReading2);
-        simEngine2.step1ms();
-        var endCycle2 = simEngine2.cpu ? simEngine2.cpu.cycles : endCycle;
-        lastCmds2 = pinBridge2.readMotorCommands(endCycle2);
-        var nextState2 = physics2.step(lastCmds2.left, lastCmds2.right, 0.001);
-        updateLapForState(trackManager, lapState2, nextState2.xMm, nextState2.yMm, simMs);
-
-        if (trailPoints2.length === 0) {
-          trailPoints2.push([nextState2.xMm, nextState2.yMm]);
-        } else {
-          var lastPt2 = trailPoints2[trailPoints2.length - 1];
-          if (Math.hypot(nextState2.xMm - lastPt2[0], nextState2.yMm - lastPt2[1]) >= 8) {
-            trailPoints2.push([nextState2.xMm, nextState2.yMm]);
-            if (trailPoints2.length > 1500) trailPoints2.shift();
-          }
-        }
-
-        if (raceWinner === null) {
-          if (lastLapInfo.finished && !lapState2.finished) {
-            raceWinner = 'R1';
-          } else if (lapState2.finished && !lastLapInfo.finished) {
-            raceWinner = 'R2';
-          } else if (lastLapInfo.finished && lapState2.finished) {
-            raceWinner = (lastLapInfo.finishTimeMs <= lapState2.finishTimeMs) ? 'R1' : 'R2';
-          }
-        }
-      }
 
       if (robotMode === 'pick_place' && pickPlace) {
         var servoDeg = pinBridge.getServoGripperAngle();
@@ -557,19 +407,6 @@
     lastLapInfo = { lapCount: 0, currentLapMs: 0, lastLapMs: null, bestLapMs: null };
     lastReading = sensorArray.read(trackManager.startPose.xMm, trackManager.startPose.yMm, trackManager.startPose.theta, trackManager, 0);
     lastReachedCheckpointId = null;
-
-    if (simEngine2) simEngine2.reset();
-    if (physics2 && sensorArray2 && pinBridge2) {
-      var sp2 = ensureStartPose2();
-      physics2.resetMm(sp2.xMm, sp2.yMm, sp2.theta);
-      sensorArray2.reset();
-      pinBridge2.reset();
-      trailPoints2 = [[sp2.xMm, sp2.yMm]];
-      lastCmds2 = { left: { duty: 0, dir: 0 }, right: { duty: 0, dir: 0 } };
-      lastReading2 = sensorArray2.read(sp2.xMm, sp2.yMm, sp2.theta, trackManager, 0);
-    }
-    lapState2 = createEmptyLapState();
-    raceWinner = null;
     if (pickPlace) {
       pickPlace.reset();
       if (robotMode === 'pick_place' && pinBridge) {
@@ -583,7 +420,7 @@
 
   function syncPoseInputs() {
     if (!trackManager) return;
-    var sp = isConfiguringR2() ? ensureStartPose2() : trackManager.startPose;
+    var sp = trackManager.startPose;
     var fp = trackManager.finishPoint || trackManager.finishLine;
     var elX = document.getElementById('simStartX');
     var elY = document.getElementById('simStartY');
@@ -642,13 +479,6 @@
         mode: parsedMeta.sensors.mode,
         count: parsedMeta.sensors.pins.length
       }, true);
-      if (pinBridge2) pinBridge2.setConfig(parsedMeta, false);
-      if (sensorArray2) {
-        sensorArray2.setConfig({
-          mode: parsedMeta.sensors.mode,
-          count: parsedMeta.sensors.pins.length
-        }, false);
-      }
       syncConfigInputsFromState();
       setStatusMessage('Konfigurasi pin otomatis terdeteksi dari blok (@ARDUIBLOK_ROBOT). Mengkompilasi...', 'info');
     } else {
@@ -777,34 +607,11 @@
     }
     var elFinishBanner = document.getElementById('simFinishBanner');
     if (elFinishBanner) {
-      if (raceMode && raceWinner) {
-        var winTime = raceWinner === 'R1' ? lastLapInfo.finishTimeMs : lapState2.finishTimeMs;
-        elFinishBanner.textContent = '🏆 ROBOT ' + (raceWinner === 'R1' ? '1' : '2') + ' MENANG! (' + formatTimeMs(winTime) + ')';
-        elFinishBanner.classList.remove('hidden');
-      } else if (lastLapInfo && lastLapInfo.finished && lastLapInfo.finishTimeMs !== null) {
+      if (lastLapInfo && lastLapInfo.finished && lastLapInfo.finishTimeMs !== null) {
         elFinishBanner.textContent = '🏁 FINISH! Waktu: ' + formatTimeMs(lastLapInfo.finishTimeMs);
         elFinishBanner.classList.remove('hidden');
       } else {
         elFinishBanner.classList.add('hidden');
-      }
-    }
-    var elRaceScore = document.getElementById('simRaceScoreLabel');
-    if (elRaceScore) {
-      if (!raceMode) {
-        elRaceScore.textContent = '';
-      } else {
-        var r1Txt = (lastLapInfo && lastLapInfo.finished && lastLapInfo.finishTimeMs !== null)
-          ? '🏁 ' + formatTimeMs(lastLapInfo.finishTimeMs)
-          : formatTimeMs(lastLapInfo ? lastLapInfo.currentLapMs : 0);
-        var r2Txt = !r2Ready
-          ? 'Belum dimuat'
-          : ((lapState2 && lapState2.finished && lapState2.finishTimeMs !== null)
-            ? '🏁 ' + formatTimeMs(lapState2.finishTimeMs)
-            : formatTimeMs((stats && stats.simTimeMs) || 0));
-        var winBadge = raceWinner
-          ? ' | 🏆 ROBOT ' + (raceWinner === 'R1' ? '1' : '2') + ' MENANG!'
-          : '';
-        elRaceScore.textContent = 'R1: ' + r1Txt + '  vs  R2: ' + r2Txt + winBadge;
       }
     }
     if (elLed) {
@@ -1030,20 +837,6 @@
       ctx.stroke();
       ctx.restore();
     }
-    if (raceMode && trailPoints2.length > 1) {
-      ctx.save();
-      ctx.strokeStyle = hexToRgba(trailColor2, 0.7);
-      ctx.lineWidth = 4;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      for (var t2 = 0; t2 < trailPoints2.length; t2++) {
-        if (t2 === 0) ctx.moveTo(trailPoints2[t2][0], trailPoints2[t2][1]);
-        else ctx.lineTo(trailPoints2[t2][0], trailPoints2[t2][1]);
-      }
-      ctx.stroke();
-      ctx.restore();
-    }
 
     // 3.5. Gambar Box & Drop Zone (Mode Pick & Place)
     if (robotMode === 'pick_place' && pickPlace) {
@@ -1053,11 +846,10 @@
     // 4. Gambar bodi robot (kustom PNG atau standar), roda, LED D13, dan larik sensor
     var st = physics.getState();
     if (robotKeyboardSelected && !(simEngine && simEngine.running)) {
-      var selPose = isConfiguringR2() && physics2 ? physics2.getState() : st;
       ctx.save();
       ctx.beginPath();
-      ctx.arc(selPose.xMm, selPose.yMm, 76, 0, Math.PI * 2);
-      ctx.strokeStyle = isConfiguringR2() ? trailColor2 : '#38bdf8';
+      ctx.arc(st.xMm, st.yMm, 76, 0, Math.PI * 2);
+      ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 3;
       ctx.setLineDash([8, 5]);
       ctx.stroke();
@@ -1124,90 +916,6 @@
         ctx.strokeStyle = '#ffffff';
         ctx.stroke();
       }
-    }
-
-    // 5.5. Gambar Robot 2 & sensornya saat Mode Adu 2 Robot aktif
-    if (raceMode && physics2 && sensorArray2) {
-      var st2 = physics2.getState();
-      var W2 = physics2.params.trackWidthMm || 135;
-      var wheelD2 = physics2.params.wheelDiameterMm || 65;
-      var fwdOff2 = sensorArray2.config.forwardOffsetMm || 75;
-      var led2On = pinBridge2 ? pinBridge2.getLedState() : false;
-      var isOverlapping = Math.hypot(st2.xMm - st.xMm, st2.yMm - st.yMm) < 45;
-
-      ctx.save();
-      if (isOverlapping) {
-        ctx.globalAlpha = 0.65;
-      }
-      ctx.translate(st2.xMm, st2.yMm);
-      ctx.rotate(st2.theta);
-
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(-wheelD2 * 0.45, -W2 * 0.5 - 10, wheelD2 * 0.9, 12);
-      ctx.fillRect(-wheelD2 * 0.45, W2 * 0.5 - 2, wheelD2 * 0.9, 12);
-
-      ctx.fillStyle = hexToRgba(trailColor2, 0.88);
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 3;
-      if (isOverlapping) {
-        ctx.setLineDash([7, 4]);
-      }
-      ctx.beginPath();
-      ctx.roundRect(-35, -W2 * 0.44, fwdOff2 + 30, W2 * 0.88, 14);
-      ctx.fill();
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.moveTo(fwdOff2 - 12, 0);
-      ctx.lineTo(fwdOff2 - 32, -11);
-      ctx.lineTo(fwdOff2 - 32, 11);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = led2On ? '#facc15' : '#475569';
-      ctx.beginPath();
-      ctx.arc(-10, 0, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      if (lastReading2 && lastReading2.sensors) {
-        var sensList2 = lastReading2.sensors;
-        for (var s2 = 0; s2 < sensList2.length; s2++) {
-          var sp2 = sensList2[s2];
-          ctx.beginPath();
-          ctx.arc(sp2.xMm, sp2.yMm, Math.max(4, sensorArray2.config.spotRadiusMm + 1.5), 0, Math.PI * 2);
-          ctx.fillStyle = sp2.digital === 1 ? '#22c55e' : '#ef4444';
-          ctx.fill();
-          ctx.lineWidth = 1.5;
-          ctx.strokeStyle = '#ffffff';
-          ctx.stroke();
-        }
-      }
-
-      // Label badge R1 dan R2 (digeser kiri/kanan saat berhimpit di Start agar keduanya terlihat jelas)
-      var r1BadgeX = isOverlapping ? (st.xMm - 28) : st.xMm;
-      var r2BadgeX = isOverlapping ? (st2.xMm + 28) : st2.xMm;
-      ctx.save();
-      ctx.font = 'bold 13px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-
-      ctx.fillStyle = trailColor1;
-      ctx.beginPath();
-      ctx.roundRect(r1BadgeX - 15, st.yMm - 68, 30, 18, 6);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText('R1', r1BadgeX, st.yMm - 59);
-
-      ctx.fillStyle = trailColor2;
-      ctx.beginPath();
-      ctx.roundRect(r2BadgeX - 15, st2.yMm - 68, 30, 18, 6);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText('R2', r2BadgeX, st2.yMm - 59);
-      ctx.restore();
     }
 
     // 6. Penggaris Kalibrasi Skala Titik A -> Titik B
@@ -1376,15 +1084,6 @@
 
     if (trackManager) {
       trackManager.setPolarity(nextPolarity);
-    }
-    if (pinBridge2) {
-      pinBridge2.setConfig(pinBridge.config, false);
-    }
-    if (physics2) {
-      physics2.setParams(physics.params, false);
-    }
-    if (sensorArray2) {
-      sensorArray2.setConfig(sensorArray.config, false);
     }
     resetSimulationWorld();
     setStatusMessage('Konfigurasi robot, fisika, dan sensor berhasil disimpan.', 'success');
@@ -1715,24 +1414,6 @@
       if (!trackManager || !physics || (simEngine && simEngine.running)) return;
       pushSimHistorySnapshot();
       var isMidRunPause = simEngine && simEngine.getSimTimeMs() > 0;
-      if (isConfiguringR2() && physics2) {
-        if (isMidRunPause) {
-          var cur2 = physics2.getState();
-          var nx2 = Math.max(20, Math.min(trackManager.widthMm - 20, cur2.xMm + dxMm));
-          var ny2 = Math.max(20, Math.min(trackManager.heightMm - 20, cur2.yMm + dyMm));
-          physics2.resetMm(nx2, ny2, cur2.theta);
-          if (sensorArray2) sensorArray2.reset();
-          lastReading2 = sensorArray2 ? sensorArray2.read(nx2, ny2, cur2.theta, trackManager, 0) : lastReading2;
-          updateTelemetryUI(simEngine.getStats());
-        } else {
-          var sp2 = ensureStartPose2();
-          sp2.xMm = Math.max(20, Math.min(trackManager.widthMm - 20, sp2.xMm + dxMm));
-          sp2.yMm = Math.max(20, Math.min(trackManager.heightMm - 20, sp2.yMm + dyMm));
-          resetSimulationWorld();
-          updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
-        }
-        return;
-      }
       if (isMidRunPause) {
         var cur = physics.getState();
         var nx = Math.max(20, Math.min(trackManager.widthMm - 20, cur.xMm + dxMm));
@@ -2079,16 +1760,8 @@
         var xMm = parseFloat(document.getElementById('simStartX').value) || 0;
         var yMm = parseFloat(document.getElementById('simStartY').value) || 0;
         var deg = parseFloat(document.getElementById('simStartTheta').value) || 0;
-        if (isConfiguringR2()) {
-          startPose2 = {
-            xMm: Math.max(20, Math.min(trackManager.widthMm - 20, xMm)),
-            yMm: Math.max(20, Math.min(trackManager.heightMm - 20, yMm)),
-            theta: (deg * Math.PI) / 180
-          };
-        } else {
-          trackManager.setStartPose(xMm, yMm, (deg * Math.PI) / 180, false);
-          savePersistedTrackState();
-        }
+        trackManager.setStartPose(xMm, yMm, (deg * Math.PI) / 180, false);
+        savePersistedTrackState();
         resetSimulationWorld();
         updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
       });
@@ -2123,17 +1796,6 @@
         while (cpDeg < -180) cpDeg += 360;
         cpTarget.theta = (cpDeg * Math.PI) / 180;
         savePersistedTrackState();
-        updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
-        return;
-      }
-      if (isConfiguringR2()) {
-        var sp2Rot = ensureStartPose2();
-        var curDeg2 = Math.round((sp2Rot.theta * 180) / Math.PI);
-        var nextDeg2 = curDeg2 + deltaDeg;
-        while (nextDeg2 > 180) nextDeg2 -= 360;
-        while (nextDeg2 < -180) nextDeg2 += 360;
-        sp2Rot.theta = (nextDeg2 * Math.PI) / 180;
-        resetSimulationWorld();
         updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
         return;
       }
@@ -2206,16 +1868,6 @@
           pickPlace.setDropZone(pt.xMm, pt.yMm);
           pickPlace.saveState();
         } else if (isMidRunPause) {
-          if (isConfiguringR2() && physics2) {
-            var curLive2 = physics2.getState();
-            var clampedX2 = Math.max(20, Math.min(trackManager.widthMm - 20, pt.xMm));
-            var clampedY2 = Math.max(20, Math.min(trackManager.heightMm - 20, pt.yMm));
-            physics2.resetMm(clampedX2, clampedY2, curLive2.theta);
-            if (sensorArray2) sensorArray2.reset();
-            lastReading2 = sensorArray2 ? sensorArray2.read(clampedX2, clampedY2, curLive2.theta, trackManager, 0) : lastReading2;
-            updateTelemetryUI(simEngine.getStats());
-            return;
-          }
           // Saat simulasi dijeda di tengah jalan: geser posisi robot langsung tanpa mereset waktu & progres!
           var curLive = physics.getState();
           var clampedX = Math.max(20, Math.min(trackManager.widthMm - 20, pt.xMm));
@@ -2225,10 +1877,6 @@
           lastReading = sensorArray ? sensorArray.read(clampedX, clampedY, curLive.theta, trackManager, 0) : lastReading;
           updateTelemetryUI(simEngine.getStats());
           return;
-        } else if (isConfiguringR2()) {
-          var sp2Drag = ensureStartPose2();
-          sp2Drag.xMm = Math.max(20, Math.min(trackManager.widthMm - 20, pt.xMm));
-          sp2Drag.yMm = Math.max(20, Math.min(trackManager.heightMm - 20, pt.yMm));
         } else {
           var curTheta = trackManager.startPose ? trackManager.startPose.theta : 0;
           trackManager.setStartPose(pt.xMm, pt.yMm, curTheta, false);
@@ -2771,9 +2419,6 @@
         if (physics && payload.trackWidthMm) {
           physics.setParams({ trackWidthMm: payload.trackWidthMm }, true);
         }
-        if (physics2 && payload.trackWidthMm) {
-          physics2.setParams({ trackWidthMm: payload.trackWidthMm }, false);
-        }
         if (sensorArray) {
           sensorArray.setConfig({
             count: payload.sensorCount,
@@ -2781,14 +2426,6 @@
             useCustomOffsets: Boolean(payload.enabled),
             customOffsets: payload.sensorOffsets || []
           }, true);
-        }
-        if (sensorArray2) {
-          sensorArray2.setConfig({
-            count: payload.sensorCount,
-            spacingMm: payload.sensorSpacingMm,
-            useCustomOffsets: Boolean(payload.enabled),
-            customOffsets: payload.sensorOffsets || []
-          }, false);
         }
         if (pickPlace && payload.gripperOffsetMm) {
           pickPlace.setConfig({
@@ -2808,267 +2445,232 @@
     applyRobotMode(robotMode);
     updateBoardButtonState();
 
-    // Mode Adu 2 Robot (1v1 Race)
-    var btnRaceMode = document.getElementById('btnSimRaceMode');
-    var raceBar = document.getElementById('simRaceBar');
-    var selRaceTarget = document.getElementById('simRaceTargetSelect');
-    var elR1Info = document.getElementById('simRaceR1Info');
-    var elR2Controls = document.getElementById('simRaceR2Controls');
-    var selR2User = document.getElementById('simRaceUserSelect');
-    var selR2Cloud = document.getElementById('simRaceCloudSelect');
-    var btnR2Refresh = document.getElementById('btnSimRaceRefreshCloud');
-    var inpR2Ino = document.getElementById('simRaceUploadIno');
-    var inpRaceTrailColor = document.getElementById('simRaceTrailColor');
-    var elR2Status = document.getElementById('simRaceR2Status');
-    var r2CloudCache = [];
+    // Arena Pertandingan 3-Device (Operator + Pemain 1 + Pemain 2)
+    var btnOpenOperator = document.getElementById('btnSimOpenOperator');
+    var inpArenaCode = document.getElementById('simArenaCodeInput');
+    var btnArenaJoin = document.getElementById('btnSimArenaJoin');
+    var btnArenaLeave = document.getElementById('btnSimArenaLeave');
+    var inpPlayerTrail = document.getElementById('simPlayerTrailColor');
+    var btnArenaSend = document.getElementById('btnSimArenaSend');
+    var elArenaStatus = document.getElementById('simArenaStatus');
+    var elArenaLiveScore = document.getElementById('simArenaLiveScore');
 
-    function escHtml(s) {
-      return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    var arenaState = {
+      joined: false,
+      code: null,
+      slot: null,
+      clientId: (typeof localStorage !== 'undefined' && localStorage.getItem('arduiblok_arena_cid')) || ('p_' + Math.random().toString(36).slice(2, 10)),
+      es: null
+    };
+    if (typeof localStorage !== 'undefined') {
+      try { localStorage.setItem('arduiblok_arena_cid', arenaState.clientId); } catch (e) {}
     }
 
-    function setR2Status(msg, isError) {
-      if (!elR2Status) return;
-      elR2Status.textContent = msg;
-      elR2Status.classList.toggle('status-err', Boolean(isError));
+    function setArenaStatus(msg, cls) {
+      if (!elArenaStatus) return;
+      elArenaStatus.textContent = msg;
+      elArenaStatus.classList.remove('ok', 'err');
+      if (cls) elArenaStatus.classList.add(cls);
     }
 
-    function syncRaceTargetUI() {
-      var target = selRaceTarget ? selRaceTarget.value : 'r2';
-      if (elR1Info) elR1Info.classList.toggle('hidden', target !== 'r1');
-      if (elR2Controls) elR2Controls.classList.toggle('hidden', target !== 'r2');
-      if (inpRaceTrailColor) {
-        inpRaceTrailColor.value = (target === 'r1') ? trailColor1 : trailColor2;
-      }
-      syncPoseInputs();
+    function syncArenaButtons() {
+      if (inpArenaCode) inpArenaCode.disabled = arenaState.joined;
+      if (btnArenaJoin) btnArenaJoin.classList.toggle('hidden', arenaState.joined);
+      if (btnArenaLeave) btnArenaLeave.classList.toggle('hidden', !arenaState.joined);
+      if (btnArenaSend) btnArenaSend.classList.toggle('hidden', !arenaState.joined);
+      if (elArenaLiveScore) elArenaLiveScore.classList.toggle('hidden', !arenaState.joined);
     }
 
-    function renderR2ProjectOptions(filterOwner) {
-      if (!selR2Cloud) return;
-      var isUserMode = selR2User && !selR2User.classList.contains('hidden');
-      if (isUserMode && !filterOwner) {
-        selR2Cloud.innerHTML = '<option value="">-- Pilih User Dulu --</option>';
-        return;
-      }
-      var items = isUserMode
-        ? r2CloudCache.filter(function(item) { return item.owner === filterOwner; })
-        : r2CloudCache;
-
-      if (items.length === 0) {
-        selR2Cloud.innerHTML = '<option value="">-- Belum ada proyek --</option>';
-        return;
-      }
-      var opts = '<option value="">-- Pilih Nama Proyek --</option>';
-      items.forEach(function(item) {
-        var val = (item.isAdmin ? 'admin:' : 'user:') + item.id;
-        opts += '<option value="' + escHtml(val) + '">' + escHtml(item.name) + '</option>';
-      });
-      selR2Cloud.innerHTML = opts;
-    }
-
-    async function compileAndLoadR2Code(codeStr, label) {
-      initModules();
-      if (!codeStr || !String(codeStr).trim()) {
-        setR2Status('Kode R2 kosong', true);
-        return false;
-      }
-      setR2Status('Mengkompilasi ' + label + '...', false);
-      try {
-        var fqbn = (root.currentBoardConfig && root.currentBoardConfig.fqbn) || 'arduino:avr:uno';
-        var res = await fetch('/compile', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: String(codeStr), fqbn: fqbn })
-        });
-        var result = await res.json();
-        if (!result.success) {
-          setR2Status('Gagal kompilasi R2', true);
-          setStatusMessage('Kompilasi Robot 2 gagal: ' + translateCompileErrors(result.log || result.error), 'error');
-          return false;
-        }
-        simEngine2.loadBase64Hex(result.hex);
-        r2ProgramName = label;
-        r2Ready = true;
-        setR2Status('Siap: ' + label, false);
-        resetSimulationWorld();
-        updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
-        setStatusMessage('Program Robot 2 (' + label + ') siap untuk adu 1v1!', 'success');
-        return true;
-      } catch (err) {
-        setR2Status('Gagal memuat R2', true);
-        setStatusMessage('Gagal kompilasi Robot 2: ' + err.message, 'error');
-        return false;
-      }
-    }
-
-    async function loadR2CloudProjects() {
-      if (!selR2Cloud) return;
-      var token = (root.ArduiBlokAuth && typeof root.ArduiBlokAuth.getToken === 'function')
-        ? root.ArduiBlokAuth.getToken()
-        : null;
-      if (!token) {
-        if (selR2User) selR2User.classList.add('hidden');
-        selR2Cloud.innerHTML = '<option value="">-- Login untuk proyek Cloud --</option>';
-        return;
-      }
-
-      var user = (root.ArduiBlokAuth && typeof root.ArduiBlokAuth.getUser === 'function')
+    function getPlayerDisplayName() {
+      var u = (root.ArduiBlokAuth && typeof root.ArduiBlokAuth.getUser === 'function')
         ? root.ArduiBlokAuth.getUser()
         : null;
-      var isAdminUser = Boolean(user && (user.isAdmin || user.role === 'superadmin' || user.role === 'admin'));
-      selR2Cloud.innerHTML = '<option value="">Memuat proyek...</option>';
+      return (u && u.username) ? u.username : 'Pemain';
+    }
 
-      try {
-        var headers = { 'Authorization': 'Bearer ' + token };
-        r2CloudCache = [];
-
-        if (isAdminUser) {
-          var prevOwner = selR2User ? selR2User.value : '';
-          var resAdm = await fetch('/api/admin/projects', { headers: headers });
-          if (resAdm.ok) {
-            var dataAdm = await resAdm.json();
-            if (dataAdm && Array.isArray(dataAdm.projects)) {
-              dataAdm.projects.forEach(function(p) {
-                var ownerName = p.ownerUsername || p.username || p.ownerEmail || 'Tanpa Nama';
-                r2CloudCache.push({
-                  id: p.id,
-                  name: p.name || p.title || 'Proyek Tanpa Nama',
-                  owner: ownerName,
-                  isAdmin: true
-                });
-              });
-            }
-          }
-          // Pastikan proyek milik admin sendiri juga tetap ada jika belum masuk
-          var resOwn = await fetch('/api/projects', { headers: headers });
-          if (resOwn.ok) {
-            var dataOwn = await resOwn.json();
-            if (dataOwn && Array.isArray(dataOwn.projects)) {
-              var seenIds = {};
-              r2CloudCache.forEach(function(x) { seenIds[String(x.id)] = true; });
-              dataOwn.projects.forEach(function(p) {
-                if (!seenIds[String(p.id)]) {
-                  r2CloudCache.push({
-                    id: p.id,
-                    name: p.name || p.title || 'Proyek Tanpa Nama',
-                    owner: (user && user.username) || 'Saya',
-                    isAdmin: false
-                  });
-                }
-              });
-            }
-          }
-
-          if (selR2User) {
-            var ownersMap = {};
-            r2CloudCache.forEach(function(item) { ownersMap[item.owner] = true; });
-            var owners = Object.keys(ownersMap).sort(function(a, b) { return a.localeCompare(b); });
-            var uOpts = '<option value="">-- Pilih Nama User --</option>';
-            owners.forEach(function(o) {
-              uOpts += '<option value="' + escHtml(o) + '">' + escHtml(o) + '</option>';
-            });
-            selR2User.innerHTML = uOpts;
-            selR2User.classList.remove('hidden');
-            if (prevOwner && ownersMap[prevOwner]) {
-              selR2User.value = prevOwner;
-            }
-            renderR2ProjectOptions(selR2User.value);
-          }
-        } else {
-          if (selR2User) selR2User.classList.add('hidden');
-          var res = await fetch('/api/projects', { headers: headers });
-          var data = await res.json();
-          if (data && Array.isArray(data.projects)) {
-            r2CloudCache = data.projects.map(function(p) {
-              return {
-                id: p.id,
-                name: p.name || p.title || 'Proyek Tanpa Nama',
-                owner: (user && user.username) || '',
-                isAdmin: false
-              };
-            });
-          }
-          renderR2ProjectOptions('');
-        }
-      } catch (err) {
-        selR2Cloud.innerHTML = '<option value="">-- Gagal memuat Cloud --</option>';
+    function connectPlayerArenaEvents(code) {
+      if (arenaState.es) {
+        try { arenaState.es.close(); } catch (e) {}
+        arenaState.es = null;
       }
+      var es = new EventSource('/api/arena/' + encodeURIComponent(code) + '/events');
+      arenaState.es = es;
+
+      es.addEventListener('control', function(ev) {
+        try {
+          var data = JSON.parse(ev.data);
+          if (data.action === 'start') {
+            setArenaStatus('Pemain ' + arenaState.slot + ' — Pertandingan DIMULAI!', 'ok');
+          } else if (data.action === 'pause') {
+            setArenaStatus('Pemain ' + arenaState.slot + ' — Dijeda Operator', '');
+          } else if (data.action === 'reset') {
+            setArenaStatus('Pemain ' + arenaState.slot + ' — Direset Operator', '');
+            if (elArenaLiveScore) elArenaLiveScore.textContent = 'Menunggu mulai...';
+          }
+        } catch (e) {}
+      });
+
+      es.addEventListener('telemetry', function(ev) {
+        try {
+          var msg = JSON.parse(ev.data);
+          var tel = msg && msg.telemetry;
+          if (!tel || !elArenaLiveScore) return;
+          var tTxt = formatTimeMs(tel.simTimeMs || 0);
+          if (tel.winner) {
+            elArenaLiveScore.textContent = '⏱️ ' + tTxt + ' | 🏆 PEMAIN ' + tel.winner + ' MENANG!';
+          } else {
+            elArenaLiveScore.textContent = '⏱️ Arena: ' + tTxt;
+          }
+        } catch (e) {}
+      });
     }
 
-    if (btnRaceMode && raceBar) {
-      btnRaceMode.addEventListener('click', function() {
-        raceMode = !raceMode;
-        btnRaceMode.classList.toggle('active', raceMode);
-        raceBar.classList.toggle('hidden', !raceMode);
-        syncRaceTargetUI();
-        if (raceMode) {
-          loadR2CloudProjects();
-        }
-        resetSimulationWorld();
-        updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0 });
+    if (btnOpenOperator) {
+      btnOpenOperator.addEventListener('click', function() {
+        window.open('/arena.html', '_blank');
       });
     }
-    if (selRaceTarget) {
-      selRaceTarget.addEventListener('change', syncRaceTargetUI);
-    }
-    if (inpRaceTrailColor) {
-      inpRaceTrailColor.addEventListener('input', function() {
-        var target = selRaceTarget ? selRaceTarget.value : 'r2';
-        if (target === 'r1') {
-          trailColor1 = inpRaceTrailColor.value || '#0ea5e9';
-        } else {
-          trailColor2 = inpRaceTrailColor.value || '#ef4444';
-        }
+
+    if (inpPlayerTrail) {
+      inpPlayerTrail.addEventListener('input', function() {
+        trailColor1 = inpPlayerTrail.value || '#0ea5e9';
       });
     }
-    if (selR2User) {
-      selR2User.addEventListener('change', function() {
-        renderR2ProjectOptions(selR2User.value);
-      });
-    }
-    if (btnR2Refresh) {
-      btnR2Refresh.addEventListener('click', loadR2CloudProjects);
-    }
-    if (selR2Cloud) {
-      selR2Cloud.addEventListener('change', async function() {
-        var val = selR2Cloud.value;
-        if (!val) return;
-        var token = (root.ArduiBlokAuth && typeof root.ArduiBlokAuth.getToken === 'function')
-          ? root.ArduiBlokAuth.getToken()
-          : null;
-        if (!token) {
-          setR2Status('Login dibutuhkan', true);
+
+    if (btnArenaJoin && inpArenaCode) {
+      btnArenaJoin.addEventListener('click', async function() {
+        var code = String(inpArenaCode.value || '').trim().toUpperCase();
+        if (!code) {
+          setArenaStatus('Masukkan Kode Pertandingan terlebih dahulu', 'err');
           return;
         }
-        var isAdmin = val.indexOf('admin:') === 0;
-        var projId = val.replace(/^(admin:|user:)/, '');
-        var url = (isAdmin ? '/api/admin/projects/' : '/api/projects/') + encodeURIComponent(projId);
-        var label = selR2Cloud.options[selR2Cloud.selectedIndex] ? selR2Cloud.options[selR2Cloud.selectedIndex].textContent : 'Proyek Cloud';
-        setR2Status('Mengambil ' + label + '...', false);
+        setArenaStatus('Menghubungkan ke Arena ' + code + '...', '');
         try {
-          var res = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token } });
-          var data = await res.json();
-          var proj = data && (data.project || data);
-          var codeStr = proj && (proj.cppCode || proj.code || '');
-          if (!codeStr) {
-            setR2Status('Proyek tidak memiliki kode C++', true);
+          var res = await fetch('/api/arena/' + encodeURIComponent(code) + '/join', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              clientId: arenaState.clientId,
+              playerName: getPlayerDisplayName()
+            })
+          });
+          var ctype = res.headers.get('content-type') || '';
+          if (ctype.indexOf('application/json') === -1) {
+            setArenaStatus('Server belum memuat /api/arena (HTTP ' + res.status + '). Restart server Node.js!', 'err');
             return;
           }
-          await compileAndLoadR2Code(codeStr, label);
+          var data = await res.json();
+          if (!res.ok || !data.success) {
+            setArenaStatus((data && data.error) || 'Gagal bergabung ke Arena', 'err');
+            return;
+          }
+          arenaState.joined = true;
+          arenaState.code = data.code;
+          arenaState.slot = data.slot;
+          trailColor1 = data.slot === 1 ? '#0ea5e9' : '#ef4444';
+          if (inpPlayerTrail) inpPlayerTrail.value = trailColor1;
+          syncArenaButtons();
+          connectPlayerArenaEvents(data.code);
+          setArenaStatus('Terhubung sebagai Pemain ' + data.slot + ' (Room ' + data.code + ')', 'ok');
+          if (elArenaLiveScore) elArenaLiveScore.textContent = 'Siap — klik Compile & Kirim';
         } catch (err) {
-          setR2Status('Gagal ambil proyek', true);
+          setArenaStatus('Gagal menghubungi server Arena: ' + err.message, 'err');
         }
       });
     }
-    if (inpR2Ino) {
-      inpR2Ino.addEventListener('change', function(e) {
-        var f = e.target.files && e.target.files[0];
-        if (!f) return;
-        var reader = new FileReader();
-        reader.onload = function(ev) {
-          compileAndLoadR2Code(String(ev.target.result || ''), f.name);
-        };
-        reader.readAsText(f);
-        inpR2Ino.value = '';
+
+    if (btnArenaLeave) {
+      btnArenaLeave.addEventListener('click', async function() {
+        if (arenaState.code) {
+          try {
+            await fetch('/api/arena/' + encodeURIComponent(arenaState.code) + '/leave', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ clientId: arenaState.clientId, slot: arenaState.slot })
+            });
+          } catch (e) {}
+        }
+        if (arenaState.es) {
+          try { arenaState.es.close(); } catch (e) {}
+          arenaState.es = null;
+        }
+        arenaState.joined = false;
+        arenaState.code = null;
+        arenaState.slot = null;
+        syncArenaButtons();
+        setArenaStatus('Keluar dari Arena Pertandingan', '');
+      });
+    }
+
+    if (btnArenaSend) {
+      btnArenaSend.addEventListener('click', async function() {
+        if (!arenaState.joined || !arenaState.code) return;
+        initModules();
+        var src = getActiveArduinoCode();
+        if (!src.code || !src.code.trim()) {
+          setArenaStatus('Program masih kosong', 'err');
+          return;
+        }
+        var parsedMeta = root.ArduiBlokPinBridge.parseRobotMetaFromIno(src.code);
+        if (parsedMeta) {
+          pinBridge.setConfig(parsedMeta, true);
+          sensorArray.setConfig({
+            mode: parsedMeta.sensors.mode,
+            count: parsedMeta.sensors.pins.length
+          }, true);
+          syncConfigInputsFromState();
+        }
+        setArenaStatus('Mengkompilasi & mengirim ke Arena...', '');
+        btnArenaSend.disabled = true;
+        try {
+          var fqbn = (root.currentBoardConfig && root.currentBoardConfig.fqbn) || 'arduino:avr:uno';
+          var resComp = await fetch('/compile', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code: src.code, fqbn: fqbn })
+          });
+          var comp = await resComp.json();
+          if (!comp.success) {
+            setArenaStatus('Kompilasi gagal', 'err');
+            setStatusMessage(translateCompileErrors(comp.log || comp.error), 'error');
+            return;
+          }
+
+          var resSub = await fetch('/api/arena/' + encodeURIComponent(arenaState.code) + '/submit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              clientId: arenaState.clientId,
+              slot: arenaState.slot,
+              playerName: getPlayerDisplayName(),
+              hex: comp.hex,
+              trailColor: inpPlayerTrail ? inpPlayerTrail.value : trailColor1,
+              robotConfig: pinBridge ? pinBridge.config : null,
+              physicsParams: physics ? physics.params : null,
+              sensorConfig: sensorArray ? sensorArray.config : null,
+              customRobotData: (root.ArduiBlokRobotDesigner && root.ArduiBlokRobotDesigner.isEnabled())
+                ? root.ArduiBlokRobotDesigner.getDesign()
+                : null,
+              pickPlaceConfig: pickPlace ? pickPlace.config : null
+            })
+          });
+          var subCtype = resSub.headers.get('content-type') || '';
+          if (subCtype.indexOf('application/json') === -1) {
+            setArenaStatus('Server belum memuat /api/arena (HTTP ' + resSub.status + '). Restart server Node.js!', 'err');
+            return;
+          }
+          var sub = await resSub.json();
+          if (!resSub.ok || !sub.success) {
+            setArenaStatus((sub && sub.error) || 'Gagal mengirim ke Arena', 'err');
+            return;
+          }
+          setArenaStatus('Pemain ' + arenaState.slot + ' SIAP di Arena ' + arenaState.code + '!', 'ok');
+          setStatusMessage('Program & konfigurasi Anda berhasil dikirim ke Arena Operator (' + arenaState.code + ').', 'success');
+        } catch (err) {
+          setArenaStatus('Gagal kirim: ' + err.message, 'err');
+        } finally {
+          btnArenaSend.disabled = false;
+        }
       });
     }
   }

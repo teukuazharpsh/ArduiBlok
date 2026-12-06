@@ -7549,46 +7549,60 @@ body.mode-text #blocklyDiv {
   color: #f8fafc;
 }
 
-.sim-race-bar {
+.sim-arena-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 5px 8px;
+  padding: 5px 10px;
   background: var(--bg-secondary);
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  border: 1px solid rgba(56, 189, 248, 0.35);
   border-radius: var(--radius-md);
   font-size: 0.75rem;
   color: var(--text-secondary);
 }
 
-.sim-race-bar.hidden {
-  display: none;
-}
-
-.sim-race-controls,
-.sim-race-r2-controls {
+.sim-arena-controls {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
 
-.sim-race-r2-controls.hidden,
-.sim-race-r1-pill.hidden,
-#simRaceUserSelect.hidden {
-  display: none;
+.sim-arena-title {
+  color: #38bdf8;
+  font-size: 0.76rem;
 }
 
-.sim-race-r1-pill {
-  padding: 3px 8px;
+.sim-arena-code-input {
+  width: 155px;
+  padding: 4px 8px;
   border-radius: 6px;
-  background: rgba(14, 165, 233, 0.14);
-  border: 1px solid rgba(14, 165, 233, 0.35);
-  color: #38bdf8;
-  font-size: 0.72rem;
-  font-weight: 600;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.76rem;
+  text-transform: uppercase;
+}
+
+.sim-arena-status {
+  font-size: 0.73rem;
+  color: #fbbf24;
+}
+
+.sim-arena-status.ok {
+  color: #34d399;
+}
+
+.sim-arena-status.err {
+  color: #f87171;
+}
+
+.sim-arena-controls .hidden,
+.sim-race-score.hidden {
+  display: none;
 }
 
 .sim-trail-color-label {
@@ -7611,16 +7625,6 @@ body.mode-text #blocklyDiv {
   border-radius: 4px;
   background: transparent;
   cursor: pointer;
-}
-
-.sim-race-r2-status {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.72rem;
-  color: #fbbf24;
-}
-
-.sim-race-r2-status.status-err {
-  color: #f87171;
 }
 
 .sim-race-score {
