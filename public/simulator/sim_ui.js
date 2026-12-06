@@ -2453,6 +2453,7 @@
     var inpPlayerTrail = document.getElementById('simPlayerTrailColor');
     var btnArenaSend = document.getElementById('btnSimArenaSend');
     var btnArenaRetryCp = document.getElementById('btnSimArenaRetryCp');
+    var btnArenaPlayerStart = document.getElementById('btnSimArenaPlayerStart');
     var btnArenaRotLeft = document.getElementById('btnSimArenaRotLeft');
     var btnArenaRotRight = document.getElementById('btnSimArenaRotRight');
     var btnArenaKeyboard = document.getElementById('btnSimArenaKeyboard');
@@ -2464,6 +2465,8 @@
       code: null,
       slot: null,
       keyboardActive: false,
+      operatorRunning: false,
+      pausedByRetry: false,
       clientId: (typeof localStorage !== 'undefined' && localStorage.getItem('arduiblok_arena_cid')) || ('p_' + Math.random().toString(36).slice(2, 10)),
       es: null
     };
@@ -2484,6 +2487,10 @@
       if (btnArenaLeave) btnArenaLeave.classList.toggle('hidden', !arenaState.joined);
       if (btnArenaSend) btnArenaSend.classList.toggle('hidden', !arenaState.joined);
       if (btnArenaRetryCp) btnArenaRetryCp.classList.toggle('hidden', !arenaState.joined);
+      if (btnArenaPlayerStart) {
+        btnArenaPlayerStart.classList.toggle('hidden', !arenaState.joined);
+        btnArenaPlayerStart.disabled = !(arenaState.joined && arenaState.operatorRunning && arenaState.pausedByRetry);
+      }
       if (btnArenaRotLeft) btnArenaRotLeft.classList.toggle('hidden', !arenaState.joined);
       if (btnArenaRotRight) btnArenaRotRight.classList.toggle('hidden', !arenaState.joined);
       if (btnArenaKeyboard) {
@@ -2521,10 +2528,40 @@
           });
           var data = await res.json();
           if (res.ok && data.success) {
-            setArenaStatus('Pemain ' + arenaState.slot + ' kembali ke Checkpoint terakhir!', 'ok');
+            arenaState.pausedByRetry = true;
+            syncArenaButtons();
+            setArenaStatus(
+              arenaState.operatorRunning
+                ? 'Robot berhenti di CP. Atur posisi/rotasi, lalu klik ▶ Start!'
+                : 'Robot di posisi CP. Menunggu Operator memulai balapan...',
+              'ok'
+            );
           }
         } catch (err) {
           setArenaStatus('Gagal Retry CP: ' + err.message, 'err');
+        }
+      });
+    }
+
+    if (btnArenaPlayerStart) {
+      btnArenaPlayerStart.addEventListener('click', async function() {
+        if (!arenaState.joined || !arenaState.code || !arenaState.operatorRunning) return;
+        try {
+          var res = await fetch('/api/arena/' + encodeURIComponent(arenaState.code) + '/resume', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ clientId: arenaState.clientId, slot: arenaState.slot })
+          });
+          var data = await res.json();
+          if (res.ok && data.success) {
+            arenaState.pausedByRetry = false;
+            syncArenaButtons();
+            setArenaStatus('Pemain ' + arenaState.slot + ' — Robot kembali berjalan!', 'ok');
+          } else {
+            setArenaStatus((data && data.error) || 'Belum bisa Start', 'err');
+          }
+        } catch (err) {
+          setArenaStatus('Gagal Start: ' + err.message, 'err');
         }
       });
     }
@@ -2581,10 +2618,17 @@
         try {
           var data = JSON.parse(ev.data);
           if (data.action === 'start') {
+            arenaState.operatorRunning = true;
+            syncArenaButtons();
             setArenaStatus('Pemain ' + arenaState.slot + ' — Pertandingan DIMULAI!', 'ok');
           } else if (data.action === 'pause') {
+            arenaState.operatorRunning = false;
+            syncArenaButtons();
             setArenaStatus('Pemain ' + arenaState.slot + ' — Dijeda Operator', '');
           } else if (data.action === 'reset') {
+            arenaState.operatorRunning = false;
+            arenaState.pausedByRetry = false;
+            syncArenaButtons();
             setArenaStatus('Pemain ' + arenaState.slot + ' — Direset Operator', '');
             if (elArenaLiveScore) elArenaLiveScore.textContent = 'Menunggu mulai...';
           }
@@ -2648,6 +2692,8 @@
           arenaState.joined = true;
           arenaState.code = data.code;
           arenaState.slot = data.slot;
+          arenaState.operatorRunning = Boolean(data.room && data.room.matchState === 'running');
+          arenaState.pausedByRetry = false;
           trailColor1 = data.slot === 1 ? '#0ea5e9' : '#ef4444';
           if (inpPlayerTrail) inpPlayerTrail.value = trailColor1;
           syncArenaButtons();

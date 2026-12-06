@@ -317,6 +317,31 @@ router.post('/:code/nudge', (req, res) => {
   res.json({ success: true });
 });
 
+// 7d. Pemain menjalankan kembali robotnya setelah Retry CP (hanya jika Operator sudah memulai balapan)
+router.post('/:code/resume', (req, res) => {
+  const code = String(req.params.code || '').trim().toUpperCase();
+  const room = rooms.get(code);
+  if (!room) return res.status(404).json({ success: false, error: 'Room tidak ditemukan.' });
+
+  const body = req.body || {};
+  const clientId = String(body.clientId || '').trim();
+  const slot = Number(body.slot);
+  if (slot !== 1 && slot !== 2) {
+    return res.status(400).json({ success: false, error: 'Slot pemain tidak valid.' });
+  }
+  const current = room.players[slot];
+  if (!current || (clientId && current.clientId !== clientId)) {
+    return res.status(403).json({ success: false, error: 'Sesi pemain tidak cocok dengan slot ini.' });
+  }
+  if (room.matchState !== 'running') {
+    return res.status(403).json({ success: false, error: 'Pertandingan belum dimulai oleh Operator.' });
+  }
+
+  room.updatedAt = Date.now();
+  broadcastEvent(room, 'player_resume', { slot });
+  res.json({ success: true });
+});
+
 // 8. Ambil state room (Operator mendapat data lengkap pemain termasuk hex)
 router.get('/:code', (req, res) => {
   const code = String(req.params.code || '').trim().toUpperCase();

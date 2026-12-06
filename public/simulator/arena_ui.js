@@ -41,6 +41,7 @@
   var lapState1 = null;
   var lapState2 = null;
   var lastReachedCp = { 1: null, 2: null };
+  var playerFrozen = { 1: false, 2: false };
   var raceWinner = null;
 
   var playersData = {
@@ -413,7 +414,7 @@
     pickPlace2 = new root.ArduiBlokPickPlace.PickPlaceManager();
 
     simEngine1.onChunk(function(simMs, endCycle) {
-      if (simEngine1.lastFlashBytes) {
+      if (simEngine1.lastFlashBytes && !playerFrozen[1]) {
         var st1 = physics1.getState();
         lastReading1 = sensorArray1.read(st1.xMm, st1.yMm, st1.theta, trackManager, 1);
         pinBridge1.writeSensorsToEmulator(lastReading1);
@@ -433,7 +434,7 @@
         }
       }
 
-      if (simEngine2.lastFlashBytes) {
+      if (simEngine2.lastFlashBytes && !playerFrozen[2]) {
         var st2 = physics2.getState();
         lastReading2 = sensorArray2.read(st2.xMm, st2.yMm, st2.theta, trackManager, 1);
         pinBridge2.writeSensorsToEmulator(lastReading2);
@@ -515,6 +516,7 @@
     lapState1 = createEmptyLap();
     lapState2 = createEmptyLap();
     lastReachedCp = { 1: null, 2: null };
+    playerFrozen = { 1: false, 2: false };
     raceWinner = null;
     syncPickPlaceManagers();
     if (robotMode === 'pick_place') {
@@ -864,6 +866,15 @@
         }
       } catch (e) {}
     });
+
+    eventSource.addEventListener('player_resume', function(ev) {
+      try {
+        var msg = JSON.parse(ev.data);
+        if (msg && (msg.slot === 1 || msg.slot === 2)) {
+          playerFrozen[msg.slot] = false;
+        }
+      } catch (e) {}
+    });
   }
 
   function retryPlayerAtCheckpoint(slot) {
@@ -873,6 +884,8 @@
     var bridge = slot === 1 ? pinBridge1 : pinBridge2;
     var eng = slot === 1 ? simEngine1 : simEngine2;
     if (!phys || !sens || !bridge) return;
+
+    playerFrozen[slot] = true;
 
     var target = lastReachedCp[slot] || (slot === 1 ? startPose1 : startPose2) || trackManager.startPose;
     var tx = target.xMm;
