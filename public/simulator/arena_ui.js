@@ -49,6 +49,7 @@
 
   var lastRenderTransform = { scale: 1, offsetX: 0, offsetY: 0 };
   var canvasZoom = 1.0;
+  var followSplitMode = false;
   var scalePtA = null;
   var scalePtB = null;
   var isDragging = false;
@@ -1039,33 +1040,7 @@
     ctx.restore();
   }
 
-  function renderFrame() {
-    requestAnimationFrame(renderFrame);
-    var canvas = document.getElementById('arenaCanvas');
-    if (!canvas || !trackManager) return;
-    var wrap = canvas.parentElement;
-    var vw = Math.max(200, wrap.clientWidth);
-    var vh = Math.max(200, wrap.clientHeight);
-    var fitScale = Math.min(vw / trackManager.widthMm, vh / trackManager.heightMm) * 0.94;
-    var scale = fitScale * canvasZoom;
-    var targetW = canvasZoom > 1.0 ? Math.max(vw, Math.ceil(trackManager.widthMm * scale + 24)) : vw;
-    var targetH = canvasZoom > 1.0 ? Math.max(vh, Math.ceil(trackManager.heightMm * scale + 24)) : vh;
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
-    }
-
-    var ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, targetW, targetH);
-
-    var offsetX = (targetW - trackManager.widthMm * scale) * 0.5;
-    var offsetY = (targetH - trackManager.heightMm * scale) * 0.5;
-    lastRenderTransform = { scale: scale, offsetX: offsetX, offsetY: offsetY };
-
-    ctx.save();
-    ctx.translate(offsetX, offsetY);
-    ctx.scale(scale, scale);
-
+  function drawArenaWorld(ctx) {
     if (trackManager.canvas) {
       ctx.drawImage(trackManager.canvas, 0, 0, trackManager.widthMm, trackManager.heightMm);
     }
@@ -1257,7 +1232,122 @@
       });
       ctx.restore();
     }
+  }
 
+  function renderFrame() {
+    requestAnimationFrame(renderFrame);
+    var canvas = document.getElementById('arenaCanvas');
+    if (!canvas || !trackManager) return;
+    var wrap = canvas.parentElement;
+    var vw = Math.max(200, wrap.clientWidth);
+    var vh = Math.max(200, wrap.clientHeight);
+    var fitScale = Math.min(vw / trackManager.widthMm, vh / trackManager.heightMm) * 0.94;
+    var ctx = canvas.getContext('2d');
+
+    if (followSplitMode && physics1 && physics2) {
+      if (canvas.width !== vw || canvas.height !== vh) {
+        canvas.width = vw;
+        canvas.height = vh;
+      }
+      ctx.clearRect(0, 0, vw, vh);
+      var halfW = Math.floor(vw * 0.5);
+      var camScale = fitScale * Math.max(1.6, canvasZoom * 1.6);
+
+      var st1 = physics1.getState();
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, halfW, vh);
+      ctx.clip();
+      ctx.translate(halfW * 0.5 - st1.xMm * camScale, vh * 0.5 - st1.yMm * camScale);
+      ctx.scale(camScale, camScale);
+      drawArenaWorld(ctx);
+      ctx.restore();
+
+      var st2 = physics2.getState();
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(halfW, 0, vw - halfW, vh);
+      ctx.clip();
+      ctx.translate(halfW + (vw - halfW) * 0.5 - st2.xMm * camScale, vh * 0.5 - st2.yMm * camScale);
+      ctx.scale(camScale, camScale);
+      drawArenaWorld(ctx);
+      ctx.restore();
+
+      // Garis pemisah & label kamera kiri/kanan + Badge VS di tengah
+      ctx.save();
+      var divGrad = ctx.createLinearGradient(0, 0, 0, vh);
+      divGrad.addColorStop(0, '#0ea5e9');
+      divGrad.addColorStop(0.5, '#facc15');
+      divGrad.addColorStop(1, '#ef4444');
+      ctx.fillStyle = divGrad;
+      ctx.fillRect(halfW - 1.5, 0, 3, vh);
+
+      ctx.font = 'bold 12px Inter, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+
+      ctx.fillStyle = 'rgba(14, 165, 233, 0.88)';
+      ctx.beginPath();
+      ctx.roundRect(12, 12, 130, 26, 6);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('📷 PEMAIN 1', 22, 25);
+
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.88)';
+      ctx.beginPath();
+      ctx.roundRect(halfW + 12, 12, 130, 26, 6);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('📷 PEMAIN 2', halfW + 22, 25);
+
+      // Lencana VS di tengah layar
+      var vsX = halfW;
+      var vsY = vh * 0.5;
+      var vsGrad = ctx.createLinearGradient(vsX - 28, vsY - 28, vsX + 28, vsY + 28);
+      vsGrad.addColorStop(0, '#0284c7');
+      vsGrad.addColorStop(0.5, '#0f172a');
+      vsGrad.addColorStop(1, '#dc2626');
+
+      ctx.shadowColor = 'rgba(250, 204, 21, 0.55)';
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = vsGrad;
+      ctx.beginPath();
+      ctx.arc(vsX, vsY, 28, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#facc15';
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'italic 900 22px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('VS', vsX - 1, vsY + 1);
+      ctx.restore();
+
+      lastRenderTransform = { scale: camScale, offsetX: halfW * 0.5 - st1.xMm * camScale, offsetY: vh * 0.5 - st1.yMm * camScale };
+      return;
+    }
+
+    var scale = fitScale * canvasZoom;
+    var targetW = canvasZoom > 1.0 ? Math.max(vw, Math.ceil(trackManager.widthMm * scale + 24)) : vw;
+    var targetH = canvasZoom > 1.0 ? Math.max(vh, Math.ceil(trackManager.heightMm * scale + 24)) : vh;
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    ctx.clearRect(0, 0, targetW, targetH);
+
+    var offsetX = (targetW - trackManager.widthMm * scale) * 0.5;
+    var offsetY = (targetH - trackManager.heightMm * scale) * 0.5;
+    lastRenderTransform = { scale: scale, offsetX: offsetX, offsetY: offsetY };
+
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+    ctx.scale(scale, scale);
+    drawArenaWorld(ctx);
     ctx.restore();
   }
 
@@ -1556,6 +1646,13 @@
     document.getElementById('btnArenaModeBox').addEventListener('click', function() { setMode('box'); });
     document.getElementById('btnArenaModeDz').addEventListener('click', function() { setMode('dz'); });
 
+    var btnFollowSplit = document.getElementById('btnArenaFollowSplit');
+    if (btnFollowSplit) {
+      btnFollowSplit.addEventListener('click', function() {
+        followSplitMode = !followSplitMode;
+        btnFollowSplit.classList.toggle('active', followSplitMode);
+      });
+    }
     document.getElementById('btnArenaZoomOut').addEventListener('click', function() { setCanvasZoom(canvasZoom - 0.25); });
     document.getElementById('btnArenaZoomIn').addEventListener('click', function() { setCanvasZoom(canvasZoom + 0.25); });
     document.getElementById('btnArenaZoomFit').addEventListener('click', function() { setCanvasZoom(1.0); });
