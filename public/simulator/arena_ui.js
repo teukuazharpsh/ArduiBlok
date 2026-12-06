@@ -40,6 +40,7 @@
   var lastReading2 = null;
   var lapState1 = null;
   var lapState2 = null;
+  var lastReachedCp = { 1: null, 2: null };
   var raceWinner = null;
 
   var playersData = {
@@ -424,6 +425,12 @@
         }
         updateLapForState(trackManager, lapState1, next1.xMm, next1.yMm, simMs);
         recordTrail(trailPoints1, next1.xMm, next1.yMm);
+        for (var ci1 = 0; ci1 < checkpoints.length; ci1++) {
+          var cp1 = checkpoints[ci1];
+          if ((cp1.owner === 'both' || cp1.owner === 'p1') && Math.hypot(next1.xMm - cp1.xMm, next1.yMm - cp1.yMm) <= 65) {
+            lastReachedCp[1] = cp1;
+          }
+        }
       }
 
       if (simEngine2.lastFlashBytes) {
@@ -440,6 +447,12 @@
         }
         updateLapForState(trackManager, lapState2, next2.xMm, next2.yMm, simMs);
         recordTrail(trailPoints2, next2.xMm, next2.yMm);
+        for (var ci2 = 0; ci2 < checkpoints.length; ci2++) {
+          var cp2 = checkpoints[ci2];
+          if ((cp2.owner === 'both' || cp2.owner === 'p2') && Math.hypot(next2.xMm - cp2.xMm, next2.yMm - cp2.yMm) <= 65) {
+            lastReachedCp[2] = cp2;
+          }
+        }
       }
 
       if (raceWinner === null) {
@@ -501,6 +514,7 @@
 
     lapState1 = createEmptyLap();
     lapState2 = createEmptyLap();
+    lastReachedCp = { 1: null, 2: null };
     raceWinner = null;
     syncPickPlaceManagers();
     if (robotMode === 'pick_place') {
@@ -832,6 +846,83 @@
         }
       } catch (e) {}
     });
+
+    eventSource.addEventListener('player_retry_cp', function(ev) {
+      try {
+        var msg = JSON.parse(ev.data);
+        if (msg && (msg.slot === 1 || msg.slot === 2)) {
+          retryPlayerAtCheckpoint(msg.slot);
+        }
+      } catch (e) {}
+    });
+
+    eventSource.addEventListener('player_nudge', function(ev) {
+      try {
+        var msg = JSON.parse(ev.data);
+        if (msg && (msg.slot === 1 || msg.slot === 2)) {
+          nudgePlayerRobot(msg.slot, msg.dxMm || 0, msg.dyMm || 0, msg.deltaDeg || 0);
+        }
+      } catch (e) {}
+    });
+  }
+
+  function retryPlayerAtCheckpoint(slot) {
+    if (!trackManager) return;
+    var phys = slot === 1 ? physics1 : physics2;
+    var sens = slot === 1 ? sensorArray1 : sensorArray2;
+    var bridge = slot === 1 ? pinBridge1 : pinBridge2;
+    var eng = slot === 1 ? simEngine1 : simEngine2;
+    if (!phys || !sens || !bridge) return;
+
+    var target = lastReachedCp[slot] || (slot === 1 ? startPose1 : startPose2) || trackManager.startPose;
+    var tx = target.xMm;
+    var ty = target.yMm;
+    var tt = target.theta || 0;
+
+    phys.resetMm(tx, ty, tt);
+    sens.reset();
+    bridge.reset();
+    if (eng && typeof eng.resetKeepClock === 'function') {
+      eng.resetKeepClock();
+    }
+    var reading = sens.read(tx, ty, tt, trackManager, 0);
+    if (slot === 1) lastReading1 = reading;
+    else lastReading2 = reading;
+    bridge.writeSensorsToEmulator(reading);
+  }
+
+  function nudgePlayerRobot(slot, dxMm, dyMm, deltaDeg) {
+    if (!trackManager) return;
+    var phys = slot === 1 ? physics1 : physics2;
+    var sens = slot === 1 ? sensorArray1 : sensorArray2;
+    if (!phys) return;
+
+    var cur = phys.getState();
+    var nx = Math.max(20, Math.min(trackManager.widthMm - 20, cur.xMm + (Number(dxMm) || 0)));
+    var ny = Math.max(20, Math.min(trackManager.heightMm - 20, cur.yMm + (Number(dyMm) || 0)));
+    var deg = Math.round(((cur.theta || 0) * 180) / Math.PI) + (Number(deltaDeg) || 0);
+    while (deg > 180) deg -= 360;
+    while (deg < -180) deg += 360;
+    var nt = (deg * Math.PI) / 180;
+
+    phys.resetMm(nx, ny, nt);
+    if (sens) {
+      sens.reset();
+      var r = sens.read(nx, ny, nt, trackManager, 0);
+      if (slot === 1) lastReading1 = r;
+      else lastReading2 = r;
+    }
+
+    if (!(simEngine1 && simEngine1.running)) {
+      if (slot === 1) {
+        startPose1 = { xMm: nx, yMm: ny, theta: nt };
+        trailPoints1 = [[nx, ny]];
+      } else {
+        startPose2 = { xMm: nx, yMm: ny, theta: nt };
+        trailPoints2 = [[nx, ny]];
+      }
+      saveArenaLayout();
+    }
   }
 
   async function restoreOrCreateRoom() {

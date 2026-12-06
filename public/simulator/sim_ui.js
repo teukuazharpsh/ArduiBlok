@@ -2452,6 +2452,10 @@
     var btnArenaLeave = document.getElementById('btnSimArenaLeave');
     var inpPlayerTrail = document.getElementById('simPlayerTrailColor');
     var btnArenaSend = document.getElementById('btnSimArenaSend');
+    var btnArenaRetryCp = document.getElementById('btnSimArenaRetryCp');
+    var btnArenaRotLeft = document.getElementById('btnSimArenaRotLeft');
+    var btnArenaRotRight = document.getElementById('btnSimArenaRotRight');
+    var btnArenaKeyboard = document.getElementById('btnSimArenaKeyboard');
     var elArenaStatus = document.getElementById('simArenaStatus');
     var elArenaLiveScore = document.getElementById('simArenaLiveScore');
 
@@ -2459,6 +2463,7 @@
       joined: false,
       code: null,
       slot: null,
+      keyboardActive: false,
       clientId: (typeof localStorage !== 'undefined' && localStorage.getItem('arduiblok_arena_cid')) || ('p_' + Math.random().toString(36).slice(2, 10)),
       es: null
     };
@@ -2478,8 +2483,84 @@
       if (btnArenaJoin) btnArenaJoin.classList.toggle('hidden', arenaState.joined);
       if (btnArenaLeave) btnArenaLeave.classList.toggle('hidden', !arenaState.joined);
       if (btnArenaSend) btnArenaSend.classList.toggle('hidden', !arenaState.joined);
+      if (btnArenaRetryCp) btnArenaRetryCp.classList.toggle('hidden', !arenaState.joined);
+      if (btnArenaRotLeft) btnArenaRotLeft.classList.toggle('hidden', !arenaState.joined);
+      if (btnArenaRotRight) btnArenaRotRight.classList.toggle('hidden', !arenaState.joined);
+      if (btnArenaKeyboard) {
+        btnArenaKeyboard.classList.toggle('hidden', !arenaState.joined);
+        btnArenaKeyboard.classList.toggle('active', Boolean(arenaState.joined && arenaState.keyboardActive));
+      }
       if (elArenaLiveScore) elArenaLiveScore.classList.toggle('hidden', !arenaState.joined);
     }
+
+    async function sendArenaNudge(dxMm, dyMm, deltaDeg) {
+      if (!arenaState.joined || !arenaState.code) return;
+      try {
+        await fetch('/api/arena/' + encodeURIComponent(arenaState.code) + '/nudge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            clientId: arenaState.clientId,
+            slot: arenaState.slot,
+            dxMm: dxMm || 0,
+            dyMm: dyMm || 0,
+            deltaDeg: deltaDeg || 0
+          })
+        });
+      } catch (e) {}
+    }
+
+    if (btnArenaRetryCp) {
+      btnArenaRetryCp.addEventListener('click', async function() {
+        if (!arenaState.joined || !arenaState.code) return;
+        try {
+          var res = await fetch('/api/arena/' + encodeURIComponent(arenaState.code) + '/retry-cp', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ clientId: arenaState.clientId, slot: arenaState.slot })
+          });
+          var data = await res.json();
+          if (res.ok && data.success) {
+            setArenaStatus('Pemain ' + arenaState.slot + ' kembali ke Checkpoint terakhir!', 'ok');
+          }
+        } catch (err) {
+          setArenaStatus('Gagal Retry CP: ' + err.message, 'err');
+        }
+      });
+    }
+
+    if (btnArenaRotLeft) {
+      btnArenaRotLeft.addEventListener('click', function() { sendArenaNudge(0, 0, -15); });
+    }
+    if (btnArenaRotRight) {
+      btnArenaRotRight.addEventListener('click', function() { sendArenaNudge(0, 0, 15); });
+    }
+    if (btnArenaKeyboard) {
+      btnArenaKeyboard.addEventListener('click', function() {
+        arenaState.keyboardActive = !arenaState.keyboardActive;
+        syncArenaButtons();
+        setArenaStatus(
+          arenaState.keyboardActive
+            ? 'Kontrol Panah AKTIF: gunakan ↑↓←→ untuk geser & PgUp/PgDn untuk putar robot di Arena'
+            : ('Terhubung sebagai Pemain ' + arenaState.slot + ' (Room ' + arenaState.code + ')'),
+          'ok'
+        );
+      });
+    }
+
+    document.addEventListener('keydown', function(e) {
+      if (!isSimModalOpen || !arenaState.joined || !arenaState.keyboardActive) return;
+      var tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      var stepMm = e.shiftKey ? 35 : 15;
+      var rotDeg = e.shiftKey ? 5 : 15;
+      if (e.key === 'ArrowUp') { e.preventDefault(); sendArenaNudge(0, -stepMm, 0); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); sendArenaNudge(0, stepMm, 0); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); sendArenaNudge(-stepMm, 0, 0); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); sendArenaNudge(stepMm, 0, 0); }
+      else if (e.key === 'PageUp') { e.preventDefault(); sendArenaNudge(0, 0, rotDeg); }
+      else if (e.key === 'PageDown') { e.preventDefault(); sendArenaNudge(0, 0, -rotDeg); }
+    });
 
     function getPlayerDisplayName() {
       var u = (root.ArduiBlokAuth && typeof root.ArduiBlokAuth.getUser === 'function')

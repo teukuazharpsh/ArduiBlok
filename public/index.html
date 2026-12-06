@@ -558,6 +558,10 @@
           <span class="cloud-projects-count" id="cloudProjectsCount">Memuat...</span>
         </div>
 
+        <div style="margin-bottom:10px;">
+          <input type="text" id="cloudProjectSearchInput" class="cloud-name-input" placeholder="🔍 Cari nama proyek, mode, atau board..." style="width:100%;box-sizing:border-box;">
+        </div>
+
         <div class="cloud-projects-list" id="cloudProjectsList">
           <!-- Dirender via JavaScript -->
         </div>
@@ -2251,6 +2255,10 @@
             Jejak: <input type="color" id="simPlayerTrailColor" value="#0ea5e9">
           </label>
           <button type="button" class="btn btn-compile btn-sm hidden" id="btnSimArenaSend" title="Compile program aktif dan kirim ke Arena Operator">🚀 Compile &amp; Kirim ke Arena</button>
+          <button type="button" class="btn btn-secondary btn-sm hidden" id="btnSimArenaRetryCp" title="Kembalikan robot Anda ke Checkpoint terakhir di Arena tanpa perlu Operator">🚩 Retry CP</button>
+          <button type="button" class="btn btn-secondary btn-sm hidden" id="btnSimArenaRotLeft" title="Putar robot Anda di Arena (-15°)">↺ -15°</button>
+          <button type="button" class="btn btn-secondary btn-sm hidden" id="btnSimArenaRotRight" title="Putar robot Anda di Arena (+15°)">+15° ↻</button>
+          <button type="button" class="btn btn-secondary btn-sm hidden" id="btnSimArenaKeyboard" title="Aktifkan kontrol tombol Panah (↑↓←→) &amp; PgUp/PgDn untuk menggeser/memutar robot Anda di Arena">⌨️ Panah</button>
           <span class="sim-arena-status" id="simArenaStatus">Masukkan kode pertandingan dari Operator untuk bergabung</span>
         </div>
         <div class="sim-race-score hidden" id="simArenaLiveScore"></div>
@@ -3603,8 +3611,10 @@
       const cloudProjectsList = document.getElementById('cloudProjectsList');
       const cloudProjectsCount = document.getElementById('cloudProjectsCount');
       const cloudProjectsEmpty = document.getElementById('cloudProjectsEmpty');
+      const cloudSearchInput = document.getElementById('cloudProjectSearchInput');
 
       let currentCloudProjectId = null; // ID proyek yang saat ini aktif (untuk update)
+      let cachedCloudProjects = [];
 
       function getAuthHeaders() {
         const token = window.ArduiBlokAuth && window.ArduiBlokAuth.getToken();
@@ -3646,13 +3656,32 @@
           const data = await res.json();
 
           if (res.ok && data.success) {
-            renderCloudProjects(data.projects || []);
+            cachedCloudProjects = data.projects || [];
+            applyCloudSearchFilter();
           } else {
             if (cloudProjectsList) cloudProjectsList.innerHTML = '<div class="cloud-error">❌ Gagal memuat proyek: ' + (data.error || 'Unknown error') + '</div>';
           }
         } catch (err) {
           if (cloudProjectsList) cloudProjectsList.innerHTML = '<div class="cloud-error">❌ Gagal terhubung ke server: ' + err.message + '</div>';
         }
+      }
+
+      function applyCloudSearchFilter() {
+        const q = (cloudSearchInput ? cloudSearchInput.value : '').trim().toLowerCase();
+        if (!q) {
+          renderCloudProjects(cachedCloudProjects);
+          return;
+        }
+        const filtered = cachedCloudProjects.filter(function(p) {
+          return String(p.name || '').toLowerCase().includes(q) ||
+            String(p.mode || '').toLowerCase().includes(q) ||
+            String(p.board || '').toLowerCase().includes(q);
+        });
+        renderCloudProjects(filtered);
+      }
+
+      if (cloudSearchInput) {
+        cloudSearchInput.addEventListener('input', applyCloudSearchFilter);
       }
 
       function renderCloudProjects(projects) {

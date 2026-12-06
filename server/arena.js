@@ -270,6 +270,53 @@ router.post('/:code/telemetry', (req, res) => {
   res.json({ success: true });
 });
 
+// 7b. Pemain mengembalikan robotnya sendiri ke Checkpoint terakhir
+router.post('/:code/retry-cp', (req, res) => {
+  const code = String(req.params.code || '').trim().toUpperCase();
+  const room = rooms.get(code);
+  if (!room) return res.status(404).json({ success: false, error: 'Room tidak ditemukan.' });
+
+  const body = req.body || {};
+  const clientId = String(body.clientId || '').trim();
+  const slot = Number(body.slot);
+  if (slot !== 1 && slot !== 2) {
+    return res.status(400).json({ success: false, error: 'Slot pemain tidak valid.' });
+  }
+  const current = room.players[slot];
+  if (!current || (clientId && current.clientId !== clientId)) {
+    return res.status(403).json({ success: false, error: 'Sesi pemain tidak cocok dengan slot ini.' });
+  }
+
+  room.updatedAt = Date.now();
+  broadcastEvent(room, 'player_retry_cp', { slot });
+  res.json({ success: true });
+});
+
+// 7c. Pemain menggeser/memutar posisi robotnya sendiri di Arena (tombol/panah keyboard)
+router.post('/:code/nudge', (req, res) => {
+  const code = String(req.params.code || '').trim().toUpperCase();
+  const room = rooms.get(code);
+  if (!room) return res.status(404).json({ success: false, error: 'Room tidak ditemukan.' });
+
+  const body = req.body || {};
+  const clientId = String(body.clientId || '').trim();
+  const slot = Number(body.slot);
+  if (slot !== 1 && slot !== 2) {
+    return res.status(400).json({ success: false, error: 'Slot pemain tidak valid.' });
+  }
+  const current = room.players[slot];
+  if (!current || (clientId && current.clientId !== clientId)) {
+    return res.status(403).json({ success: false, error: 'Sesi pemain tidak cocok dengan slot ini.' });
+  }
+
+  const dxMm = Math.max(-100, Math.min(100, Number(body.dxMm) || 0));
+  const dyMm = Math.max(-100, Math.min(100, Number(body.dyMm) || 0));
+  const deltaDeg = Math.max(-90, Math.min(90, Number(body.deltaDeg) || 0));
+  room.updatedAt = Date.now();
+  broadcastEvent(room, 'player_nudge', { slot, dxMm, dyMm, deltaDeg });
+  res.json({ success: true });
+});
+
 // 8. Ambil state room (Operator mendapat data lengkap pemain termasuk hex)
 router.get('/:code', (req, res) => {
   const code = String(req.params.code || '').trim().toUpperCase();
