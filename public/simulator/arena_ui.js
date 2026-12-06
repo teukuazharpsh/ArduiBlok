@@ -1295,10 +1295,11 @@
 
       ctx.fillStyle = 'rgba(239, 68, 68, 0.88)';
       ctx.beginPath();
-      ctx.roundRect(halfW + 12, 12, 130, 26, 6);
+      ctx.roundRect(vw - 142, 12, 130, 26, 6);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.fillText('📷 PEMAIN 2', halfW + 22, 25);
+      ctx.textAlign = 'center';
+      ctx.fillText('📷 PEMAIN 2', vw - 77, 25);
 
       // Lencana VS di tengah layar
       var vsX = halfW;
