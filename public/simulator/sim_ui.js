@@ -1842,6 +1842,7 @@
     }
 
     // Mode Penanda Start vs Finish & Kalibrasi Skala Track
+    var btnModePan = document.getElementById('btnSimModePan');
     var btnModeStart = document.getElementById('btnSimModeStart');
     var btnModeFinish = document.getElementById('btnSimModeFinish');
     var btnModeCheckpoint = document.getElementById('btnSimModeCheckpoint');
@@ -1853,6 +1854,7 @@
     var btnApplyScale = document.getElementById('btnSimApplyScale');
     var btnCancelScale = document.getElementById('btnSimCancelScale');
 
+    var btnFsModePan = document.getElementById('btnSimFsModePan');
     var btnFsModeStart = document.getElementById('btnSimFsModeStart');
     var btnFsModeFinish = document.getElementById('btnSimFsModeFinish');
     var btnFsModeCheckpoint = document.getElementById('btnSimFsModeCheckpoint');
@@ -1876,6 +1878,7 @@
     function setPlacementMode(mode) {
       placementMode = mode || 'start';
       var isCalib = (placementMode === 'calibrate_a' || placementMode === 'calibrate_b');
+      if (btnModePan) btnModePan.classList.toggle('active', placementMode === 'pan');
       if (btnModeStart) btnModeStart.classList.toggle('active', placementMode === 'start');
       if (btnModeFinish) btnModeFinish.classList.toggle('active', placementMode === 'finish');
       if (btnModeCheckpoint) btnModeCheckpoint.classList.toggle('active', placementMode === 'checkpoint');
@@ -1884,6 +1887,7 @@
       if (btnCalibrateScale) btnCalibrateScale.classList.toggle('active', isCalib);
       if (elScaleBar) elScaleBar.classList.toggle('hidden', !isCalib);
 
+      if (btnFsModePan) btnFsModePan.classList.toggle('active', placementMode === 'pan');
       if (btnFsModeStart) btnFsModeStart.classList.toggle('active', placementMode === 'start');
       if (btnFsModeFinish) btnFsModeFinish.classList.toggle('active', placementMode === 'finish');
       if (btnFsModeCheckpoint) btnFsModeCheckpoint.classList.toggle('active', placementMode === 'checkpoint');
@@ -1891,6 +1895,9 @@
       if (btnFsModeDropZone) btnFsModeDropZone.classList.toggle('active', placementMode === 'dropzone');
       if (btnFsScale) btnFsScale.classList.toggle('active', isCalib);
       if (elFsScaleBar) elFsScaleBar.classList.toggle('hidden', !isCalib);
+
+      var tc = document.getElementById('simTrackCanvas');
+      if (tc) tc.style.cursor = (placementMode === 'pan') ? 'grab' : '';
     }
 
     function startCalibrationFlow() {
@@ -2022,6 +2029,7 @@
     if (btnRetryCheckpoint) btnRetryCheckpoint.addEventListener('click', retryAtCheckpoint);
     if (btnFsRetryCp) btnFsRetryCp.addEventListener('click', retryAtCheckpoint);
 
+    if (btnModePan) btnModePan.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('pan'); });
     if (btnModeStart) btnModeStart.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('start'); });
     if (btnModeFinish) btnModeFinish.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('finish'); });
     if (btnModeCheckpoint) {
@@ -2052,6 +2060,7 @@
     if (btnCalibrateScale) btnCalibrateScale.addEventListener('click', startCalibrationFlow);
     if (btnCancelScale) btnCancelScale.addEventListener('click', cancelCalibrationFlow);
     if (btnApplyScale) btnApplyScale.addEventListener('click', function() { applyCalibrationScale(false); });
+    if (btnFsModePan) btnFsModePan.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('pan'); });
     if (btnFsModeStart) btnFsModeStart.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('start'); });
     if (btnFsModeFinish) btnFsModeFinish.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('finish'); });
     if (btnFsModeBox) btnFsModeBox.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('box'); });
@@ -2260,6 +2269,12 @@
         return dist <= 150;
       };
 
+      var isPanningCanvas = false;
+      var panStartX = 0;
+      var panStartY = 0;
+      var panScrollLeft = 0;
+      var panScrollTop = 0;
+
       // Mouse drag (desktop)
       trackCanvas.addEventListener('mousedown', function(e) {
         if (simEngine && simEngine.running) return;
@@ -2275,6 +2290,18 @@
           return;
         }
 
+        if (placementMode === 'pan') {
+          robotKeyboardSelected = nearRobot;
+          isPanningCanvas = true;
+          panStartX = e.clientX;
+          panStartY = e.clientY;
+          var wrap = trackCanvas.parentElement;
+          panScrollLeft = wrap ? wrap.scrollLeft : 0;
+          panScrollTop = wrap ? wrap.scrollTop : 0;
+          trackCanvas.style.cursor = 'grabbing';
+          return;
+        }
+
         if (handleCalibrationTap(e.clientX, e.clientY)) return;
         robotKeyboardSelected = (placementMode === 'start' || nearRobot);
         pushSimHistorySnapshot();
@@ -2283,10 +2310,22 @@
         moveRobotToPointer(e.clientX, e.clientY);
       });
       window.addEventListener('mousemove', function(e) {
+        if (isPanningCanvas) {
+          var wrap = trackCanvas.parentElement;
+          if (wrap) {
+            wrap.scrollLeft = panScrollLeft - (e.clientX - panStartX);
+            wrap.scrollTop = panScrollTop - (e.clientY - panStartY);
+          }
+          return;
+        }
         if (!isDraggingRobot) return;
         moveRobotToPointer(e.clientX, e.clientY);
       });
       window.addEventListener('mouseup', function() {
+        if (isPanningCanvas) {
+          isPanningCanvas = false;
+          trackCanvas.style.cursor = (placementMode === 'pan') ? 'grab' : '';
+        }
         isDraggingRobot = false;
       });
 
@@ -2295,6 +2334,7 @@
         if (simEngine && simEngine.running) return;
         var isFsNormalT = (typeof document !== 'undefined' && document.fullscreenElement === canvasWrapEl && !fsLayoutActive);
         if (isFsNormalT) return;
+        if (placementMode === 'pan') return;
         if (!e.touches || e.touches.length !== 1) return;
         var t = e.touches[0];
         if (handleCalibrationTap(t.clientX, t.clientY)) {
