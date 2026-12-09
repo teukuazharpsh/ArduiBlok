@@ -23,7 +23,7 @@
      */
     fetchInstalledLibraries: async function() {
       try {
-        var res = await fetch('/api/libraries/installed');
+        var res = await fetch('/api/libraries/installed', { cache: 'no-store' });
         var data = await res.json();
         if (data && data.success && Array.isArray(data.installed)) {
           installedCache = new Set(data.installed);
@@ -185,6 +185,7 @@
       if (loadingState) loadingState.classList.remove('hidden');
       if (countInfo) countInfo.textContent = 'Mencari di katalog resmi library...';
 
+      await this.fetchInstalledLibraries();
       var libraries = await this.searchLibraries(currentSearchQuery, currentCategory);
 
       // Sembunyikan loading state setelah data diterima

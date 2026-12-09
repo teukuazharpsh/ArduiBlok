@@ -201,6 +201,18 @@ const POPULAR_LIBRARIES = [
 ];
 
 // Helper: Ambil daftar folder library yang sudah terpasang
+function isValidLibraryFolder(folderPath) {
+  try {
+    if (!fs.existsSync(folderPath)) return false;
+    if (fs.existsSync(path.join(folderPath, 'library.properties'))) return true;
+    if (fs.existsSync(path.join(folderPath, 'src'))) return true;
+    const entries = fs.readdirSync(folderPath);
+    return entries.some((name) => /\.(h|hpp|cpp|c)$/i.test(name));
+  } catch (e) {
+    return false;
+  }
+}
+
 function getInstalledLibraries() {
   const installed = new Set(['Servo', 'Wire', 'SPI', 'SoftwareSerial', 'EEPROM', 'HID']);
   
@@ -218,7 +230,7 @@ function getInstalledLibraries() {
       try {
         const dirs = fs.readdirSync(dirPath, { withFileTypes: true });
         dirs.forEach(d => {
-          if (d.isDirectory()) {
+          if (d.isDirectory() && !d.name.startsWith('.') && isValidLibraryFolder(path.join(dirPath, d.name))) {
             installed.add(d.name);
             installed.add(d.name.replace(/_/g, ' '));
             installed.add(d.name.replace(/-/g, ' '));
@@ -379,6 +391,7 @@ app.get('/api/libraries/search', (req, res) => {
 
 // ── GET /api/libraries/installed ───────────────────────────
 app.get('/api/libraries/installed', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   const installed = getInstalledLibraries();
   res.json({
     success: true,
