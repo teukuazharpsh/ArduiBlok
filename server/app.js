@@ -749,6 +749,7 @@ async function runCompileJob(code, fqbn, lockToken) {
       rErr.log = (rData && rData.log) || rErr.message;
       throw rErr;
     }
+    rData.compiledBy = 'remote';
     return rData;
   }
 
@@ -880,7 +881,8 @@ async function runCompileJob(code, fqbn, lockToken) {
           binaryType: compileResult.binType,
           binaryFilename: compileResult.binFilename,
           log: compileResult.log,
-          fqbn: targetFqbn
+          fqbn: targetFqbn,
+          compiledBy: 'local'
         };
       } finally {
         try {

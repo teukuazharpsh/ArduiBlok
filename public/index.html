@@ -5129,11 +5129,18 @@
             ? 'Upload program langsung ke board ESP8266 via Port USB/COM (Web Serial)'
             : 'Upload program langsung ke board mikrokontroler via Port USB/COM (STK500)';
 
+          var compilerBadgeHtml = (result && result.compiledBy === 'remote')
+            ? '<span class="badge" style="background:rgba(14,165,233,0.18); color:#0284c7; border-color:transparent;">⚡ Compiler: VPS Remote</span>'
+            : '<span class="badge" style="background:rgba(100,116,139,0.18); color:#475569; border-color:transparent;">🖥️ Compiler: Lokal STB</span>';
+
           outputContent.innerHTML =
             '<div class="output-message success">' +
               '<div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">' +
                 '<strong>Kompilasi Berhasil</strong>' +
-                '<span class="badge" style="background:rgba(21,128,61,0.15); color:#15803d; border-color:transparent;">Waktu: ' + duration + '</span>' +
+                '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+                  compilerBadgeHtml +
+                  '<span class="badge" style="background:rgba(21,128,61,0.15); color:#15803d; border-color:transparent;">Waktu: ' + duration + '</span>' +
+                '</div>' +
               '</div>' +
               '<p style="margin-top:6px; color:#166534;">File biner ' + binExt + ' siap di-upload ke mikrokontroler target.</p>' +
               '<div style="margin-top:10px; font-size:12px; color:var(--text-secondary); line-height: 1.6;">' +
