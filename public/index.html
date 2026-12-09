@@ -560,8 +560,13 @@
           <span class="cloud-projects-count" id="cloudProjectsCount">Memuat...</span>
         </div>
 
-        <div style="margin-bottom:10px;">
-          <input type="text" id="cloudProjectSearchInput" class="cloud-name-input" placeholder="🔍 Cari nama proyek, mode, atau board..." style="width:100%;box-sizing:border-box;">
+        <div class="examples-search-wrapper" style="margin-bottom: 12px;">
+          <svg class="svg-icon examples-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="text" id="cloudProjectSearchInput" class="examples-search-input" placeholder="Cari nama proyek, mode, atau board...">
+          <button id="btnClearCloudProjectSearch" class="btn-clear-search hidden" title="Hapus Pencarian">&times;</button>
         </div>
 
         <div class="cloud-projects-list" id="cloudProjectsList">
@@ -3791,6 +3796,7 @@
       const cloudProjectsCount = document.getElementById('cloudProjectsCount');
       const cloudProjectsEmpty = document.getElementById('cloudProjectsEmpty');
       const cloudSearchInput = document.getElementById('cloudProjectSearchInput');
+      const btnClearCloudSearch = document.getElementById('btnClearCloudProjectSearch');
 
       let currentCloudProjectId = null; // ID proyek yang saat ini aktif (untuk update)
       let cachedCloudProjects = [];
@@ -3846,7 +3852,11 @@
       }
 
       function applyCloudSearchFilter() {
-        const q = (cloudSearchInput ? cloudSearchInput.value : '').trim().toLowerCase();
+        const rawVal = cloudSearchInput ? cloudSearchInput.value : '';
+        if (btnClearCloudSearch) {
+          btnClearCloudSearch.classList.toggle('hidden', !rawVal);
+        }
+        const q = rawVal.trim().toLowerCase();
         if (!q) {
           renderCloudProjects(cachedCloudProjects);
           return;
@@ -3861,6 +3871,15 @@
 
       if (cloudSearchInput) {
         cloudSearchInput.addEventListener('input', applyCloudSearchFilter);
+      }
+      if (btnClearCloudSearch) {
+        btnClearCloudSearch.addEventListener('click', function() {
+          if (cloudSearchInput) {
+            cloudSearchInput.value = '';
+            applyCloudSearchFilter();
+            cloudSearchInput.focus();
+          }
+        });
       }
 
       function renderCloudProjects(projects) {
