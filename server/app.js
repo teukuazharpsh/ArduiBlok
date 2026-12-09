@@ -834,17 +834,18 @@ async function runCompileJob(code, fqbn, lockToken) {
 
     if (rRes) {
       const ctype = rRes.headers.get('content-type') || '';
-      if (!ctype.includes('application/json')) {
-        throw new Error(`Remote compile worker mengembalikan HTTP ${rRes.status} (bukan JSON).`);
+      if (!ctype.includes('application/json') || rRes.status >= 500) {
+        console.warn(`[compile] Remote worker bermasalah (HTTP ${rRes.status}). Beralih ke compiler lokal STB...`);
+      } else {
+        const rData = await rRes.json();
+        if (!rRes.ok || !rData.success) {
+          const rErr = new Error((rData && rData.error) || 'Remote compile gagal.');
+          rErr.log = (rData && rData.log) || rErr.message;
+          throw rErr;
+        }
+        rData.compiledBy = 'remote';
+        return rData;
       }
-      const rData = await rRes.json();
-      if (!rRes.ok || !rData.success) {
-        const rErr = new Error((rData && rData.error) || 'Remote compile gagal.');
-        rErr.log = (rData && rData.log) || rErr.message;
-        throw rErr;
-      }
-      rData.compiledBy = 'remote';
-      return rData;
     }
   }
 
