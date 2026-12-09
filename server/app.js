@@ -661,11 +661,15 @@ app.post('/compile', async (req, res) => {
 
       console.log(`[compile] Sketch created: ${sketchFile} | Target FQBN: ${targetFqbn}`);
 
+      const buildCacheDir = path.join(TEMP_DIR, 'build_cache', targetFqbn.replace(/[^a-zA-Z0-9_-]/g, '_'));
+      fs.mkdirSync(buildCacheDir, { recursive: true });
+
       const isProduction = process.env.NODE_ENV === 'production' || process.platform === 'linux';
       const compileArgs = [
         'compile',
         '--fqbn', targetFqbn,
         '--output-dir', outputDir,
+        '--build-cache-path', buildCacheDir,
         '--jobs', isProduction ? '1' : '2'
       ];
 
@@ -674,10 +678,10 @@ app.post('/compile', async (req, res) => {
       }
       compileArgs.push(sketchDir);
 
-      const executeCompileOnce = () => new Promise((resolve, reject) => {
+      const executeCompileOnce = (argsOverride) => new Promise((resolve, reject) => {
         execFile(
           'arduino-cli',
-          compileArgs,
+          argsOverride || compileArgs,
           {
             timeout: 180000,
             maxBuffer: 2 * 1024 * 1024
@@ -745,9 +749,15 @@ app.post('/compile', async (req, res) => {
       try {
         compileResult = await executeCompileOnce();
       } catch (firstErr) {
-        if (isCorruptedCoreArchiveError(firstErr.log || firstErr.message)) {
+        const errLogStr = String(firstErr.log || firstErr.message || '');
+        if (errLogStr.includes('--build-cache-path')) {
+          const fallbackArgs = compileArgs.filter((a, i) => a !== '--build-cache-path' && compileArgs[i - 1] !== '--build-cache-path');
+          compileResult = await executeCompileOnce(fallbackArgs);
+        } else if (isCorruptedCoreArchiveError(errLogStr)) {
           console.warn('[compile] Terdeteksi cache core.a rusak. Membersihkan cache arduino-cli dan mengulang kompilasi 1x...');
           cleanArduinoCoreCache();
+          try { fs.rmSync(buildCacheDir, { recursive: true, force: true }); } catch (e) {}
+          fs.mkdirSync(buildCacheDir, { recursive: true });
           compileResult = await executeCompileOnce();
         } else {
           throw firstErr;

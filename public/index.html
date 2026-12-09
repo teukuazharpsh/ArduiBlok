@@ -4990,6 +4990,13 @@
 
         clearInterval(timerInterval);
         const duration = ((Date.now() - startTime) / 1000).toFixed(2) + ' detik';
+        var ctype = response.headers.get('content-type') || '';
+        if (ctype.indexOf('application/json') === -1) {
+          throw new Error(
+            'Server/proxy mengembalikan HTTP ' + response.status + ' (bukan JSON). ' +
+            'Untuk ESP8266 di STB, biasanya terjadi karena timeout proxy (504/524) atau kehabisan RAM (502) saat kompilasi awal.'
+          );
+        }
         var result = await response.json();
 
         if (result.success) {
