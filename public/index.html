@@ -5006,6 +5006,16 @@
           result = await response.json();
         } else {
           var jobData = await asyncRes.json();
+          if (asyncRes.status === 423 || jobData.busy) {
+            clearInterval(timerInterval);
+            outputContent.innerHTML =
+              '<div class="output-message error" style="border-color:rgba(245,158,11,0.5);background:rgba(245,158,11,0.12);color:#fbbf24;">' +
+                '<strong>⏳ Server Sedang Mengkompilasi Program User Lain</strong><br><br>' +
+                escapeHtml(jobData.error || 'Harap tunggu pengguna lain selesai compile lalu coba lagi.') +
+              '</div>';
+            outputIndicator.className = 'tab-indicator error';
+            return;
+          }
           if (!jobData.success || !jobData.jobId) {
             throw new Error(jobData.error || 'Gagal memulai antrean kompilasi.');
           }

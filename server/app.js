@@ -11,6 +11,7 @@ const cors = require('cors');
 const { v4: uuidv4 } = require('uuid');
 const { execFile, execSync } = require('child_process');
 const https = require('https');
+const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const { router: authRouter } = require('./auth');
@@ -618,6 +619,28 @@ function cleanArduinoCoreCache() {
   });
 }
 
+// ── Deteksi Spek Server & Strict Compile Lock (untuk STB/Armbian RAM kecil) ──
+function isLowSpecCompileHost() {
+  const envFlag = String(process.env.STRICT_COMPILE_LOCK || '').trim().toLowerCase();
+  if (envFlag === 'true' || envFlag === '1') return true;
+  if (envFlag === 'false' || envFlag === '0') return false;
+  return process.platform === 'linux' && (/^arm/i.test(os.arch()) || os.totalmem() <= 3.5 * 1024 * 1024 * 1024);
+}
+
+let activeCompileInfo = null;
+
+function getCompileBusyPayload() {
+  if (!isLowSpecCompileHost() || !activeCompileInfo) return null;
+  const elapsedSec = Math.max(1, Math.round((Date.now() - activeCompileInfo.startedAt) / 1000));
+  return {
+    success: false,
+    busy: true,
+    activeFqbn: activeCompileInfo.fqbn,
+    elapsedSec,
+    error: `Server sedang mengkompilasi program pengguna lain (${activeCompileInfo.fqbn}, sudah berjalan ${elapsedSec} detik). Mohon tunggu hingga selesai lalu klik Compile lagi.`
+  };
+}
+
 // ── Helper Kompilasi (dipakai oleh /compile dan /compile/async) ──
 const compileJobs = new Map();
 setInterval(() => {
@@ -652,6 +675,7 @@ async function runCompileJob(code, fqbn) {
   const outputDir = path.join(TEMP_DIR, sketchId + '_build');
 
   return runInCompileQueue(async () => {
+      activeCompileInfo = { fqbn: targetFqbn, startedAt: Date.now() };
       try {
         fs.mkdirSync(sketchDir, { recursive: true });
         fs.mkdirSync(outputDir, { recursive: true });
@@ -777,6 +801,7 @@ async function runCompileJob(code, fqbn) {
           fqbn: targetFqbn
         };
       } finally {
+        activeCompileInfo = null;
         try {
           if (fs.existsSync(sketchDir)) {
             fs.rmSync(sketchDir, { recursive: true, force: true });
@@ -802,9 +827,19 @@ app.post('/compile/async', (req, res) => {
     });
   }
 
+  const busyPayload = getCompileBusyPayload();
+  if (busyPayload) {
+    return res.status(423).json(busyPayload);
+  }
+
   const jobId = uuidv4();
   const job = { status: 'running', createdAt: Date.now(), result: null, error: null, log: null };
   compileJobs.set(jobId, job);
+
+  // Set lock segera agar klik beruntun sebelum antrean mulai juga langsung ditolak
+  if (isLowSpecCompileHost() && !activeCompileInfo) {
+    activeCompileInfo = { fqbn: String(fqbn || 'arduino:avr:uno'), startedAt: Date.now() };
+  }
 
   runCompileJob(code, fqbn)
     .then((payload) => {
@@ -845,6 +880,11 @@ app.post('/compile', async (req, res) => {
     });
   }
 
+  const busyPayload = getCompileBusyPayload();
+  if (busyPayload) {
+    return res.status(423).json(busyPayload);
+  }
+
   try {
     const responsePayload = await runCompileJob(code, fqbn);
     res.json(responsePayload);
@@ -859,10 +899,13 @@ app.post('/compile', async (req, res) => {
 
 // ── Start HTTP Server ──────────────────────────────────────
 app.listen(PORT, '0.0.0.0', () => {
+  const totalRamGb = (os.totalmem() / (1024 * 1024 * 1024)).toFixed(2);
   console.log('');
   console.log('  ╔══════════════════════════════════════════╗');
   console.log('  ║   🤖 ArduiBlok Server is running!       ║');
   console.log(`  ║   📡 HTTP:  http://localhost:${PORT}        ║`);
+  console.log(`  ║   🖥️  Host:  ${os.platform()}/${os.arch()} (${totalRamGb} GB RAM)   ║`);
+  console.log(`  ║   🔒 Compile Lock: ${isLowSpecCompileHost() ? 'AKTIF (1 user/waktu)' : 'Nonaktif (Antrean)'}     ║`);
   console.log('  ╚══════════════════════════════════════════╝');
   gdriveBackup.startScheduler();
 });
