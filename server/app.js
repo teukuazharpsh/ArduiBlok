@@ -624,6 +624,7 @@ function isLowSpecCompileHost() {
   const envFlag = String(process.env.STRICT_COMPILE_LOCK || '').trim().toLowerCase();
   if (envFlag === 'true' || envFlag === '1') return true;
   if (envFlag === 'false' || envFlag === '0') return false;
+  if (String(process.env.REMOTE_COMPILE_URL || '').trim()) return false;
   return process.platform === 'linux' && (/^arm/i.test(os.arch()) || os.totalmem() <= 3.5 * 1024 * 1024 * 1024);
 }
 
@@ -724,6 +725,32 @@ async function runCompileJob(code, fqbn, lockToken) {
   const targetFqbn = (typeof fqbn === 'string' && allowedFqbns.includes(fqbn.trim()))
     ? fqbn.trim()
     : 'arduino:avr:uno';
+
+  const remoteBase = String(process.env.REMOTE_COMPILE_URL || '').trim().replace(/\/+$/, '');
+  if (remoteBase) {
+    console.log(`[compile] Meneruskan kompilasi (${targetFqbn}) ke remote worker: ${remoteBase}`);
+    const headers = { 'Content-Type': 'application/json' };
+    const remoteKey = String(process.env.REMOTE_COMPILE_KEY || '').trim();
+    if (remoteKey) headers['x-compile-key'] = remoteKey;
+
+    const rRes = await fetch(remoteBase + '/compile', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ code, fqbn: targetFqbn }),
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(320000) : undefined
+    });
+    const ctype = rRes.headers.get('content-type') || '';
+    if (!ctype.includes('application/json')) {
+      throw new Error(`Remote compile worker mengembalikan HTTP ${rRes.status} (bukan JSON).`);
+    }
+    const rData = await rRes.json();
+    if (!rRes.ok || !rData.success) {
+      const rErr = new Error((rData && rData.error) || 'Remote compile gagal.');
+      rErr.log = (rData && rData.log) || rErr.message;
+      throw rErr;
+    }
+    return rData;
+  }
 
   const sketchId = 'sketch_' + uuidv4().replace(/-/g, '').substring(0, 12);
   const sketchDir = path.join(TEMP_DIR, sketchId);
