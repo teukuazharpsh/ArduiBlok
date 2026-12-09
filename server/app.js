@@ -629,9 +629,27 @@ function isLowSpecCompileHost() {
 
 let activeCompileInfo = null;
 
+function acquireCompileLock(fqbn, token) {
+  if (!isLowSpecCompileHost()) return;
+  activeCompileInfo = { token: token || uuidv4(), fqbn: String(fqbn || 'arduino:avr:uno'), startedAt: Date.now() };
+}
+
+function releaseCompileLock(token) {
+  if (!activeCompileInfo) return;
+  if (!token || activeCompileInfo.token === token) {
+    activeCompileInfo = null;
+  }
+}
+
 function getCompileBusyPayload() {
   if (!isLowSpecCompileHost() || !activeCompileInfo) return null;
-  const elapsedSec = Math.max(1, Math.round((Date.now() - activeCompileInfo.startedAt) / 1000));
+  const elapsedMs = Date.now() - activeCompileInfo.startedAt;
+  // Auto-expire jika lock menggantung melebihi timeout compiler (320 detik)
+  if (elapsedMs > 320000) {
+    activeCompileInfo = null;
+    return null;
+  }
+  const elapsedSec = Math.max(1, Math.round(elapsedMs / 1000));
   return {
     success: false,
     busy: true,
@@ -650,8 +668,11 @@ setInterval(() => {
   }
 }, 5 * 60 * 1000).unref();
 
-async function runCompileJob(code, fqbn) {
-  // Whitelist FQBN yang didukung
+async function runCompileJob(code, fqbn, lockToken) {
+  const token = lockToken || uuidv4();
+  acquireCompileLock(fqbn, token);
+  try {
+    // Whitelist FQBN yang didukung
   const allowedFqbns = [
     'arduino:avr:uno',
     'arduino:avr:nano:cpu=atmega328old',
@@ -674,8 +695,7 @@ async function runCompileJob(code, fqbn) {
   const sketchFile = path.join(sketchDir, sketchId + '.ino');
   const outputDir = path.join(TEMP_DIR, sketchId + '_build');
 
-  return runInCompileQueue(async () => {
-      activeCompileInfo = { fqbn: targetFqbn, startedAt: Date.now() };
+  return await runInCompileQueue(async () => {
       try {
         fs.mkdirSync(sketchDir, { recursive: true });
         fs.mkdirSync(outputDir, { recursive: true });
@@ -801,7 +821,6 @@ async function runCompileJob(code, fqbn) {
           fqbn: targetFqbn
         };
       } finally {
-        activeCompileInfo = null;
         try {
           if (fs.existsSync(sketchDir)) {
             fs.rmSync(sketchDir, { recursive: true, force: true });
@@ -815,6 +834,9 @@ async function runCompileJob(code, fqbn) {
         }
       }
   });
+  } finally {
+    releaseCompileLock(token);
+  }
 }
 
 // ── POST /compile/async & GET /compile/status/:jobId (anti timeout Cloudflare 524) ──
@@ -836,12 +858,9 @@ app.post('/compile/async', (req, res) => {
   const job = { status: 'running', createdAt: Date.now(), result: null, error: null, log: null };
   compileJobs.set(jobId, job);
 
-  // Set lock segera agar klik beruntun sebelum antrean mulai juga langsung ditolak
-  if (isLowSpecCompileHost() && !activeCompileInfo) {
-    activeCompileInfo = { fqbn: String(fqbn || 'arduino:avr:uno'), startedAt: Date.now() };
-  }
+  acquireCompileLock(fqbn, jobId);
 
-  runCompileJob(code, fqbn)
+  runCompileJob(code, fqbn, jobId)
     .then((payload) => {
       job.status = 'done';
       job.result = payload;
@@ -850,6 +869,9 @@ app.post('/compile/async', (req, res) => {
       job.status = 'error';
       job.error = err.message || 'Terjadi error saat compile.';
       job.log = err.log || err.message || 'Terjadi error saat compile.';
+    })
+    .finally(() => {
+      releaseCompileLock(jobId);
     });
 
   res.json({ success: true, jobId });
