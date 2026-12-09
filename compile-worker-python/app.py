@@ -29,6 +29,7 @@ ARDUINO_CLI = os.path.join(BIN_DIR, "arduino-cli")
 DATA_DIR = os.path.join(BASE_DIR, "arduino-data")
 DOWNLOADS_DIR = os.path.join(BASE_DIR, "arduino-downloads")
 USER_DIR = os.path.join(BASE_DIR, "arduino-user")
+LIBS_DIR = os.path.join(BASE_DIR, "libraries")
 CACHE_ROOT = os.path.join(BASE_DIR, "build_cache")
 TMP_ROOT = os.path.join(BASE_DIR, "tmp_sketches")
 
@@ -36,7 +37,7 @@ PORT = int(os.environ.get("PORT") or os.environ.get("SERVER_PORT") or "3001")
 COMPILE_KEY = os.environ.get("REMOTE_COMPILE_KEY", "").strip()
 COMPILE_JOBS = os.environ.get("COMPILE_JOBS", "2").strip() or "2"
 
-for d in (BIN_DIR, DATA_DIR, DOWNLOADS_DIR, USER_DIR, CACHE_ROOT, TMP_ROOT):
+for d in (BIN_DIR, DATA_DIR, DOWNLOADS_DIR, USER_DIR, LIBS_DIR, CACHE_ROOT, TMP_ROOT):
     os.makedirs(d, exist_ok=True)
 
 ARDUINO_ENV = os.environ.copy()
@@ -131,10 +132,50 @@ class CompileHandler(BaseHTTPRequestHandler):
                 "error": setup_error,
                 "arch": platform.machine()
             })
+        elif self.path == "/libraries/list":
+            if COMPILE_KEY and (self.headers.get("x-compile-key") or "").strip() != COMPILE_KEY:
+                return self._send_json(401, {"success": False, "error": "Unauthorized compile key"})
+            libs = sorted([
+                name for name in os.listdir(LIBS_DIR)
+                if os.path.isdir(os.path.join(LIBS_DIR, name))
+            ])
+            self._send_json(200, {"success": True, "libraries": libs})
         else:
             self._send_json(404, {"success": False, "error": "Not found"})
 
     def do_POST(self):
+        if self.path == "/libraries/sync":
+            if COMPILE_KEY and (self.headers.get("x-compile-key") or "").strip() != COMPILE_KEY:
+                return self._send_json(401, {"success": False, "error": "Unauthorized compile key"})
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+                lib_name = os.path.basename(str(data.get("name") or "").strip())
+                tar_b64 = data.get("tarBase64", "")
+                if not lib_name or not tar_b64:
+                    return self._send_json(400, {"success": False, "error": "name dan tarBase64 wajib diisi"})
+                target_dir = os.path.join(LIBS_DIR, lib_name)
+                if os.path.exists(target_dir):
+                    shutil.rmtree(target_dir, ignore_errors=True)
+                os.makedirs(target_dir, exist_ok=True)
+                tgz_path = os.path.join(TMP_ROOT, f"sync_{uuid.uuid4().hex[:8]}.tar.gz")
+                try:
+                    with open(tgz_path, "wb") as tf:
+                        tf.write(base64.b64decode(tar_b64))
+                    with tarfile.open(tgz_path, "r:gz") as tar:
+                        for member in tar.getmembers():
+                            dest = os.path.abspath(os.path.join(target_dir, member.name))
+                            if not dest.startswith(os.path.abspath(target_dir)):
+                                continue
+                            tar.extract(member, target_dir)
+                finally:
+                    if os.path.exists(tgz_path):
+                        os.remove(tgz_path)
+                print(f"[worker] Library tersinkronisasi: {lib_name}")
+                return self._send_json(200, {"success": True, "name": lib_name})
+            except Exception as exc:
+                return self._send_json(500, {"success": False, "error": str(exc)})
+
         if self.path != "/compile":
             return self._send_json(404, {"success": False, "error": "Not found"})
 
@@ -175,6 +216,7 @@ class CompileHandler(BaseHTTPRequestHandler):
                 "--fqbn", fqbn,
                 "--output-dir", odir,
                 "--build-cache-path", cdir,
+                "--libraries", LIBS_DIR,
                 "--jobs", COMPILE_JOBS,
                 sdir,
             ]

@@ -619,6 +619,74 @@ function cleanArduinoCoreCache() {
   });
 }
 
+function getLocalLibraryFolderMap() {
+  const map = new Map();
+  const possiblePaths = [
+    LIBRARIES_DIR,
+    path.join(process.env.USERPROFILE || '', 'Documents', 'Arduino', 'libraries'),
+    path.join(process.env.USERPROFILE || '', 'OneDrive', 'Documents', 'Arduino', 'libraries'),
+    path.join(process.env.HOME || '', 'Arduino', 'libraries'),
+    path.join(process.env.HOME || '', 'sketchbook', 'libraries'),
+    '/root/Arduino/libraries'
+  ];
+  possiblePaths.forEach((dirPath) => {
+    if (!dirPath || !fs.existsSync(dirPath)) return;
+    try {
+      const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+      entries.forEach((d) => {
+        if (d.isDirectory() && !d.name.startsWith('.')) {
+          if (!map.has(d.name)) {
+            map.set(d.name, path.join(dirPath, d.name));
+          }
+        }
+      });
+    } catch (e) {}
+  });
+  return map;
+}
+
+async function syncMissingLibrariesToRemote(remoteBase, remoteKey) {
+  if (!remoteBase) return;
+  const headers = { 'Content-Type': 'application/json' };
+  if (remoteKey) headers['x-compile-key'] = remoteKey;
+
+  const listRes = await fetch(remoteBase + '/libraries/list', {
+    headers: remoteKey ? { 'x-compile-key': remoteKey } : {},
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined
+  });
+  if (!listRes.ok) return;
+  const listData = await listRes.json();
+  const remoteSet = new Set((listData && Array.isArray(listData.libraries)) ? listData.libraries : []);
+
+  const localMap = getLocalLibraryFolderMap();
+  for (const [libName, libPath] of localMap.entries()) {
+    if (remoteSet.has(libName)) continue;
+    const tmpTgz = path.join(TEMP_DIR, 'libsync_' + uuidv4().replace(/-/g, '').slice(0, 10) + '.tar.gz');
+    try {
+      await new Promise((resolve, reject) => {
+        execFile('tar', ['-czf', tmpTgz, '-C', libPath, '.'], { timeout: 30000 }, (err) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
+      const tarBase64 = fs.readFileSync(tmpTgz).toString('base64');
+      const syncRes = await fetch(remoteBase + '/libraries/sync', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ name: libName, tarBase64 }),
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(60000) : undefined
+      });
+      if (syncRes.ok) {
+        console.log(`[library-sync] Berhasil sinkronisasi "${libName}" ke remote VPS.`);
+      }
+    } catch (syncErr) {
+      console.warn(`[library-sync] Gagal sinkronisasi "${libName}": ${syncErr.message}`);
+    } finally {
+      try { if (fs.existsSync(tmpTgz)) fs.unlinkSync(tmpTgz); } catch (e) {}
+    }
+  }
+}
+
 // ── Deteksi Spek Server & Strict Compile Lock (untuk STB/Armbian RAM kecil) ──
 function isLowSpecCompileHost() {
   const envFlag = String(process.env.STRICT_COMPILE_LOCK || '').trim().toLowerCase();
@@ -738,6 +806,7 @@ async function runCompileJob(code, fqbn, lockToken) {
 
     let rRes;
     try {
+      await syncMissingLibrariesToRemote(remoteBase, remoteKey);
       rRes = await fetch(remoteBase + '/compile', {
         method: 'POST',
         headers,
