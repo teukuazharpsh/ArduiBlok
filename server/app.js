@@ -644,8 +644,8 @@ function releaseCompileLock(token) {
 function getCompileBusyPayload() {
   if (!isLowSpecCompileHost() || !activeCompileInfo) return null;
   const elapsedMs = Date.now() - activeCompileInfo.startedAt;
-  // Auto-expire jika lock menggantung melebihi timeout compiler (320 detik)
-  if (elapsedMs > 320000) {
+  // Auto-expire jika lock menggantung melebihi timeout compiler (620 detik)
+  if (elapsedMs > 620000) {
     activeCompileInfo = null;
     return null;
   }
@@ -761,7 +761,7 @@ async function runCompileJob(code, fqbn, lockToken) {
           'arduino-cli',
           argsOverride || compileArgs,
           {
-            timeout: 300000,
+            timeout: 600000,
             maxBuffer: 2 * 1024 * 1024
           },
           (error, stdout, stderr) => {
@@ -776,7 +776,7 @@ async function runCompileJob(code, fqbn, lockToken) {
                   if (error.signal === 'SIGKILL') {
                     detailedMsg = 'Kompilasi dihentikan oleh sistem (Out-Of-Memory / SIGKILL). Memori server terlampaui saat kompilasi.';
                   } else if (error.signal === 'SIGTERM') {
-                    detailedMsg = 'Kompilasi melebihi batas waktu maksimal (Timeout 180 detik).';
+                    detailedMsg = 'Kompilasi melebihi batas waktu maksimal (Timeout 600 detik).';
                   } else {
                     detailedMsg = `Proses kompilasi dihentikan oleh sinyal: ${error.signal}`;
                   }
@@ -884,14 +884,6 @@ app.post('/compile/async', (req, res) => {
     });
   }
 
-  const badHeadersSync = findIncompatibleEsp8266Headers(code, fqbn);
-  if (badHeadersSync.length > 0) {
-    return res.status(400).json({
-      success: false,
-      error: `Library khusus ESP8266 (${badHeadersSync.join(', ')}) tidak dapat dikompilasi untuk board ${fqbn || 'Arduino AVR'}. Silakan ganti board ke ESP8266 (NodeMCU / Wemos D1 Mini) atau hapus library tersebut.`
-    });
-  }
-
   const badHeaders = findIncompatibleEsp8266Headers(code, fqbn);
   if (badHeaders.length > 0) {
     return res.status(400).json({
@@ -929,6 +921,7 @@ app.post('/compile/async', (req, res) => {
 });
 
 app.get('/compile/status/:jobId', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   const job = compileJobs.get(String(req.params.jobId || ''));
   if (!job) {
     return res.status(404).json({ success: false, error: 'Job kompilasi tidak ditemukan atau sudah kedaluwarsa.' });
@@ -950,14 +943,6 @@ app.post('/compile', async (req, res) => {
     return res.status(400).json({
       success: false,
       error: 'Field "code" wajib diisi dan harus berupa string kode Arduino yang valid.'
-    });
-  }
-
-  const badHeadersSync = findIncompatibleEsp8266Headers(code, fqbn);
-  if (badHeadersSync.length > 0) {
-    return res.status(400).json({
-      success: false,
-      error: `Library khusus ESP8266 (${badHeadersSync.join(', ')}) tidak dapat dikompilasi untuk board ${fqbn || 'Arduino AVR'}. Silakan ganti board ke ESP8266 (NodeMCU / Wemos D1 Mini) atau hapus library tersebut.`
     });
   }
 

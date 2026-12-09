@@ -5056,7 +5056,7 @@
           var pollStart = Date.now();
           while (true) {
             await new Promise(function(r) { setTimeout(r, 1500); });
-            var stRes = await fetch(API_URL + '/compile/status/' + encodeURIComponent(jobData.jobId));
+            var stRes = await fetch(API_URL + '/compile/status/' + encodeURIComponent(jobData.jobId), { cache: 'no-store' });
             var stCtype = stRes.headers.get('content-type') || '';
             if (stCtype.indexOf('application/json') === -1) {
               throw new Error('Server/proxy mengembalikan HTTP ' + stRes.status + ' saat cek status compile.');
@@ -5073,8 +5073,8 @@
               result = { success: false, error: stData.error, log: stData.log };
               break;
             }
-            if (Date.now() - pollStart > 310000) {
-              throw new Error('Kompilasi melebihi batas waktu 5 menit.');
+            if (Date.now() - pollStart > 620000) {
+              throw new Error('Kompilasi melebihi batas waktu 10 menit.');
             }
           }
         }
