@@ -662,13 +662,14 @@ async function runCompileJob(code, fqbn) {
       const buildCacheDir = path.join(TEMP_DIR, 'build_cache', targetFqbn.replace(/[^a-zA-Z0-9_-]/g, '_'));
       fs.mkdirSync(buildCacheDir, { recursive: true });
 
-      const isProduction = process.env.NODE_ENV === 'production' || process.platform === 'linux';
+      const envJobs = parseInt(process.env.COMPILE_JOBS, 10);
+      const compileJobsCount = (Number.isFinite(envJobs) && envJobs >= 1 && envJobs <= 4) ? String(envJobs) : '2';
       const compileArgs = [
         'compile',
         '--fqbn', targetFqbn,
         '--output-dir', outputDir,
         '--build-cache-path', buildCacheDir,
-        '--jobs', isProduction ? '1' : '2'
+        '--jobs', compileJobsCount
       ];
 
       if (fs.existsSync(LIBRARIES_DIR)) {
