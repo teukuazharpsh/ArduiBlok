@@ -726,31 +726,44 @@ async function runCompileJob(code, fqbn, lockToken) {
     ? fqbn.trim()
     : 'arduino:avr:uno';
 
-  const remoteBase = String(process.env.REMOTE_COMPILE_URL || '').trim().replace(/\/+$/, '');
+  let remoteBase = String(process.env.REMOTE_COMPILE_URL || '').trim().replace(/\/+$/, '');
+  if (remoteBase && !/^https?:\/\//i.test(remoteBase)) {
+    remoteBase = 'http://' + remoteBase;
+  }
   if (remoteBase) {
     console.log(`[compile] Meneruskan kompilasi (${targetFqbn}) ke remote worker: ${remoteBase}`);
     const headers = { 'Content-Type': 'application/json' };
     const remoteKey = String(process.env.REMOTE_COMPILE_KEY || '').trim();
     if (remoteKey) headers['x-compile-key'] = remoteKey;
 
-    const rRes = await fetch(remoteBase + '/compile', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ code, fqbn: targetFqbn }),
-      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(320000) : undefined
-    });
-    const ctype = rRes.headers.get('content-type') || '';
-    if (!ctype.includes('application/json')) {
-      throw new Error(`Remote compile worker mengembalikan HTTP ${rRes.status} (bukan JSON).`);
+    let rRes;
+    try {
+      rRes = await fetch(remoteBase + '/compile', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ code, fqbn: targetFqbn }),
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(320000) : undefined
+      });
+    } catch (netErr) {
+      const reason = (netErr.cause && (netErr.cause.code || netErr.cause.message)) || netErr.message;
+      console.warn(`[compile] Remote worker gagal dihubungi (${reason}). Beralih ke compiler lokal STB...`);
+      rRes = null;
     }
-    const rData = await rRes.json();
-    if (!rRes.ok || !rData.success) {
-      const rErr = new Error((rData && rData.error) || 'Remote compile gagal.');
-      rErr.log = (rData && rData.log) || rErr.message;
-      throw rErr;
+
+    if (rRes) {
+      const ctype = rRes.headers.get('content-type') || '';
+      if (!ctype.includes('application/json')) {
+        throw new Error(`Remote compile worker mengembalikan HTTP ${rRes.status} (bukan JSON).`);
+      }
+      const rData = await rRes.json();
+      if (!rRes.ok || !rData.success) {
+        const rErr = new Error((rData && rData.error) || 'Remote compile gagal.');
+        rErr.log = (rData && rData.log) || rErr.message;
+        throw rErr;
+      }
+      rData.compiledBy = 'remote';
+      return rData;
     }
-    rData.compiledBy = 'remote';
-    return rData;
   }
 
   const sketchId = 'sketch_' + uuidv4().replace(/-/g, '').substring(0, 12);
