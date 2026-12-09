@@ -332,7 +332,9 @@
             <option value="promini">Arduino Pro / Pro Mini</option>
             <option value="leonardo">Arduino Leonardo (ATmega32U4)</option>
             <option value="esp8266">NodeMCU / ESP8266 (ESP-12E / D1 Mini)</option>
+            <option value="esp32">ESP32 (DevKit V1 / C3 / S3)</option>
           </select>
+          <div id="vpsBoardStatusBanner" class="form-helper" style="margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 12px; display: none;"></div>
         </div>
 
         <div class="form-group" id="groupSubOption">
@@ -2794,6 +2796,52 @@
             helper: 'Modul ESP-01 / ESP-12 generic.'
           }
         ]
+      },
+      'esp32': {
+        name: 'ESP32 Series',
+        shortName: 'ESP32',
+        subOptions: [
+          {
+            id: 'esp32',
+            name: 'ESP32 Dev Module (921600 bps)',
+            displayName: 'ESP32 Dev Module',
+            fqbn: 'esp32:esp32:esp32',
+            baud: 921600,
+            mcu: 'ESP32-WROOM (Dual-Core 240MHz)',
+            flash: '4 MB',
+            helper: 'Board ESP32 standar (WiFi + Bluetooth). Wajib dikompilasi melalui VPS Compile Worker.'
+          },
+          {
+            id: 'esp32doit-devkit-v1',
+            name: 'DOIT ESP32 DEVKIT V1 (921600 bps)',
+            displayName: 'DOIT ESP32 DEVKIT V1',
+            fqbn: 'esp32:esp32:esp32doit-devkit-v1',
+            baud: 921600,
+            mcu: 'ESP32-WROOM-32 (Dual-Core 240MHz)',
+            flash: '4 MB',
+            helper: 'Board DOIT ESP32 DevKit V1 30/38-pin yang paling populer di pasaran.'
+          },
+          {
+            id: 'esp32c3',
+            name: 'ESP32-C3 Dev Module (921600 bps)',
+            displayName: 'ESP32-C3',
+            fqbn: 'esp32:esp32:esp32c3',
+            baud: 921600,
+            mcu: 'ESP32-C3 (RISC-V 160MHz)',
+            flash: '4 MB',
+            helper: 'Varian ESP32-C3 hemat daya berbasis arsitektur RISC-V.'
+          },
+          {
+            id: 'esp32s3',
+            name: 'ESP32-S3 Dev Module (921600 bps)',
+            displayName: 'ESP32-S3',
+            fqbn: 'esp32:esp32:esp32s3',
+            baud: 921600,
+            mcu: 'ESP32-S3 (Dual-Core + AI)',
+            flash: '8 MB',
+            helper: 'Varian ESP32-S3 dengan dukungan USB OTG native & akselerasi AI.'
+          }
+        ]
       }
     };
 
@@ -2874,6 +2922,8 @@
     }
 
     function openBoardModal() {
+      applyVpsBoardLock(vpsWorkerStatus);
+      refreshVpsWorkerStatus();
       if (selectBoardType) {
         selectBoardType.value = currentBoardConfig.boardType || 'uno';
       }
@@ -2882,6 +2932,129 @@
         boardModal.classList.remove('hidden');
       }
     }
+
+    let vpsWorkerStatus = {
+      checked: false,
+      configured: false,
+      vpsOnline: false,
+      cores: { avr: true, esp8266: false, esp32: false },
+      reason: ''
+    };
+
+    function fallbackToUnoIfLocked() {
+      const bType = currentBoardConfig && currentBoardConfig.boardType;
+      const isEsp8266Locked = bType === 'esp8266' && !vpsWorkerStatus.vpsOnline;
+      const isEsp32Locked = bType === 'esp32' && (!vpsWorkerStatus.vpsOnline || (vpsWorkerStatus.cores && vpsWorkerStatus.cores.esp32 === false));
+      if (!isEsp8266Locked && !isEsp32Locked) return;
+
+      const unoSub = BOARD_CONFIGS.uno && BOARD_CONFIGS.uno.subOptions[0];
+      if (!unoSub) return;
+      currentBoardConfig = {
+        boardType: 'uno',
+        subOptionId: unoSub.id,
+        displayName: unoSub.displayName,
+        shortLabel: BOARD_CONFIGS.uno.shortName,
+        fqbn: unoSub.fqbn,
+        baud: unoSub.baud,
+        mcu: unoSub.mcu,
+        flash: unoSub.flash
+      };
+      try { localStorage.setItem('arduiblok_board_config', JSON.stringify(currentBoardConfig)); } catch (e) {}
+      window.currentBoardConfig = currentBoardConfig;
+      updateBoardBadgeLabel();
+      if (typeof updateToolboxForBoard === 'function') {
+        updateToolboxForBoard('uno');
+      }
+    }
+
+    function applyVpsBoardLock(status) {
+      if (!selectBoardType) return;
+      const optEsp8266 = selectBoardType.querySelector('option[value="esp8266"]');
+      const optEsp32 = selectBoardType.querySelector('option[value="esp32"]');
+      const banner = document.getElementById('vpsBoardStatusBanner');
+
+      const vpsOnline = Boolean(status && status.vpsOnline);
+      const esp32Ready = Boolean(status && status.cores && status.cores.esp32);
+
+      if (optEsp8266) {
+        optEsp8266.disabled = !vpsOnline;
+        optEsp8266.textContent = vpsOnline
+          ? 'NodeMCU / ESP8266 (ESP-12E / D1 Mini)'
+          : '🔒 NodeMCU / ESP8266 (VPS Offline)';
+      }
+      if (optEsp32) {
+        if (!vpsOnline) {
+          optEsp32.disabled = true;
+          optEsp32.textContent = '🔒 ESP32 (DevKit V1 / C3 / S3) — VPS Offline';
+        } else if (!esp32Ready) {
+          optEsp32.disabled = true;
+          optEsp32.textContent = '⏳ ESP32 (Core esp32 belum terpasang di VPS)';
+        } else {
+          optEsp32.disabled = false;
+          optEsp32.textContent = 'ESP32 (DevKit V1 / C3 / S3)';
+        }
+      }
+
+      if (banner) {
+        banner.style.display = 'block';
+        if (!status || !status.checked) {
+          banner.style.background = 'rgba(148, 163, 184, 0.12)';
+          banner.style.border = '1px solid rgba(148, 163, 184, 0.25)';
+          banner.style.color = '#cbd5e1';
+          banner.textContent = '⏳ Mengecek status VPS Compile Worker...';
+        } else if (vpsOnline && esp32Ready) {
+          banner.style.background = 'rgba(16, 185, 129, 0.12)';
+          banner.style.border = '1px solid rgba(16, 185, 129, 0.35)';
+          banner.style.color = '#6ee7b7';
+          banner.textContent = '⚡ VPS Compile Worker Aktif — Board Arduino AVR, ESP8266 & ESP32 siap digunakan.';
+        } else if (vpsOnline && !esp32Ready) {
+          banner.style.background = 'rgba(245, 158, 11, 0.12)';
+          banner.style.border = '1px solid rgba(245, 158, 11, 0.35)';
+          banner.style.color = '#fcd34d';
+          banner.textContent = '⚡ VPS Aktif (ESP8266 siap), namun core ESP32 masih belum terpasang / sedang diinstall di VPS.';
+        } else {
+          banner.style.background = 'rgba(239, 68, 68, 0.12)';
+          banner.style.border = '1px solid rgba(239, 68, 68, 0.35)';
+          banner.style.color = '#fca5a5';
+          banner.textContent = '🔒 VPS Compile Worker Offline — Board ESP8266 & ESP32 dikunci sementara. Hanya board Arduino AVR (Uno/Nano/Mega/dll) yang tersedia.';
+        }
+      }
+
+      if (status && status.checked) {
+        fallbackToUnoIfLocked();
+        const selectedOpt = selectBoardType.options[selectBoardType.selectedIndex];
+        if (selectedOpt && selectedOpt.disabled) {
+          selectBoardType.value = 'uno';
+          populateSubOptions('uno');
+        }
+      }
+    }
+
+    async function refreshVpsWorkerStatus() {
+      try {
+        const res = await fetch('/api/compile/worker-status', { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        vpsWorkerStatus = {
+          checked: true,
+          configured: Boolean(data.configured),
+          vpsOnline: Boolean(data.vpsOnline),
+          cores: data.cores || { avr: true, esp8266: false, esp32: false },
+          reason: data.reason || ''
+        };
+      } catch (err) {
+        vpsWorkerStatus = {
+          checked: true,
+          configured: false,
+          vpsOnline: false,
+          cores: { avr: true, esp8266: false, esp32: false },
+          reason: err.message
+        };
+      }
+      applyVpsBoardLock(vpsWorkerStatus);
+    }
+
+    refreshVpsWorkerStatus();
 
     function closeBoardModal() {
       if (boardModal) {
@@ -2922,6 +3095,11 @@
     if (btnSaveBoardModal) {
       btnSaveBoardModal.addEventListener('click', function() {
         const bType = selectBoardType.value;
+        const selectedOpt = selectBoardType.options[selectBoardType.selectedIndex];
+        if (selectedOpt && selectedOpt.disabled) {
+          alert('Board ini sedang dikunci karena VPS Compile Worker sedang offline atau core belum siap.');
+          return;
+        }
         const subId = selectSubOption.value;
         const board = BOARD_CONFIGS[bType];
         if (!board) return;
@@ -5121,7 +5299,7 @@
 
           var highlightedLog = highlightTerminalLog(result.log);
 
-          var isEsp = (currentBoardConfig.boardType === 'esp8266') || (result && result.binaryType === 'bin');
+          var isEsp = (currentBoardConfig.boardType === 'esp8266' || currentBoardConfig.boardType === 'esp32') || (result && result.binaryType === 'bin');
           var binExt = isEsp ? '.bin' : '.hex';
           var binExtUpper = binExt.toUpperCase();
           var uploadButtonText = 'Upload ke Board';
@@ -5208,7 +5386,7 @@
 
           if (btnUploadHexDirect) {
             btnUploadHexDirect.addEventListener('click', async function() {
-              var isEspTarget = (currentBoardConfig.boardType === 'esp8266') || (result && result.binaryType === 'bin');
+              var isEspTarget = (currentBoardConfig.boardType === 'esp8266' || currentBoardConfig.boardType === 'esp32') || (result && result.binaryType === 'bin');
 
               if (!window.ArduiBlokSerial || !window.ArduiBlokSerial.isSupported()) {
                 if (window.ArduiBlokSerial && window.ArduiBlokSerial.showAndroidHelp) {
@@ -5277,7 +5455,7 @@
                   await flasher.flashHex(lastCompiledHex);
                 }
 
-                var targetDeviceName = isEspTarget ? 'ESP8266' : 'Mikrokontroler';
+                var targetDeviceName = isEspTarget ? (currentBoardConfig.boardType === 'esp32' ? 'ESP32' : 'ESP8266') : 'Mikrokontroler';
                 uploadStatusText.innerHTML = '<div class="upload-success-container">' +
                   '<div class="upload-success-text">' +
                     '<svg class="svg-icon" viewBox="0 0 24 24" style="width:16px;height:16px;stroke:#10b981;stroke-width:2.5;fill:none;flex-shrink:0;"><polyline points="20 6 9 17 4 12"></polyline></svg>' +

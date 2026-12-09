@@ -801,7 +801,11 @@ async function runCompileJob(code, fqbn, lockToken) {
     'arduino:avr:leonardo',
     'esp8266:esp8266:nodemcuv2',
     'esp8266:esp8266:d1_mini',
-    'esp8266:esp8266:generic'
+    'esp8266:esp8266:generic',
+    'esp32:esp32:esp32',
+    'esp32:esp32:esp32doit-devkit-v1',
+    'esp32:esp32:esp32c3',
+    'esp32:esp32:esp32s3'
   ];
   const targetFqbn = (typeof fqbn === 'string' && allowedFqbns.includes(fqbn.trim()))
     ? fqbn.trim()
@@ -847,6 +851,12 @@ async function runCompileJob(code, fqbn, lockToken) {
         return rData;
       }
     }
+  }
+
+  if (targetFqbn.startsWith('esp32:')) {
+    const esp32Err = new Error('Board ESP32 membutuhkan VPS Compile Worker yang sedang aktif. Pastikan VPS online sebelum kompilasi ESP32.');
+    esp32Err.log = 'Compile ESP32 tidak dijalankan di lokal STB untuk menjaga kapasitas penyimpanan eMMC. Silakan aktifkan VPS Compile Worker.';
+    throw esp32Err;
   }
 
   const sketchId = 'sketch_' + uuidv4().replace(/-/g, '').substring(0, 12);
@@ -1092,6 +1102,56 @@ app.post('/compile', async (req, res) => {
       success: false,
       error: err.message || 'Terjadi error saat compile.',
       log: err.log || err.message || 'Terjadi error saat compile.'
+    });
+  }
+});
+
+// ── GET /api/compile/worker-status (Cek status VPS Worker untuk lock ESP8266/ESP32) ──
+app.get('/api/compile/worker-status', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  let remoteBase = String(process.env.REMOTE_COMPILE_URL || '').trim().replace(/\/+$/, '');
+  if (remoteBase && !/^https?:\/\//i.test(remoteBase)) {
+    remoteBase = 'http://' + remoteBase;
+  }
+  if (!remoteBase) {
+    return res.json({
+      success: true,
+      configured: false,
+      vpsOnline: false,
+      cores: { avr: true, esp8266: false, esp32: false },
+      reason: 'VPS Worker belum dikonfigurasi'
+    });
+  }
+
+  try {
+    const r = await fetch(remoteBase + '/health', {
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(2500) : undefined
+    });
+    if (!r.ok) {
+      return res.json({
+        success: true,
+        configured: true,
+        vpsOnline: false,
+        cores: { avr: true, esp8266: false, esp32: false },
+        reason: `HTTP ${r.status}`
+      });
+    }
+    const data = await r.json();
+    const isReady = Boolean(data && (data.ready || data.ok));
+    return res.json({
+      success: true,
+      configured: true,
+      vpsOnline: isReady,
+      cores: (data && data.cores) || { avr: true, esp8266: isReady, esp32: false },
+      reason: isReady ? 'OK' : ((data && data.error) || 'Worker sedang menyiapkan core...')
+    });
+  } catch (err) {
+    return res.json({
+      success: true,
+      configured: true,
+      vpsOnline: false,
+      cores: { avr: true, esp8266: false, esp32: false },
+      reason: (err.cause && (err.cause.code || err.cause.message)) || err.message
     });
   }
 });

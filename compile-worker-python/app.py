@@ -36,6 +36,8 @@ TMP_ROOT = os.path.join(BASE_DIR, "tmp_sketches")
 PORT = int(os.environ.get("PORT") or os.environ.get("SERVER_PORT") or "3001")
 COMPILE_KEY = os.environ.get("REMOTE_COMPILE_KEY", "").strip()
 COMPILE_JOBS = os.environ.get("COMPILE_JOBS", "2").strip() or "2"
+ENABLE_ESP32 = os.environ.get("ENABLE_ESP32", "true").strip().lower() in ("true", "1", "yes")
+installed_cores = {"avr": False, "esp8266": False, "esp32": False}
 
 for d in (BIN_DIR, DATA_DIR, DOWNLOADS_DIR, USER_DIR, LIBS_DIR, CACHE_ROOT, TMP_ROOT):
     os.makedirs(d, exist_ok=True)
@@ -86,11 +88,12 @@ def bootstrap_arduino_cli():
             os.remove(tgz_path)
             os.chmod(ARDUINO_CLI, 0o755)
 
-        print("[worker] Menyiapkan konfigurasi & core Arduino AVR + ESP8266...")
+        print("[worker] Menyiapkan konfigurasi & core Arduino AVR + ESP8266 + ESP32...")
         run_cli(["config", "init", "--overwrite"], timeout=60)
         run_cli([
             "config", "add", "board_manager.additional_urls",
-            "https://arduino.esp8266.com/stable/package_esp8266com_index.json"
+            "https://arduino.esp8266.com/stable/package_esp8266com_index.json",
+            "https://espressif.github.io/arduino-esp32/package_esp32_index.json"
         ], timeout=60)
         run_cli(["core", "update-index"], timeout=180)
 
@@ -101,15 +104,28 @@ def bootstrap_arduino_cli():
             r = run_cli(["core", "install", "arduino:avr"], timeout=600)
             if r.returncode != 0:
                 raise RuntimeError(r.stderr or r.stdout)
+        installed_cores["avr"] = True
 
         if "esp8266:esp8266" not in installed_text:
             print("[worker] Menginstall core esp8266:esp8266 (tunggu 1-2 menit)...")
             r = run_cli(["core", "install", "esp8266:esp8266"], timeout=900)
             if r.returncode != 0:
                 raise RuntimeError(r.stderr or r.stdout)
+        installed_cores["esp8266"] = True
+
+        if ENABLE_ESP32:
+            if "esp32:esp32" not in installed_text:
+                print("[worker] Menginstall core esp32:esp32 (tunggu beberapa menit)...")
+                r = run_cli(["core", "install", "esp32:esp32"], timeout=1200)
+                if r.returncode != 0:
+                    print(f"[worker] Peringatan gagal install esp32:esp32: {r.stderr or r.stdout}")
+                else:
+                    installed_cores["esp32"] = True
+            else:
+                installed_cores["esp32"] = True
 
         setup_ready = True
-        print("[worker] SIAP! arduino-cli + AVR + ESP8266 siap menerima kompilasi.")
+        print(f"[worker] SIAP! Cores: {installed_cores}")
     except Exception as exc:
         setup_error = str(exc)
         print(f"[worker] ERROR bootstrap: {setup_error}")
@@ -130,6 +146,7 @@ class CompileHandler(BaseHTTPRequestHandler):
                 "ok": setup_ready,
                 "ready": setup_ready,
                 "error": setup_error,
+                "cores": installed_cores,
                 "arch": platform.machine()
             })
         elif self.path == "/libraries/list":
@@ -228,11 +245,18 @@ class CompileHandler(BaseHTTPRequestHandler):
                 return self._send_json(400, {"success": False, "error": err_log, "log": err_log})
 
             files = os.listdir(odir)
-            is_esp = fqbn.startswith("esp8266:") or fqbn.startswith("esp32:")
-            ext = ".bin" if is_esp else ".hex"
-            bin_file = next((fn for fn in files if fn.endswith(ext)), None) or next(
-                (fn for fn in files if fn.endswith(".hex") or fn.endswith(".bin")), None
-            )
+            is_esp32 = fqbn.startswith("esp32:")
+            is_esp = fqbn.startswith("esp8266:") or is_esp32
+            if is_esp32:
+                bin_file = next((fn for fn in files if fn.endswith(".merged.bin")), None) or next(
+                    (fn for fn in files if fn.endswith(".bin") and "bootloader" not in fn and "partitions" not in fn), None
+                )
+            elif is_esp:
+                bin_file = next((fn for fn in files if fn.endswith(".bin")), None)
+            else:
+                bin_file = next((fn for fn in files if fn.endswith(".hex")), None) or next(
+                    (fn for fn in files if fn.endswith(".bin")), None
+                )
             if not bin_file:
                 return self._send_json(400, {
                     "success": False,
