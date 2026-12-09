@@ -98,6 +98,13 @@
     }
   };
 
+  CH340SerialPort.prototype.getInfo = function() {
+    return {
+      usbVendorId: this.device && this.device.vendorId ? this.device.vendorId : undefined,
+      usbProductId: this.device && this.device.productId ? this.device.productId : undefined
+    };
+  };
+
   CH340SerialPort.prototype.open = async function(options) {
     if (this.opened) return;
     options = options || {};
@@ -145,19 +152,23 @@
 
     var self = this;
     this.keepReading = true;
+    this.opened = true;
 
     // Stream Readable
     this.readable = new ReadableStream({
       async pull(controller) {
-        if (!self.opened || !self.keepReading) return;
-        try {
-          var res = await self.device.transferIn(self.inEndpointNumber, 64);
-          if (res.status === 'ok' && res.data && res.data.byteLength > 0) {
-            controller.enqueue(new Uint8Array(res.data.buffer, res.data.byteOffset, res.data.byteLength));
-          }
-        } catch (err) {
-          if (self.keepReading) {
-            controller.error(err);
+        while (self.opened && self.keepReading) {
+          try {
+            var res = await self.device.transferIn(self.inEndpointNumber, 64);
+            if (res.status === 'ok' && res.data && res.data.byteLength > 0) {
+              controller.enqueue(new Uint8Array(res.data.buffer, res.data.byteOffset, res.data.byteLength));
+              return;
+            }
+          } catch (err) {
+            if (self.keepReading) {
+              controller.error(err);
+            }
+            return;
           }
         }
       },
@@ -177,8 +188,6 @@
         }
       }
     });
-
-    this.opened = true;
   };
 
   CH340SerialPort.prototype.close = async function() {
