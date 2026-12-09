@@ -4908,6 +4908,40 @@
         }
       }, 50);
 
+      if ((currentBoardConfig.fqbn || '').indexOf('arduino:avr:') === 0) {
+        var espOnlyHeaders = [
+          'ESP8266WiFi.h', 'ESP8266WiFiMulti.h', 'ESP8266WebServer.h',
+          'ESP8266HTTPClient.h', 'ESP8266httpUpdate.h', 'ESP8266mDNS.h',
+          'ESP8266SSDP.h', 'ESP8266NetBIOS.h', 'ESP8266Audio.h',
+          'BlynkSimpleEsp8266.h', 'LittleFS.h', 'FS.h', 'DNSServer.h',
+          'WiFiUdp.h', 'WiFiClient.h', 'WiFiClientSecure.h'
+        ];
+        var strippedCode = String(code || '').replace(/\/\/.*$/gm, '');
+        var incRe = /#\s*include\s*[<"]([^>"]+)[>"]/g;
+        var incM;
+        var matchedEsp = [];
+        while ((incM = incRe.exec(strippedCode)) !== null) {
+          var hName = incM[1].trim();
+          if (espOnlyHeaders.some(function(h) { return h.toLowerCase() === hName.toLowerCase(); })) {
+            if (matchedEsp.indexOf(hName) === -1) matchedEsp.push(hName);
+          }
+        }
+        if (matchedEsp.length > 0) {
+          outputContent.innerHTML =
+            '<div class="output-message error" style="border-color:rgba(245,158,11,0.5);background:rgba(245,158,11,0.12);color:#fbbf24;">' +
+              '<strong>⚠️ Library Tidak Kompatibel dengan Board</strong><br><br>' +
+              'Kode Anda memakai library khusus <strong>ESP8266</strong> (<code>' + escapeHtml(matchedEsp.join(', ')) + '</code>), ' +
+              'sedangkan board yang dipilih adalah <strong>' + escapeHtml(currentBoardConfig.displayName) + '</strong>.<br>' +
+              'Silakan ganti board ke <strong>NodeMCU / Wemos D1 Mini (ESP8266)</strong> atau hapus library tersebut sebelum Compile.' +
+            '</div>';
+          outputIndicator.className = 'tab-indicator error';
+          isCompiling = false;
+          btnCompile.classList.remove('compiling');
+          if (btnText) btnText.textContent = 'Compile';
+          return;
+        }
+      }
+
       const startTime = Date.now();
 
       // Render live animated compile progress

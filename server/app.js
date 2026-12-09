@@ -659,6 +659,41 @@ function getCompileBusyPayload() {
   };
 }
 
+const ESP8266_ONLY_HEADERS = [
+  'ESP8266WiFi.h',
+  'ESP8266WiFiMulti.h',
+  'ESP8266WebServer.h',
+  'ESP8266HTTPClient.h',
+  'ESP8266httpUpdate.h',
+  'ESP8266mDNS.h',
+  'ESP8266SSDP.h',
+  'ESP8266NetBIOS.h',
+  'ESP8266Audio.h',
+  'BlynkSimpleEsp8266.h',
+  'LittleFS.h',
+  'FS.h',
+  'DNSServer.h',
+  'WiFiUdp.h',
+  'WiFiClient.h',
+  'WiFiClientSecure.h'
+];
+
+function findIncompatibleEsp8266Headers(code, fqbn) {
+  const target = String(fqbn || 'arduino:avr:uno').trim();
+  if (!target.startsWith('arduino:avr:')) return [];
+  const cleaned = String(code || '').replace(/\/\/.*$/gm, '');
+  const found = [];
+  const re = /#\s*include\s*[<"]([^>"]+)[>"]/g;
+  let m;
+  while ((m = re.exec(cleaned)) !== null) {
+    const hdr = m[1].trim();
+    if (ESP8266_ONLY_HEADERS.some((h) => h.toLowerCase() === hdr.toLowerCase())) {
+      if (!found.includes(hdr)) found.push(hdr);
+    }
+  }
+  return found;
+}
+
 // ── Helper Kompilasi (dipakai oleh /compile dan /compile/async) ──
 const compileJobs = new Map();
 setInterval(() => {
@@ -849,6 +884,22 @@ app.post('/compile/async', (req, res) => {
     });
   }
 
+  const badHeadersSync = findIncompatibleEsp8266Headers(code, fqbn);
+  if (badHeadersSync.length > 0) {
+    return res.status(400).json({
+      success: false,
+      error: `Library khusus ESP8266 (${badHeadersSync.join(', ')}) tidak dapat dikompilasi untuk board ${fqbn || 'Arduino AVR'}. Silakan ganti board ke ESP8266 (NodeMCU / Wemos D1 Mini) atau hapus library tersebut.`
+    });
+  }
+
+  const badHeaders = findIncompatibleEsp8266Headers(code, fqbn);
+  if (badHeaders.length > 0) {
+    return res.status(400).json({
+      success: false,
+      error: `Library khusus ESP8266 (${badHeaders.join(', ')}) tidak dapat dikompilasi untuk board ${fqbn || 'Arduino AVR'}. Silakan ganti board ke ESP8266 (NodeMCU / Wemos D1 Mini) atau hapus library tersebut.`
+    });
+  }
+
   const busyPayload = getCompileBusyPayload();
   if (busyPayload) {
     return res.status(423).json(busyPayload);
@@ -899,6 +950,22 @@ app.post('/compile', async (req, res) => {
     return res.status(400).json({
       success: false,
       error: 'Field "code" wajib diisi dan harus berupa string kode Arduino yang valid.'
+    });
+  }
+
+  const badHeadersSync = findIncompatibleEsp8266Headers(code, fqbn);
+  if (badHeadersSync.length > 0) {
+    return res.status(400).json({
+      success: false,
+      error: `Library khusus ESP8266 (${badHeadersSync.join(', ')}) tidak dapat dikompilasi untuk board ${fqbn || 'Arduino AVR'}. Silakan ganti board ke ESP8266 (NodeMCU / Wemos D1 Mini) atau hapus library tersebut.`
+    });
+  }
+
+  const badHeaders = findIncompatibleEsp8266Headers(code, fqbn);
+  if (badHeaders.length > 0) {
+    return res.status(400).json({
+      success: false,
+      error: `Library khusus ESP8266 (${badHeaders.join(', ')}) tidak dapat dikompilasi untuk board ${fqbn || 'Arduino AVR'}. Silakan ganti board ke ESP8266 (NodeMCU / Wemos D1 Mini) atau hapus library tersebut.`
     });
   }
 
