@@ -618,17 +618,16 @@ function cleanArduinoCoreCache() {
   });
 }
 
-// ── POST /compile ──────────────────────────────────────────
-app.post('/compile', async (req, res) => {
-  const { code, fqbn } = req.body;
-
-  if (!code || typeof code !== 'string' || code.trim().length === 0) {
-    return res.status(400).json({
-      success: false,
-      error: 'Field "code" wajib diisi dan harus berupa string kode Arduino yang valid.'
-    });
+// ── Helper Kompilasi (dipakai oleh /compile dan /compile/async) ──
+const compileJobs = new Map();
+setInterval(() => {
+  const now = Date.now();
+  for (const [jid, job] of compileJobs.entries()) {
+    if (now - job.createdAt > 15 * 60 * 1000) compileJobs.delete(jid);
   }
+}, 5 * 60 * 1000).unref();
 
+async function runCompileJob(code, fqbn) {
   // Whitelist FQBN yang didukung
   const allowedFqbns = [
     'arduino:avr:uno',
@@ -652,8 +651,7 @@ app.post('/compile', async (req, res) => {
   const sketchFile = path.join(sketchDir, sketchId + '.ino');
   const outputDir = path.join(TEMP_DIR, sketchId + '_build');
 
-  try {
-    const responsePayload = await runInCompileQueue(async () => {
+  return runInCompileQueue(async () => {
       try {
         fs.mkdirSync(sketchDir, { recursive: true });
         fs.mkdirSync(outputDir, { recursive: true });
@@ -683,7 +681,7 @@ app.post('/compile', async (req, res) => {
           'arduino-cli',
           argsOverride || compileArgs,
           {
-            timeout: 180000,
+            timeout: 300000,
             maxBuffer: 2 * 1024 * 1024
           },
           (error, stdout, stderr) => {
@@ -790,10 +788,65 @@ app.post('/compile', async (req, res) => {
           console.error(`[compile] Cleanup error: ${cleanupErr.message}`);
         }
       }
+  });
+}
+
+// ── POST /compile/async & GET /compile/status/:jobId (anti timeout Cloudflare 524) ──
+app.post('/compile/async', (req, res) => {
+  const { code, fqbn } = req.body || {};
+  if (!code || typeof code !== 'string' || code.trim().length === 0) {
+    return res.status(400).json({
+      success: false,
+      error: 'Field "code" wajib diisi dan harus berupa string kode Arduino yang valid.'
+    });
+  }
+
+  const jobId = uuidv4();
+  const job = { status: 'running', createdAt: Date.now(), result: null, error: null, log: null };
+  compileJobs.set(jobId, job);
+
+  runCompileJob(code, fqbn)
+    .then((payload) => {
+      job.status = 'done';
+      job.result = payload;
+    })
+    .catch((err) => {
+      job.status = 'error';
+      job.error = err.message || 'Terjadi error saat compile.';
+      job.log = err.log || err.message || 'Terjadi error saat compile.';
     });
 
-    res.json(responsePayload);
+  res.json({ success: true, jobId });
+});
 
+app.get('/compile/status/:jobId', (req, res) => {
+  const job = compileJobs.get(String(req.params.jobId || ''));
+  if (!job) {
+    return res.status(404).json({ success: false, error: 'Job kompilasi tidak ditemukan atau sudah kedaluwarsa.' });
+  }
+  res.json({
+    success: true,
+    status: job.status,
+    result: job.result,
+    error: job.error,
+    log: job.log
+  });
+});
+
+// ── POST /compile ──────────────────────────────────────────
+app.post('/compile', async (req, res) => {
+  const { code, fqbn } = req.body || {};
+
+  if (!code || typeof code !== 'string' || code.trim().length === 0) {
+    return res.status(400).json({
+      success: false,
+      error: 'Field "code" wajib diisi dan harus berupa string kode Arduino yang valid.'
+    });
+  }
+
+  try {
+    const responsePayload = await runCompileJob(code, fqbn);
+    res.json(responsePayload);
   } catch (err) {
     res.status(err.statusCode || 400).json({
       success: false,
