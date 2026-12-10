@@ -408,6 +408,13 @@
   }
 
   async function openAdminQrModal() {
+    var btnCloseAdminPanel = document.getElementById('btnCloseAdminModal');
+    if (btnCloseAdminPanel) {
+      btnCloseAdminPanel.click();
+    } else {
+      var adminPanelModal = document.getElementById('adminModal');
+      if (adminPanelModal) adminPanelModal.classList.add('hidden');
+    }
     if (adminQrModal) adminQrModal.classList.remove('hidden');
     stopAdminQrTimers();
 
