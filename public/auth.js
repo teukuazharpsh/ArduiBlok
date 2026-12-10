@@ -748,6 +748,23 @@
     console.log(`[Auth] Pengguna aktif: ${user.username} (${user.email})`);
   }
 
+  function renderAvatarContainer(el, avatarUrl, initial) {
+    if (!el) return;
+    if (avatarUrl) {
+      el.innerHTML = '';
+      const img = document.createElement('img');
+      img.src = avatarUrl;
+      img.alt = initial || 'Avatar';
+      img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;';
+      img.onerror = function() {
+        el.textContent = initial || '?';
+      };
+      el.appendChild(img);
+    } else {
+      el.textContent = initial || '?';
+    }
+  }
+
   function updateUserNavbar() {
     if (!userNameLabel || !userAvatarInitial) return;
 
@@ -755,11 +772,16 @@
 
     if (currentUser) {
       const initial = (currentUser.username || 'U').charAt(0).toUpperCase();
-      userAvatarInitial.textContent = initial;
+      renderAvatarContainer(userAvatarInitial, currentUser.avatarUrl, initial);
       userNameLabel.textContent = currentUser.username;
-      if (dropdownAvatar) dropdownAvatar.textContent = initial;
+      renderAvatarContainer(dropdownAvatar, currentUser.avatarUrl, initial);
       if (dropdownUsername) dropdownUsername.textContent = currentUser.username;
       if (dropdownEmail) dropdownEmail.textContent = currentUser.email;
+
+      const profileAvatarPreview = document.getElementById('profileAvatarPreview');
+      if (profileAvatarPreview) {
+        renderAvatarContainer(profileAvatarPreview, currentUser.avatarUrl, initial);
+      }
 
       // Hanya tampilkan tombol Panel Admin jika akun terverifikasi sebagai Superadmin
       if (currentUser.isAdmin && adminDropdownSection) {
@@ -779,6 +801,8 @@
       if (adminModal) adminModal.classList.add('hidden');
       const cloudModal = document.getElementById('cloudProjectsModal');
       if (cloudModal) cloudModal.classList.add('hidden');
+      const profileModal = document.getElementById('userProfileModal');
+      if (profileModal) profileModal.classList.add('hidden');
     }
   }
 
@@ -1067,22 +1091,149 @@
     // Periksa status sesi login saat startup
     checkExistingSession();
 
-    const btnRenameUsernameDropdown = document.getElementById('btnRenameUsernameDropdown');
-    if (btnRenameUsernameDropdown) {
-      btnRenameUsernameDropdown.addEventListener('click', async function(e) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (userDropdownMenu) userDropdownMenu.classList.add('hidden');
+    const profileModal = document.getElementById('userProfileModal');
+    const btnOpenProfileModal = document.getElementById('btnOpenProfileModal');
+    const btnCloseProfileModal = document.getElementById('btnCloseProfileModal');
+    const btnCloseProfileFooter = document.getElementById('btnCloseProfileFooter');
+    const profileAlertBanner = document.getElementById('profileAlertBanner');
+    const profileUsernameInput = document.getElementById('profileUsernameInput');
+    const profileEmailDisplay = document.getElementById('profileEmailDisplay');
+    const profileRoleSubtitle = document.getElementById('profileRoleSubtitle');
+    const profileAvatarInput = document.getElementById('profileAvatarInput');
+    const btnRemoveProfileAvatar = document.getElementById('btnRemoveProfileAvatar');
+    const btnSaveProfileUsername = document.getElementById('btnSaveProfileUsername');
+    const btnRequestProfilePassOtp = document.getElementById('btnRequestProfilePassOtp');
+    const profileOtpInput = document.getElementById('profileOtpInput');
+    const profileNewPassInput = document.getElementById('profileNewPassInput');
+    const profileConfirmPassInput = document.getElementById('profileConfirmPassInput');
+    const btnSaveProfileNewPass = document.getElementById('btnSaveProfileNewPass');
+
+    function showProfileAlert(msg, isError) {
+      if (!profileAlertBanner) return;
+      profileAlertBanner.textContent = msg;
+      profileAlertBanner.classList.remove('hidden');
+      if (isError) {
+        profileAlertBanner.style.background = 'rgba(239, 68, 68, 0.14)';
+        profileAlertBanner.style.border = '1px solid rgba(239, 68, 68, 0.45)';
+        profileAlertBanner.style.color = '#ef4444';
+      } else {
+        profileAlertBanner.style.background = 'rgba(16, 185, 129, 0.14)';
+        profileAlertBanner.style.border = '1px solid rgba(16, 185, 129, 0.45)';
+        profileAlertBanner.style.color = '#10b981';
+      }
+    }
+
+    function openProfileModal() {
+      if (!authToken || !currentUser || !profileModal) return;
+      if (userDropdownMenu) userDropdownMenu.classList.add('hidden');
+      if (profileAlertBanner) profileAlertBanner.classList.add('hidden');
+      if (profileUsernameInput) profileUsernameInput.value = currentUser.username || '';
+      if (profileEmailDisplay) profileEmailDisplay.textContent = currentUser.email || '-';
+      if (profileRoleSubtitle) {
+        profileRoleSubtitle.textContent = currentUser.isAdmin
+          ? 'Akun Superadmin — Kelola foto profil, username & password'
+          : 'Kelola foto profil, username & password akun Anda';
+      }
+      if (profileOtpInput) profileOtpInput.value = '';
+      if (profileNewPassInput) profileNewPassInput.value = '';
+      if (profileConfirmPassInput) profileConfirmPassInput.value = '';
+      updateUserNavbar();
+      profileModal.classList.remove('hidden');
+    }
+
+    function closeProfileModal() {
+      if (profileModal) profileModal.classList.add('hidden');
+    }
+
+    if (btnOpenProfileModal) btnOpenProfileModal.addEventListener('click', openProfileModal);
+    if (btnCloseProfileModal) btnCloseProfileModal.addEventListener('click', closeProfileModal);
+    if (btnCloseProfileFooter) btnCloseProfileFooter.addEventListener('click', closeProfileModal);
+
+    function resizeImageToAvatarDataUrl(file) {
+      return new Promise(function(resolve, reject) {
+        const reader = new FileReader();
+        reader.onerror = function() { reject(new Error('Gagal membaca file gambar.')); };
+        reader.onload = function(ev) {
+          const img = new Image();
+          img.onerror = function() { reject(new Error('File bukan gambar yang valid.')); };
+          img.onload = function() {
+            const size = 256;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            const minSide = Math.min(img.width, img.height);
+            const sx = (img.width - minSide) / 2;
+            const sy = (img.height - minSide) / 2;
+            ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+            resolve(canvas.toDataURL('image/jpeg', 0.85));
+          };
+          img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    if (profileAvatarInput) {
+      profileAvatarInput.addEventListener('change', async function(e) {
+        const file = e.target.files && e.target.files[0];
+        profileAvatarInput.value = '';
+        if (!file || !authToken || !currentUser) return;
+        try {
+          showProfileAlert('Mengunggah foto profil...', false);
+          const dataUrl = await resizeImageToAvatarDataUrl(file);
+          const res = await fetch('/api/auth/profile/avatar', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ' + authToken
+            },
+            body: JSON.stringify({ imageData: dataUrl })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            throw new Error(data.error || 'Gagal mengunggah foto.');
+          }
+          currentUser.avatarUrl = data.avatarUrl;
+          try { localStorage.setItem('arduiblok_user_data', JSON.stringify(currentUser)); } catch (err) {}
+          updateUserNavbar();
+          showProfileAlert('Foto profil berhasil diperbarui!', false);
+        } catch (err) {
+          showProfileAlert(err.message, true);
+        }
+      });
+    }
+
+    if (btnRemoveProfileAvatar) {
+      btnRemoveProfileAvatar.addEventListener('click', async function() {
         if (!authToken || !currentUser) return;
+        try {
+          const res = await fetch('/api/auth/profile/avatar', {
+            method: 'DELETE',
+            headers: { 'Authorization': 'Bearer ' + authToken }
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            throw new Error(data.error || 'Gagal menghapus foto.');
+          }
+          currentUser.avatarUrl = '';
+          try { localStorage.setItem('arduiblok_user_data', JSON.stringify(currentUser)); } catch (err) {}
+          updateUserNavbar();
+          showProfileAlert('Foto profil dihapus.', false);
+        } catch (err) {
+          showProfileAlert(err.message, true);
+        }
+      });
+    }
 
-        const nextName = prompt(
-          'Masukkan username baru (3–32 karakter, huruf/angka/spasi/_/./-):',
-          currentUser.username || ''
-        );
-        if (nextName === null) return;
-        const clean = nextName.trim();
-        if (!clean || clean === currentUser.username) return;
-
+    if (btnSaveProfileUsername) {
+      btnSaveProfileUsername.addEventListener('click', async function() {
+        if (!authToken || !currentUser || !profileUsernameInput) return;
+        const clean = profileUsernameInput.value.trim();
+        if (!clean) {
+          showProfileAlert('Username tidak boleh kosong.', true);
+          return;
+        }
         try {
           const res = await fetch('/api/auth/username', {
             method: 'PATCH',
@@ -1094,17 +1245,81 @@
           });
           const data = await res.json();
           if (!res.ok || !data.success) {
-            alert(data.error || 'Gagal mengubah username.');
-            return;
+            throw new Error(data.error || 'Gagal mengubah username.');
           }
           currentUser.username = data.user.username;
-          try {
-            localStorage.setItem('arduiblok_user_data', JSON.stringify(currentUser));
-          } catch (err) {}
-          updateAuthUI();
-          alert('Username berhasil diubah menjadi: ' + currentUser.username);
+          try { localStorage.setItem('arduiblok_user_data', JSON.stringify(currentUser)); } catch (err) {}
+          updateUserNavbar();
+          showProfileAlert('Username berhasil diubah menjadi: ' + currentUser.username, false);
         } catch (err) {
-          alert('Gagal terhubung ke server: ' + err.message);
+          showProfileAlert(err.message, true);
+        }
+      });
+    }
+
+    if (btnRequestProfilePassOtp) {
+      btnRequestProfilePassOtp.addEventListener('click', async function() {
+        if (!authToken || !currentUser) return;
+        btnRequestProfilePassOtp.disabled = true;
+        try {
+          showProfileAlert('Mengirim kode verifikasi ke email...', false);
+          const res = await fetch('/api/auth/password/request-otp', {
+            method: 'POST',
+            headers: { 'Authorization': 'Bearer ' + authToken }
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            throw new Error(data.error || 'Gagal mengirim kode OTP.');
+          }
+          showProfileAlert(data.message || 'Kode OTP terkirim ke email Anda.', false);
+        } catch (err) {
+          showProfileAlert(err.message, true);
+        } finally {
+          btnRequestProfilePassOtp.disabled = false;
+        }
+      });
+    }
+
+    if (btnSaveProfileNewPass) {
+      btnSaveProfileNewPass.addEventListener('click', async function() {
+        if (!authToken || !currentUser) return;
+        const otp = profileOtpInput ? profileOtpInput.value.trim() : '';
+        const p1 = profileNewPassInput ? profileNewPassInput.value : '';
+        const p2 = profileConfirmPassInput ? profileConfirmPassInput.value : '';
+        if (!otp) {
+          showProfileAlert('Masukkan kode OTP yang dikirim ke email Anda.', true);
+          return;
+        }
+        if (p1.length < 6) {
+          showProfileAlert('Password baru minimal 6 karakter.', true);
+          return;
+        }
+        if (p1 !== p2) {
+          showProfileAlert('Konfirmasi password tidak cocok.', true);
+          return;
+        }
+        btnSaveProfileNewPass.disabled = true;
+        try {
+          const res = await fetch('/api/auth/password/confirm', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ' + authToken
+            },
+            body: JSON.stringify({ otp, newPassword: p1 })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            throw new Error(data.error || 'Gagal memperbarui password.');
+          }
+          if (profileOtpInput) profileOtpInput.value = '';
+          if (profileNewPassInput) profileNewPassInput.value = '';
+          if (profileConfirmPassInput) profileConfirmPassInput.value = '';
+          showProfileAlert('Password berhasil diperbarui!', false);
+        } catch (err) {
+          showProfileAlert(err.message, true);
+        } finally {
+          btnSaveProfileNewPass.disabled = false;
         }
       });
     }

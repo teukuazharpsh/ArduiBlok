@@ -143,6 +143,15 @@ function updateUserUsername(userId, newUsername) {
   return { ok: true, user };
 }
 
+function updateUserAvatar(userId, avatarUrl) {
+  const user = dbData.users.find(u => u.id === userId);
+  if (!user) return null;
+  user.avatarUrl = avatarUrl ? String(avatarUrl) : '';
+  user.updatedAt = new Date().toISOString();
+  saveDatabaseSync();
+  return user;
+}
+
 // ── OTP Operations ───────────────────────────────────────────
 
 // purpose: 'verify' (verifikasi email pendaftaran) | 'reset' (lupa password)
@@ -460,6 +469,7 @@ module.exports = {
   verifyUser,
   updateUserPassword,
   updateUserUsername,
+  updateUserAvatar,
   saveOtp,
   getLatestOtp,
   incrementOtpAttempts,

@@ -1693,11 +1693,11 @@
               </div>
             </div>
 
-            <!-- Item Ubah Username -->
+            <!-- Item Profil Saya -->
             <div class="user-dropdown-divider"></div>
-            <button class="user-dropdown-item" id="btnRenameUsernameDropdown" type="button">
-              <svg class="svg-icon" viewBox="0 0 24 24" style="color: #0d9488;"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
-              <span>Ubah Username</span>
+            <button class="user-dropdown-item" id="btnOpenProfileModal" type="button">
+              <svg class="svg-icon" viewBox="0 0 24 24" style="color: #0d9488;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+              <span>Profil Saya</span>
             </button>
             <!-- Item Proyek Cloud Saya -->
             <div class="user-dropdown-divider"></div>
@@ -2173,6 +2173,74 @@
   <script src="auth.js?v=2.8"></script>
 
   <!-- Superadmin Server Management & Database Migration Panel -->
+  <!-- Modal Profil Saya (Foto Profil, Username, Ubah Password + OTP Email) -->
+  <div class="modal-overlay hidden" id="userProfileModal" style="z-index: 3150;">
+    <div class="modal-container" style="max-width: 500px; width: 95vw; background: var(--bg-secondary, #ffffff); border: 1px solid var(--border-color, #cbd5e1); box-shadow: 0 20px 50px rgba(0,0,0,0.35);">
+      <div class="modal-header" style="background: var(--bg-card, #f8fafc); border-bottom: 1px solid var(--border-color, #e2e8f0);">
+        <div class="modal-title-group">
+          <img src="logo.jpeg" alt="Logo ArduiBlok" class="modal-logo-img">
+          <div>
+            <h2 style="margin:0;font-size:15px;color:var(--text-primary, #0f172a);">👤 Profil Saya</h2>
+            <div id="profileRoleSubtitle" style="font-size:11.5px;color:var(--text-muted, #64748b);">Kelola foto profil, username, dan keamanan akun</div>
+          </div>
+        </div>
+        <button type="button" class="modal-close-btn" id="btnCloseProfileModal" title="Tutup">
+          <svg class="svg-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+
+      <div class="modal-body" style="max-height: 75vh; overflow-y: auto; background: var(--bg-secondary, #ffffff); padding: 16px; display: flex; flex-direction: column; gap: 14px;">
+        <div id="profileAlertBanner" class="hidden" style="padding: 10px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600;"></div>
+
+        <!-- 1. Foto Profil -->
+        <div style="padding: 14px; border-radius: 12px; background: var(--bg-card, #f8fafc); border: 1px solid var(--border-color, #cbd5e1);">
+          <div style="font-size: 13px; font-weight: 700; color: var(--text-primary, #0f172a); margin-bottom: 10px;">🖼️ Foto Profil</div>
+          <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+            <div id="profileAvatarPreview" style="width: 68px; height: 68px; border-radius: 50%; background: var(--accent-primary, #0d9488); color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 700; overflow: hidden; border: 2px solid var(--accent-primary, #0d9488); flex-shrink: 0;">?</div>
+            <div style="display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 180px;">
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <label class="btn btn-compile" style="padding: 6px 12px; font-size: 12px; cursor: pointer;">
+                  📷 Ganti Foto
+                  <input type="file" id="profileAvatarInput" accept="image/*" style="display: none;">
+                </label>
+                <button type="button" class="btn btn-secondary" id="btnRemoveProfileAvatar" style="padding: 6px 12px; font-size: 12px;">🗑️ Hapus Foto</button>
+              </div>
+              <div style="font-size: 11px; color: var(--text-muted, #64748b);">Format JPG/PNG/WebP. Foto otomatis disesuaikan ke ukuran 256×256 px.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Username -->
+        <div style="padding: 14px; border-radius: 12px; background: var(--bg-card, #f8fafc); border: 1px solid var(--border-color, #cbd5e1);">
+          <div style="font-size: 13px; font-weight: 700; color: var(--text-primary, #0f172a); margin-bottom: 8px;">✏️ Username</div>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <input type="text" id="profileUsernameInput" class="form-select" maxlength="32" placeholder="Masukkan username baru..." style="flex: 1; min-width: 0;">
+            <button type="button" class="btn btn-compile" id="btnSaveProfileUsername" style="padding: 7px 14px; font-size: 12px; white-space: nowrap;">Simpan</button>
+          </div>
+          <div style="margin-top: 6px; font-size: 11px; color: var(--text-muted, #64748b);">Email akun: <strong id="profileEmailDisplay">-</strong></div>
+        </div>
+
+        <!-- 3. Ubah Password (Wajib OTP Email) -->
+        <div style="padding: 14px; border-radius: 12px; background: var(--bg-card, #f8fafc); border: 1px solid var(--border-color, #cbd5e1);">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+            <div style="font-size: 13px; font-weight: 700; color: var(--text-primary, #0f172a);">🔒 Ubah Password</div>
+            <button type="button" class="btn btn-secondary" id="btnRequestProfilePassOtp" style="padding: 5px 10px; font-size: 11.5px;">📧 Kirim Kode ke Email</button>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <input type="text" id="profileOtpInput" class="form-select" maxlength="8" placeholder="Kode Verifikasi (OTP) dari Email" style="width: 100%; box-sizing: border-box;">
+            <input type="password" id="profileNewPassInput" class="form-select" placeholder="Password Baru (minimal 6 karakter)" style="width: 100%; box-sizing: border-box;">
+            <input type="password" id="profileConfirmPassInput" class="form-select" placeholder="Konfirmasi Password Baru" style="width: 100%; box-sizing: border-box;">
+            <button type="button" class="btn btn-compile" id="btnSaveProfileNewPass" style="padding: 8px 14px; font-size: 12.5px; width: 100%; justify-content: center;">Simpan Password Baru</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer" style="background: var(--bg-card, #f8fafc); border-top: 1px solid var(--border-color, #e2e8f0);">
+        <button type="button" class="btn btn-secondary" id="btnCloseProfileFooter">Tutup</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal Scan QR Absensi User -->
   <div class="modal-overlay hidden" id="attendanceScanModal" style="z-index: 3200;">
     <div class="modal-container" style="max-width: 440px; width: 94vw; background: var(--bg-secondary, #ffffff); border: 1px solid var(--border-color, #cbd5e1); box-shadow: 0 20px 50px rgba(0,0,0,0.35);">

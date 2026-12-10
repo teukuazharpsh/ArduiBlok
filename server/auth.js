@@ -6,9 +6,13 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const fs = require('fs');
+const path = require('path');
 const db = require('./db');
 const mailer = require('./mailer');
 const { isSuperAdmin } = require('./admin');
+
+const AVATARS_DIR = path.join(__dirname, 'data', 'avatars');
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'arduiblok_jwt_secret_key_2026';
@@ -37,6 +41,7 @@ function requireAuth(req, res, next) {
       id: user.id,
       username: user.username,
       email: user.email,
+      avatarUrl: user.avatarUrl || '',
       isAdmin: isSuperAdmin(user.email)
     };
     db.updateUserLastActive(user.id);
@@ -196,6 +201,7 @@ router.post('/verify-otp', async (req, res) => {
         id: user.id,
         username: user.username,
         email: user.email,
+        avatarUrl: user.avatarUrl || '',
         isAdmin: isAdmin
       }
     });
@@ -524,6 +530,7 @@ router.post('/login', async (req, res) => {
         id: user.id,
         username: user.username,
         email: user.email,
+        avatarUrl: user.avatarUrl || '',
         isAdmin: isAdmin
       }
     });
@@ -568,9 +575,140 @@ router.patch('/username', requireAuth, (req, res) => {
       id: result.user.id,
       username: result.user.username,
       email: result.user.email,
+      avatarUrl: result.user.avatarUrl || '',
       isAdmin: req.user.isAdmin
     }
   });
+});
+
+// ── 7c. Foto Profil (Avatar) ──────────────────────────────────
+router.get('/avatar/:userId', (req, res) => {
+  const safeId = String(req.params.userId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!safeId) return res.status(404).end();
+  const exts = ['.jpg', '.png', '.webp'];
+  for (const ext of exts) {
+    const filePath = path.join(AVATARS_DIR, `avatar_${safeId}${ext}`);
+    if (fs.existsSync(filePath)) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      return res.sendFile(filePath);
+    }
+  }
+  return res.status(404).end();
+});
+
+router.post('/profile/avatar', requireAuth, (req, res) => {
+  try {
+    const imageData = String((req.body && req.body.imageData) || '');
+    const m = imageData.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/i);
+    if (!m) {
+      return res.status(400).json({ success: false, error: 'Format gambar harus JPG, PNG, atau WebP.' });
+    }
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length > 600 * 1024) {
+      return res.status(400).json({ success: false, error: 'Ukuran foto maksimal 600 KB.' });
+    }
+    if (!fs.existsSync(AVATARS_DIR)) {
+      fs.mkdirSync(AVATARS_DIR, { recursive: true });
+    }
+    const safeId = String(req.user.id).replace(/[^a-zA-Z0-9_-]/g, '');
+    const ext = m[1].toLowerCase() === 'png' ? '.png' : (m[1].toLowerCase() === 'webp' ? '.webp' : '.jpg');
+    ['.jpg', '.png', '.webp'].forEach(oldExt => {
+      const oldPath = path.join(AVATARS_DIR, `avatar_${safeId}${oldExt}`);
+      if (fs.existsSync(oldPath)) {
+        try { fs.unlinkSync(oldPath); } catch (e) {}
+      }
+    });
+    fs.writeFileSync(path.join(AVATARS_DIR, `avatar_${safeId}${ext}`), buf);
+    const avatarUrl = `/api/auth/avatar/${safeId}?v=${Date.now()}`;
+    db.updateUserAvatar(req.user.id, avatarUrl);
+    return res.json({ success: true, avatarUrl, message: 'Foto profil berhasil diperbarui.' });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Gagal menyimpan foto profil: ' + err.message });
+  }
+});
+
+router.delete('/profile/avatar', requireAuth, (req, res) => {
+  try {
+    const safeId = String(req.user.id).replace(/[^a-zA-Z0-9_-]/g, '');
+    ['.jpg', '.png', '.webp'].forEach(ext => {
+      const p = path.join(AVATARS_DIR, `avatar_${safeId}${ext}`);
+      if (fs.existsSync(p)) {
+        try { fs.unlinkSync(p); } catch (e) {}
+      }
+    });
+    db.updateUserAvatar(req.user.id, '');
+    return res.json({ success: true, avatarUrl: '', message: 'Foto profil dihapus.' });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Gagal menghapus foto profil: ' + err.message });
+  }
+});
+
+// ── 7d. Ubah Password via Kode OTP Email ─────────────────────
+router.post('/password/request-otp', requireAuth, async (req, res) => {
+  try {
+    const email = req.user.email;
+    const recentCount = db.countRecentOtps(email, 'change_password', 10 * 60 * 1000);
+    if (recentCount >= 3) {
+      return res.status(429).json({
+        success: false,
+        error: 'Terlalu banyak permintaan kode OTP. Tunggu 10 menit sebelum meminta lagi.'
+      });
+    }
+    const otpCode = mailer.generateOtpCode();
+    db.saveOtp({
+      email,
+      otpCode,
+      expiresAtMs: 10 * 60 * 1000,
+      purpose: 'change_password'
+    });
+    await mailer.sendResetCodeEmail(email, req.user.username, otpCode);
+    return res.json({
+      success: true,
+      message: `Kode verifikasi telah dikirim ke ${email}.`
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Gagal mengirim kode OTP ke email: ' + err.message });
+  }
+});
+
+router.post('/password/confirm', requireAuth, async (req, res) => {
+  try {
+    const { otp, newPassword } = req.body || {};
+    const cleanOtp = String(otp || '').trim();
+    const passStr = String(newPassword || '');
+    if (!cleanOtp) {
+      return res.status(400).json({ success: false, error: 'Kode OTP wajib diisi.' });
+    }
+    if (passStr.length < 6) {
+      return res.status(400).json({ success: false, error: 'Password baru minimal 6 karakter.' });
+    }
+    const email = req.user.email;
+    const otpEntry = db.getLatestOtp(email, 'change_password');
+    if (!otpEntry) {
+      return res.status(400).json({ success: false, error: 'Belum ada kode OTP aktif. Silakan klik Kirim Kode OTP.' });
+    }
+    if (Date.now() > otpEntry.expiresAt) {
+      db.deleteOtpsForEmail(email, 'change_password');
+      return res.status(400).json({ success: false, error: 'Kode OTP sudah kedaluwarsa. Minta kode baru.' });
+    }
+    if ((otpEntry.attempts || 0) >= 5) {
+      db.deleteOtpsForEmail(email, 'change_password');
+      return res.status(429).json({ success: false, error: 'Terlalu banyak percobaan salah. Minta kode OTP baru.' });
+    }
+    if (otpEntry.code !== cleanOtp) {
+      db.incrementOtpAttempts(email, 'change_password');
+      return res.status(400).json({ success: false, error: 'Kode OTP salah.' });
+    }
+
+    const salt = await bcrypt.genSalt(10);
+    const hash = await bcrypt.hash(passStr, salt);
+    db.updateUserPassword(req.user.id, hash);
+    db.deleteOtpsForEmail(email, 'change_password');
+
+    return res.json({ success: true, message: 'Password berhasil diperbarui!' });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Gagal memperbarui password: ' + err.message });
+  }
 });
 
 // ── 8. Heartbeat / Sinyal Keaktifan Pengguna ─────────────────
