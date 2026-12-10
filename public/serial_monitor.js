@@ -38,7 +38,138 @@
     return /Android|Mobile/i.test(navigator.userAgent);
   }
 
+  function AndroidNativePort(info) {
+    this.info = info || {};
+    this.opened = false;
+    this.readable = null;
+    this.writable = null;
+    this._dtr = false;
+    this._rts = false;
+    this._controller = null;
+  }
+
+  AndroidNativePort.prototype.getInfo = function() {
+    return {
+      usbVendorId: this.info.vendorId || undefined,
+      usbProductId: this.info.productId || undefined
+    };
+  };
+
+  AndroidNativePort.prototype.setSignals = async function(signals) {
+    if (!signals || !window.ArduiBlokAndroidUSB) return;
+    if (signals.dataTerminalReady !== undefined) this._dtr = !!signals.dataTerminalReady;
+    if (signals.requestToSend !== undefined) this._rts = !!signals.requestToSend;
+    window.ArduiBlokAndroidUSB.setSignals(this._dtr, this._rts);
+  };
+
+  AndroidNativePort.prototype.open = async function(options) {
+    if (this.opened) return;
+    var baud = (options && options.baudRate) ? options.baudRate : 115200;
+    var self = this;
+
+    this.readable = new ReadableStream({
+      start: function(controller) {
+        self._controller = controller;
+        window.__arduiblokOnAndroidSerialData = function(b64) {
+          if (!self.opened || !self._controller || !b64) return;
+          try {
+            var bin = atob(b64);
+            var bytes = new Uint8Array(bin.length);
+            for (var i = 0; i < bin.length; i++) {
+              bytes[i] = bin.charCodeAt(i);
+            }
+            if (bytes.length > 0) {
+              self._controller.enqueue(bytes);
+            }
+          } catch (e) {}
+        };
+      },
+      cancel: function() {
+        self._controller = null;
+      }
+    });
+
+    this.writable = new WritableStream({
+      write: async function(chunk) {
+        if (!self.opened || !window.ArduiBlokAndroidUSB) {
+          throw new Error('Port USB Android belum terbuka.');
+        }
+        var bytes = (chunk instanceof Uint8Array) ? chunk : new Uint8Array(chunk);
+        var binary = '';
+        for (var i = 0; i < bytes.length; i++) {
+          binary += String.fromCharCode(bytes[i]);
+        }
+        var ok = window.ArduiBlokAndroidUSB.writeBase64(btoa(binary));
+        if (!ok) {
+          throw new Error('Gagal mengirim data ke perangkat USB Android.');
+        }
+      }
+    });
+
+    var resJson = window.ArduiBlokAndroidUSB.openDevice(this.info.deviceId || -1, baud);
+    var res = {};
+    try { res = JSON.parse(resJson || '{}'); } catch (e) {}
+    if (!res.ok) {
+      throw new Error(res.error || 'Gagal membuka port USB Android.');
+    }
+    this.opened = true;
+  };
+
+  AndroidNativePort.prototype.close = async function() {
+    this.opened = false;
+    window.__arduiblokOnAndroidSerialData = null;
+    try {
+      if (this._controller) this._controller.close();
+    } catch (e) {}
+    this._controller = null;
+    this.readable = null;
+    this.writable = null;
+    if (window.ArduiBlokAndroidUSB && window.ArduiBlokAndroidUSB.closeDevice) {
+      try { window.ArduiBlokAndroidUSB.closeDevice(); } catch (e) {}
+    }
+  };
+
+  var AndroidNativeSerial = {
+    getPorts: async function() {
+      if (!window.ArduiBlokAndroidUSB) return [];
+      try {
+        var list = JSON.parse(window.ArduiBlokAndroidUSB.listDevices() || '[]');
+        return list.map(function(d) { return new AndroidNativePort(d); });
+      } catch (e) {
+        return [];
+      }
+    },
+    requestPort: function() {
+      return new Promise(function(resolve, reject) {
+        if (!window.ArduiBlokAndroidUSB) {
+          reject(new Error('Bridge USB Android tidak tersedia.'));
+          return;
+        }
+        window.__arduiblokOnAndroidDeviceSelected = function(resJson) {
+          try {
+            var res = JSON.parse(resJson || '{}');
+            if (res.ok && res.device) {
+              resolve(new AndroidNativePort(res.device));
+            } else {
+              var err = new Error(res.error || 'Perangkat USB tidak dipilih.');
+              if (res.cancelled) err.name = 'NotFoundError';
+              reject(err);
+            }
+          } catch (e) {
+            reject(e);
+          }
+        };
+        window.ArduiBlokAndroidUSB.requestDevice();
+      });
+    }
+  };
+
   function getSerialAPI() {
+    // Jika berjalan di dalam APK Android ArduiBlok (WebView + usb-serial-for-android),
+    // gunakan driver USB OTG native Android untuk kompatibilitas maksimal (AVR, ESP8266, ESP32).
+    if (window.ArduiBlokAndroidUSB) {
+      return AndroidNativeSerial;
+    }
     // Pada HP Android, Chrome 'navigator.serial' hanya mendeteksi Bluetooth RFCOMM,
     // bukan kabel fisik USB OTG! Oleh karena itu, di Android wajib memprioritaskan WebUSB UniversalSerial (CH340 & CDC).
     if (isAndroidDevice() && window.ArduiBlokUniversalSerial && 'usb' in navigator) {
