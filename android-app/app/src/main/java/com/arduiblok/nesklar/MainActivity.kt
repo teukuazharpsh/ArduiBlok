@@ -8,6 +8,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
@@ -16,15 +18,22 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.util.Base64
+import android.view.Gravity
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,10 +50,18 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
 
     companion object {
         private const val ACTION_USB_PERMISSION = "com.arduiblok.nesklar.USB_PERMISSION"
+        private const val PREFS_NAME = "arduiblok_server_prefs"
+        private const val KEY_SERVER_MODE = "server_mode"
+        private const val KEY_CUSTOM_URL = "custom_url"
+        private const val MODE_MAIN = "main"
+        private const val MODE_BACKUP = "backup"
+        private const val MODE_CUSTOM = "custom"
+        private const val URL_BACKUP = "http://192.168.0.181:3000"
     }
 
     private lateinit var webView: WebView
     private lateinit var usbManager: UsbManager
+    private var lastLoadedUrl: String = ""
 
     private var serialPort: UsbSerialPort? = null
     private var usbConnection: UsbDeviceConnection? = null
@@ -90,8 +107,38 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             registerReceiver(usbPermissionReceiver, filter)
         }
 
+        val rootContainer = FrameLayout(this)
         webView = WebView(this)
-        setContentView(webView)
+        rootContainer.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        val btnSwitchServer = TextView(this).apply {
+            text = "⚙ Server"
+            textSize = 11f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            setPadding(24, 12, 24, 12)
+            alpha = 0.78f
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#CC0F172A"))
+                cornerRadius = 32f
+                setStroke(2, Color.parseColor("#475569"))
+            }
+            setOnClickListener { showServerSelectorDialog() }
+        }
+        val btnParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.START
+            setMargins(20, 0, 0, 20)
+        }
+        rootContainer.addView(btnSwitchServer, btnParams)
+        setContentView(rootContainer)
 
         val settings = webView.settings
         settings.javaScriptEnabled = true
@@ -107,6 +154,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
         webView.addJavascriptInterface(AndroidUsbBridge(), "ArduiBlokAndroidUSB")
+        webView.addJavascriptInterface(AndroidUiBridge(), "ArduiBlokAndroidUI")
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -119,6 +167,26 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                     true
                 } catch (_: Exception) {
                     false
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: WebResourceError
+            ) {
+                if (request.isForMainFrame) {
+                    showOfflineServerPage()
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView,
+                request: WebResourceRequest,
+                errorResponse: WebResourceResponse
+            ) {
+                if (request.isForMainFrame && errorResponse.statusCode >= 500) {
+                    showOfflineServerPage()
                 }
             }
         }
@@ -175,7 +243,154 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             }
         })
 
-        webView.loadUrl(getString(R.string.arduiblok_url))
+        loadSelectedServer()
+    }
+
+    private fun getActiveServerMode(): String {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_SERVER_MODE, MODE_MAIN) ?: MODE_MAIN
+    }
+
+    private fun getActiveServerUrl(): String {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return when (getActiveServerMode()) {
+            MODE_BACKUP -> URL_BACKUP
+            MODE_CUSTOM -> {
+                val custom = prefs.getString(KEY_CUSTOM_URL, "")?.trim().orEmpty()
+                if (custom.startsWith("http://") || custom.startsWith("https://")) custom
+                else getString(R.string.arduiblok_url)
+            }
+            else -> getString(R.string.arduiblok_url)
+        }
+    }
+
+    private fun getActiveServerLabel(): String {
+        return when (getActiveServerMode()) {
+            MODE_BACKUP -> "Server Lokal (Cadangan)"
+            MODE_CUSTOM -> "Server Kustom"
+            else -> "Server Utama"
+        }
+    }
+
+    private fun loadSelectedServer() {
+        lastLoadedUrl = getActiveServerUrl()
+        webView.loadUrl(lastLoadedUrl)
+    }
+
+    private fun showServerSelectorDialog() {
+        val currentMode = getActiveServerMode()
+        val checkedIndex = when (currentMode) {
+            MODE_MAIN -> 0
+            MODE_BACKUP -> 1
+            else -> 2
+        }
+        val labels = arrayOf(
+            "Server Utama",
+            "Server Lokal (Cadangan)",
+            "Server Kustom (Input Manual)"
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("Pilih Server ArduiBlok")
+            .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
+                when (which) {
+                    0 -> {
+                        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putString(KEY_SERVER_MODE, MODE_MAIN)
+                            .apply()
+                        dialog.dismiss()
+                        Toast.makeText(this, "Beralih ke Server Utama", Toast.LENGTH_SHORT).show()
+                        loadSelectedServer()
+                    }
+                    1 -> {
+                        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putString(KEY_SERVER_MODE, MODE_BACKUP)
+                            .apply()
+                        dialog.dismiss()
+                        Toast.makeText(this, "Beralih ke Server Lokal (Cadangan)", Toast.LENGTH_SHORT).show()
+                        loadSelectedServer()
+                    }
+                    2 -> {
+                        dialog.dismiss()
+                        showCustomUrlDialog()
+                    }
+                }
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private fun showCustomUrlDialog() {
+        val input = EditText(this).apply {
+            hint = "Contoh: http://192.168.1.10:3000"
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Masukkan Alamat Server Kustom")
+            .setView(input)
+            .setPositiveButton("Simpan & Muat") { _, _ ->
+                var raw = input.text.toString().trim()
+                if (raw.isNotEmpty() && !raw.startsWith("http://") && !raw.startsWith("https://")) {
+                    raw = "http://$raw"
+                }
+                if (raw.isEmpty()) {
+                    Toast.makeText(this, "Alamat server tidak boleh kosong.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_SERVER_MODE, MODE_CUSTOM)
+                    .putString(KEY_CUSTOM_URL, raw)
+                    .apply()
+                Toast.makeText(this, "Beralih ke Server Kustom", Toast.LENGTH_SHORT).show()
+                loadSelectedServer()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun showOfflineServerPage() {
+        val label = getActiveServerLabel()
+        val html = """
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <style>
+                body { margin:0; font-family: sans-serif; background:#0F172A; color:#E2E8F0; display:flex; align-items:center; justify-content:center; min-height:100vh; padding:24px; box-sizing:border-box; }
+                .card { max-width:360px; width:100%; background:#1E293B; border:1px solid #334155; border-radius:16px; padding:24px; text-align:center; }
+                h2 { margin:0 0 8px; font-size:18px; color:#F8FAFC; }
+                p { margin:0 0 20px; font-size:13px; color:#94A3B8; line-height:1.5; }
+                .btn { display:block; width:100%; padding:12px; border:none; border-radius:10px; font-size:14px; font-weight:600; cursor:pointer; margin-bottom:10px; }
+                .btn-primary { background:#0D9488; color:#FFFFFF; }
+                .btn-secondary { background:#334155; color:#E2E8F0; margin-bottom:0; }
+              </style>
+            </head>
+            <body>
+              <div class="card">
+                <h2>Tidak Dapat Terhubung</h2>
+                <p><strong>$label</strong> sedang tidak merespons atau jaringan Anda terputus. Silakan coba lagi atau pindah ke server lain.</p>
+                <button class="btn btn-primary" onclick="ArduiBlokAndroidUI.openServerSelector()">Ganti Server</button>
+                <button class="btn btn-secondary" onclick="ArduiBlokAndroidUI.reloadServer()">Coba Muat Ulang</button>
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
+        webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+    }
+
+    inner class AndroidUiBridge {
+        @JavascriptInterface
+        fun openServerSelector() {
+            runOnUiThread { showServerSelectorDialog() }
+        }
+
+        @JavascriptInterface
+        fun reloadServer() {
+            runOnUiThread { loadSelectedServer() }
+        }
     }
 
     override fun onDestroy() {
