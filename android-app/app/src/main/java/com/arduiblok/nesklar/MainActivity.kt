@@ -1,5 +1,6 @@
 package com.arduiblok.nesklar
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.app.DownloadManager
@@ -8,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.hardware.usb.UsbDevice
@@ -17,6 +19,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.Settings
 import android.text.InputType
 import android.util.Base64
 import android.view.Gravity
@@ -40,12 +43,15 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import com.hoho.android.usbserial.util.SerialInputOutputManager
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 
 class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
@@ -59,11 +65,15 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         private const val KEY_BACKUP_URL = "backup_url"
         private const val MODE_MAIN = "main"
         private const val MODE_BACKUP = "backup"
+        private const val KEY_STORAGE_PROMPTED = "storage_prompted"
+        private const val ROOT_FOLDER_NAME = "ArduiBlok"
     }
 
     private lateinit var webView: WebView
     private lateinit var usbManager: UsbManager
     private var lastLoadedUrl: String = ""
+    private var pendingSaveFilename: String? = null
+    private var pendingSaveBase64: String? = null
 
     private var serialPort: UsbSerialPort? = null
     private var usbConnection: UsbDeviceConnection? = null
@@ -79,6 +89,26 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         fileUploadCallback = null
         val results = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
         callback.onReceiveValue(results)
+    }
+
+    private val legacyStoragePermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val ok = grants.values.any { it } || hasStoragePermission()
+        if (ok) {
+            ensureArduiBlokFolders()
+            flushPendingFileSave()
+        }
+    }
+
+    private val manageStorageLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (hasStoragePermission()) {
+            ensureArduiBlokFolders()
+            saveServerConfigToFile()
+            flushPendingFileSave()
+        }
     }
 
     private val usbPermissionReceiver = object : BroadcastReceiver() {
@@ -157,8 +187,14 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
 
         webView.addJavascriptInterface(AndroidUsbBridge(), "ArduiBlokAndroidUSB")
         webView.addJavascriptInterface(AndroidUiBridge(), "ArduiBlokAndroidUI")
+        webView.addJavascriptInterface(AndroidStorageBridge(), "ArduiBlokAndroidStorage")
 
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String?) {
+                super.onPageFinished(view, url)
+                injectBlobDownloadInterceptor()
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
                 if (url.startsWith("http://") || url.startsWith("https://")) {
@@ -216,10 +252,12 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         }
 
         webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
-            if (url.startsWith("http://") || url.startsWith("https://")) {
+            if (url.startsWith("blob:") || url.startsWith("data:")) {
+                handleBlobOrDataDownload(url, contentDisposition, mimetype)
+            } else if (url.startsWith("http://") || url.startsWith("https://")) {
                 try {
-                    val request = DownloadManager.Request(Uri.parse(url))
                     val filename = URLUtil.guessFileName(url, contentDisposition, mimetype)
+                    val request = DownloadManager.Request(Uri.parse(url))
                     request.setMimeType(mimetype)
                     request.addRequestHeader("User-Agent", userAgent)
                     request.setTitle(filename)
@@ -244,6 +282,13 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                 }
             }
         })
+
+        if (hasStoragePermission()) {
+            ensureArduiBlokFolders()
+            loadServerConfigFromFileIfNeeded()
+        } else {
+            promptStoragePermissionOnce()
+        }
 
         loadSelectedServer()
     }
@@ -294,6 +339,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                             .edit()
                             .putString(KEY_SERVER_MODE, MODE_MAIN)
                             .apply()
+                        saveServerConfigToFile()
                         dialog.dismiss()
                         Toast.makeText(this, "Beralih ke Server Utama", Toast.LENGTH_SHORT).show()
                         loadSelectedServer()
@@ -373,6 +419,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                     .putString(KEY_BACKUP_PORT, rawPort)
                     .putString(KEY_BACKUP_URL, finalUrl)
                     .apply()
+                saveServerConfigToFile()
                 Toast.makeText(this, "Beralih ke Server Cadangan", Toast.LENGTH_SHORT).show()
                 loadSelectedServer()
             }
@@ -419,6 +466,231 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         @JavascriptInterface
         fun reloadServer() {
             runOnUiThread { loadSelectedServer() }
+        }
+    }
+
+    private fun hasStoragePermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun promptStoragePermissionOnce() {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_STORAGE_PROMPTED, false)) return
+        prefs.edit().putBoolean(KEY_STORAGE_PROMPTED, true).apply()
+        requestStoragePermissionWithDialog()
+    }
+
+    private fun requestStoragePermissionWithDialog() {
+        if (hasStoragePermission()) {
+            ensureArduiBlokFolders()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Izin Penyimpanan ArduiBlok")
+            .setMessage("Izinkan akses penyimpanan agar ArduiBlok dapat menyimpan file program (.tazp, .hex, .bin), desain robot, dan konfigurasi ke folder /ArduiBlok di penyimpanan utama HP Anda.")
+            .setPositiveButton("Izinkan") { _, _ ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    try {
+                        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                            data = Uri.parse("package:$packageName")
+                        }
+                        manageStorageLauncher.launch(intent)
+                    } catch (_: Exception) {
+                        manageStorageLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    }
+                } else {
+                    legacyStoragePermLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.READ_EXTERNAL_STORAGE,
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE
+                        )
+                    )
+                }
+            }
+            .setNegativeButton("Nanti", null)
+            .show()
+    }
+
+    private fun getArduiBlokRootDir(): File {
+        return File(Environment.getExternalStorageDirectory(), ROOT_FOLDER_NAME)
+    }
+
+    private fun ensureArduiBlokFolders() {
+        if (!hasStoragePermission()) return
+        try {
+            val root = getArduiBlokRootDir()
+            File(root, "program").mkdirs()
+            File(root, "desain-robot").mkdirs()
+            File(root, "config").mkdirs()
+        } catch (_: Exception) {}
+    }
+
+    private fun saveServerConfigToFile() {
+        if (!hasStoragePermission()) return
+        try {
+            ensureArduiBlokFolders()
+            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val json = JSONObject().apply {
+                put("serverMode", prefs.getString(KEY_SERVER_MODE, MODE_MAIN))
+                put("backupHost", prefs.getString(KEY_BACKUP_HOST, ""))
+                put("backupPort", prefs.getString(KEY_BACKUP_PORT, ""))
+                put("backupUrl", prefs.getString(KEY_BACKUP_URL, ""))
+            }
+            val cfgFile = File(File(getArduiBlokRootDir(), "config"), "server_config.json")
+            cfgFile.writeText(json.toString(2))
+        } catch (_: Exception) {}
+    }
+
+    private fun loadServerConfigFromFileIfNeeded() {
+        if (!hasStoragePermission()) return
+        try {
+            val cfgFile = File(File(getArduiBlokRootDir(), "config"), "server_config.json")
+            if (!cfgFile.exists()) {
+                saveServerConfigToFile()
+                return
+            }
+            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (prefs.getString(KEY_BACKUP_URL, "").isNullOrEmpty()) {
+                val json = JSONObject(cfgFile.readText())
+                prefs.edit()
+                    .putString(KEY_SERVER_MODE, json.optString("serverMode", MODE_MAIN))
+                    .putString(KEY_BACKUP_HOST, json.optString("backupHost", ""))
+                    .putString(KEY_BACKUP_PORT, json.optString("backupPort", ""))
+                    .putString(KEY_BACKUP_URL, json.optString("backupUrl", ""))
+                    .apply()
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun resolveSubfolderForFile(filename: String): String {
+        val lower = filename.lowercase()
+        return when {
+            lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
+                lower.endsWith(".svg") || lower.endsWith(".webp") || lower.contains("robot") -> "desain-robot"
+            lower.endsWith(".json") && lower.contains("config") -> "config"
+            else -> "program"
+        }
+    }
+
+    private fun saveFileToArduiBlokStorage(rawFilename: String, dataUrlOrBase64: String) {
+        val safeName = rawFilename.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "arduiblok_file.bin" }
+        val base64Part = if (dataUrlOrBase64.contains(",")) {
+            dataUrlOrBase64.substringAfter(",")
+        } else {
+            dataUrlOrBase64
+        }
+
+        if (!hasStoragePermission()) {
+            pendingSaveFilename = safeName
+            pendingSaveBase64 = base64Part
+            runOnUiThread { requestStoragePermissionWithDialog() }
+            return
+        }
+
+        try {
+            ensureArduiBlokFolders()
+            val subfolder = resolveSubfolderForFile(safeName)
+            val targetDir = File(getArduiBlokRootDir(), subfolder)
+            targetDir.mkdirs()
+            val targetFile = File(targetDir, safeName)
+            val bytes = Base64.decode(base64Part, Base64.DEFAULT)
+            FileOutputStream(targetFile).use { it.write(bytes) }
+            runOnUiThread {
+                Toast.makeText(
+                    this,
+                    "Tersimpan di ArduiBlok/$subfolder/$safeName",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        } catch (e: Exception) {
+            runOnUiThread {
+                Toast.makeText(this, "Gagal menyimpan file: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun flushPendingFileSave() {
+        val name = pendingSaveFilename ?: return
+        val data = pendingSaveBase64 ?: return
+        pendingSaveFilename = null
+        pendingSaveBase64 = null
+        saveFileToArduiBlokStorage(name, data)
+    }
+
+    private fun injectBlobDownloadInterceptor() {
+        val js = """
+            (function() {
+              if (window.__arduiblokBlobHooked) return;
+              window.__arduiblokBlobHooked = true;
+              var origClick = HTMLAnchorElement.prototype.click;
+              HTMLAnchorElement.prototype.click = function() {
+                try {
+                  var href = this.getAttribute('href') || this.href || '';
+                  var dl = this.getAttribute('download') || this.download || '';
+                  if (dl) window.__arduiblokLastDownloadName = dl;
+                  if (window.ArduiBlokAndroidStorage && (href.indexOf('blob:') === 0 || href.indexOf('data:') === 0)) {
+                    var anchor = this;
+                    var args = arguments;
+                    var fname = dl || ('arduiblok_' + Date.now() + '.bin');
+                    if (href.indexOf('data:') === 0) {
+                      window.ArduiBlokAndroidStorage.saveBase64File(fname, href);
+                      return;
+                    }
+                    fetch(href).then(function(r) { return r.blob(); }).then(function(blob) {
+                      var reader = new FileReader();
+                      reader.onloadend = function() {
+                        if (reader.result) {
+                          window.ArduiBlokAndroidStorage.saveBase64File(fname, reader.result);
+                        }
+                      };
+                      reader.readAsDataURL(blob);
+                    }).catch(function() {
+                      origClick.apply(anchor, args);
+                    });
+                    return;
+                  }
+                } catch (e) {}
+                return origClick.apply(this, arguments);
+              };
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(js, null)
+    }
+
+    private fun handleBlobOrDataDownload(url: String, contentDisposition: String?, mimetype: String?) {
+        val guessed = URLUtil.guessFileName(url, contentDisposition, mimetype)
+        val js = """
+            (function() {
+              var u = ${JSONObject.quote(url)};
+              var fname = window.__arduiblokLastDownloadName || ${JSONObject.quote(guessed)};
+              if (!window.ArduiBlokAndroidStorage) return;
+              if (u.indexOf('data:') === 0) {
+                window.ArduiBlokAndroidStorage.saveBase64File(fname, u);
+                return;
+              }
+              fetch(u).then(function(r) { return r.blob(); }).then(function(blob) {
+                var reader = new FileReader();
+                reader.onloadend = function() {
+                  if (reader.result) {
+                    window.ArduiBlokAndroidStorage.saveBase64File(fname, reader.result);
+                  }
+                };
+                reader.readAsDataURL(blob);
+              });
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(js, null)
+    }
+
+    inner class AndroidStorageBridge {
+        @JavascriptInterface
+        fun saveBase64File(filename: String, dataUrlOrBase64: String) {
+            saveFileToArduiBlokStorage(filename, dataUrlOrBase64)
         }
     }
 
