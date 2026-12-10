@@ -1714,11 +1714,31 @@ body.mode-text #tabCode {
     height: 13px;
   }
 
-  /* Baris 4 Kolom 2: Tombol Compile */
-  .mobile-header-compile-btn {
+  /* Baris 4 Kolom 2: Tombol Compile & File Baru (Khusus Mobile) */
+  .mobile-header-row4-actions {
     display: inline-flex !important;
     grid-column: 2;
     grid-row: 4;
+    align-items: center;
+    gap: 6px;
+    justify-self: end;
+  }
+
+  .mobile-header-compile-btn {
+    display: inline-flex !important;
+  }
+
+  .mobile-header-newfile-btn {
+    display: inline-flex !important;
+    height: 34px;
+    padding: 0 10px !important;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: var(--radius-md) !important;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    box-sizing: border-box;
   }
 
   .floating-compile-btn {
@@ -7471,8 +7491,10 @@ body.mode-text #blocklyDiv {
   }
 }
 
-/* Tombol Compile khusus mobile disembunyikan di desktop */
-.mobile-header-compile-btn {
+/* Tombol Compile & File Baru khusus mobile disembunyikan di desktop */
+.mobile-header-row4-actions,
+.mobile-header-compile-btn,
+.mobile-header-newfile-btn {
   display: none;
 }
 

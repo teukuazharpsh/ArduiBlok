@@ -238,11 +238,11 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                 fileUploadCallback?.onReceiveValue(null)
                 fileUploadCallback = filePathCallback
                 return try {
-                    val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*"
                     }
-                    fileChooserLauncher.launch(intent)
+                    fileChooserLauncher.launch(Intent.createChooser(intent, "Pilih File Program / Desain"))
                     true
                 } catch (_: Exception) {
                     fileUploadCallback = null

@@ -1580,21 +1580,32 @@
         <input type="text" id="projectNameInput" class="project-name-input" placeholder="Nama project..." spellcheck="false" autocomplete="off" maxlength="50" title="Ketik nama file untuk .tazp dan .hex">
       </div>
 
-      <!-- Tombol Compile Khusus Mobile (di samping nama file) -->
-      <button class="btn btn-compile mobile-header-compile-btn" id="btnMobileHeaderCompile" title="Compile sketch ke file biner mikrokontroler">
-        <svg class="svg-icon btn-compile-icon" viewBox="0 0 24 24">
-          <polygon points="5 3 19 12 5 21 5 3"></polygon>
-        </svg>
-        <svg class="svg-icon btn-compile-spinner" viewBox="0 0 24 24">
-          <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.5" fill="none" opacity="0.25"></circle>
-          <path d="M21 12a9 9 0 1 1-6.219-8.56" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" fill="none"></path>
-        </svg>
-        <span class="btn-text">Compile</span>
-      </button>
+      <!-- Tombol Compile & File Baru Khusus Mobile (di samping nama file) -->
+      <div class="mobile-header-row4-actions">
+        <button class="btn btn-compile mobile-header-compile-btn" id="btnMobileHeaderCompile" title="Compile sketch ke file biner mikrokontroler">
+          <svg class="svg-icon btn-compile-icon" viewBox="0 0 24 24">
+            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+          </svg>
+          <svg class="svg-icon btn-compile-spinner" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.5" fill="none" opacity="0.25"></circle>
+            <path d="M21 12a9 9 0 1 1-6.219-8.56" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" fill="none"></path>
+          </svg>
+          <span class="btn-text">Compile</span>
+        </button>
+        <button type="button" class="btn btn-secondary mobile-header-newfile-btn" id="btnMobileNewFile" title="Buat file program baru">
+          <svg class="svg-icon" viewBox="0 0 24 24" style="width:14px;height:14px;">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="12" y1="18" x2="12" y2="12"></line>
+            <line x1="9" y1="15" x2="15" y2="15"></line>
+          </svg>
+          <span>Baru</span>
+        </button>
+      </div>
 
       <div class="header-actions">
-        <!-- Input File Tersembunyi untuk Buka Project -->
-        <input type="file" id="projectFileInput" accept=".tazp,.xml,.ino,.cpp,.c,.txt" style="display: none;">
+        <!-- Input File Tersembunyi untuk Buka Project (accept */* agar .ino & .tazp tidak diblokir pemilih file Android) -->
+        <input type="file" id="projectFileInput" style="display: none;">
 
         <!-- Tombol Buka File Project -->
         <button class="btn btn-secondary" id="btnOpenFile" title="Buka File Project (.tazp / .ino / .xml)">
@@ -2616,6 +2627,30 @@
     // ── DOM References ────────────────────────────────────
     const blocklyDiv = document.getElementById('blocklyDiv');
     const workspaceContainer = document.getElementById('workspaceContainer');
+    const btnMobileNewFile = document.getElementById('btnMobileNewFile');
+    if (btnMobileNewFile) {
+      btnMobileNewFile.addEventListener('click', function() {
+        const hasBlocks = workspace ? workspace.getAllBlocks(false).length > 0 : false;
+        const hasText = currentAppMode === 'text' && window.ArduiBlokEditor && (window.ArduiBlokEditor.getValue() || '').trim().length > 0;
+        if (hasBlocks || hasText) {
+          if (!confirm('Buat file program baru yang kosong?\n\nPastikan perubahan saat ini sudah disimpan jika masih diperlukan.')) return;
+        }
+        if (currentAppMode === 'text' && window.ArduiBlokEditor) {
+          const blankCode = 'void setup() {\n  \n}\n\nvoid loop() {\n  \n}\n';
+          window.ArduiBlokEditor.setValue(blankCode);
+          try { localStorage.setItem('arduiblok_text_code', blankCode); } catch (e) {}
+        } else if (workspace) {
+          workspace.clear();
+          if (typeof generateCode === 'function') generateCode();
+          try { localStorage.setItem('arduiblok_saved_workspace', ''); } catch (e) {}
+        }
+        if (projectNameInput) {
+          projectNameInput.value = 'Proyek Baru';
+          try { localStorage.setItem('arduiblok_current_project_name', 'Proyek Baru'); } catch (e) {}
+        }
+      });
+    }
+
     const btnCompile = document.getElementById('btnCompile');
     const btnMobileHeaderCompile = document.getElementById('btnMobileHeaderCompile');
     if (btnCompile && btnMobileHeaderCompile) {
@@ -3778,17 +3813,26 @@
       }
 
       const isTextFile = /\.(ino|cpp|c|txt)$/i.test(file.name);
+      const isBlockFile = /\.(tazp|abk|xml)$/i.test(file.name);
+      if (!isTextFile && !isBlockFile) {
+        alert('Format file tidak didukung. Pilih file .ino, .cpp, .c, .txt, .tazp, atau .xml.');
+        return;
+      }
 
       const reader = new FileReader();
       reader.onload = function(e) {
         try {
           const content = e.target.result;
-          if (isTextFile || currentAppMode === 'text') {
+          if (isTextFile) {
             if (window.ArduiBlokEditor) {
               setAppMode('text');
               window.ArduiBlokEditor.setValue(content);
+              try { localStorage.setItem('arduiblok_text_code', content || ''); } catch (err2) {}
             }
           } else {
+            if (typeof setAppMode === 'function' && currentAppMode === 'text') {
+              setAppMode('block');
+            }
             const xmlDom = Blockly.utils.xml.textToDom(content);
             workspace.clear();
             Blockly.Xml.domToWorkspace(xmlDom, workspace);
