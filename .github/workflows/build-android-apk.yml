@@ -30,15 +30,43 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Compute App Version
+        id: version
+        run: |
+          V_CODE=$((10 + GITHUB_RUN_NUMBER))
+          V_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          echo "code=$V_CODE" >> $GITHUB_OUTPUT
+          echo "name=$V_NAME" >> $GITHUB_OUTPUT
+          echo "Building ArduiBlok v$V_NAME (versionCode=$V_CODE)"
+
+      - name: Prepare Persistent Release Keystore
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > /tmp/arduiblok-release.jks
+            echo "path=/tmp/arduiblok-release.jks" >> $GITHUB_OUTPUT
+            echo "Keystore tetap berhasil dimuat dari GitHub Secrets."
+          else
+            echo "::warning::Secret ANDROID_KEYSTORE_BASE64 belum diset! APK memakai debug keystore sementara."
+            echo "path=" >> $GITHUB_OUTPUT
+          fi
+
       - name: Build APK
-        run: gradle assembleRelease --no-daemon
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle assembleRelease -PappVersionCode=${{ steps.version.outputs.code }} -PappVersionName=${{ steps.version.outputs.name }} --no-daemon
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/ArduiBlok-nesklar.apk
+        run: cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/ArduiBlok-nesklar-v${{ steps.version.outputs.name }}.apk"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ArduiBlok-Android-APK
-          path: android-app/app/build/outputs/apk/release/ArduiBlok-nesklar.apk
+          name: ArduiBlok-Android-v${{ steps.version.outputs.name }}
+          path: android-app/app/build/outputs/apk/release/ArduiBlok-nesklar-v${{ steps.version.outputs.name }}.apk
           retention-days: 30
