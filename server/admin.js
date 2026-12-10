@@ -10,6 +10,7 @@ const path = require('path');
 const { execSync, spawn } = require('child_process');
 const db = require('./db');
 const gdriveBackup = require('./gdrive_backup');
+const { createAdminAttendanceRouter } = require('./attendance');
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'arduiblok_jwt_secret_key_2026';
@@ -516,6 +517,8 @@ router.get('/projects/:id', (req, res) => {
     return res.status(500).json({ success: false, error: 'Gagal memuat detail proyek: ' + err.message });
   }
 });
+
+router.use('/attendance', requireSuperAdmin, createAdminAttendanceRouter());
 
 module.exports = {
   router,

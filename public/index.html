@@ -618,6 +618,15 @@
         <!-- Banner Pesan Admin -->
         <div id="adminAlertBanner" class="admin-alert hidden"></div>
 
+        <!-- 1b. Absensi QR Code (Google Sheet) -->
+        <div style="margin: 14px 0; padding: 12px 14px; border-radius: 10px; background: rgba(13, 148, 136, 0.10); border: 1px solid rgba(20, 184, 166, 0.35); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;">
+          <div>
+            <div style="font-weight: 700; font-size: 13.5px; color: #f8fafc;">📷 Absensi Kamera QR Code (Auto Google Sheet)</div>
+            <div style="font-size: 12px; color: #94a3b8;">Tampilkan QR Code acak yang otomatis berganti setiap 10 detik untuk dipindai oleh user.</div>
+          </div>
+          <button type="button" class="btn btn-compile" id="btnOpenAdminAttendanceQr" style="padding: 8px 14px; font-size: 13px;">📷 Tampilkan QR Absen</button>
+        </div>
+
         <!-- 1. Statistik Server -->
         <div class="admin-section-title">
           <span>📊</span>
@@ -1830,6 +1839,14 @@
                 </svg>
                 <span class="btn-text">Simulasi</span>
               </button>
+
+              <button type="button" class="btn btn-secondary floating-attendance-btn" id="btnFloatingAttendance" title="Absen dengan Kamera QR Code">
+                <svg class="svg-icon" viewBox="0 0 24 24" style="stroke:currentColor; fill:none; stroke-width:2;">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                  <circle cx="12" cy="13" r="4"></circle>
+                </svg>
+                <span class="btn-text">Absen</span>
+              </button>
             </div>
           </div>
         </div>
@@ -2150,7 +2167,90 @@
   <script src="auth.js?v=2.8"></script>
 
   <!-- Superadmin Server Management & Database Migration Panel -->
+  <!-- Modal Scan QR Absensi User -->
+  <div class="modal-overlay hidden" id="attendanceScanModal" style="z-index: 3200;">
+    <div class="modal-dialog" style="max-width: 440px; width: 94vw;">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <h2 class="modal-title">📷 Absensi QR Code</h2>
+          <p class="modal-subtitle">Arahkan kamera ke QR Code di layar Admin</p>
+        </div>
+        <button type="button" class="modal-close-btn" id="btnCloseAttendanceScan" title="Tutup">
+          <svg class="svg-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="modal-body" style="text-align: center;">
+        <div style="position:relative;width:100%;max-width:340px;margin:0 auto;border-radius:12px;overflow:hidden;background:#020617;border:2px solid #0d9488;">
+          <video id="attendanceScanVideo" playsinline muted style="width:100%;display:block;max-height:300px;object-fit:cover;"></video>
+          <canvas id="attendanceScanCanvas" style="display:none;"></canvas>
+        </div>
+        <div id="attendanceScanStatus" style="margin-top:10px;font-size:12.5px;color:#94a3b8;">Menyiapkan kamera...</div>
+        <div id="attendanceScanResult" class="hidden" style="margin-top:12px;padding:12px;border-radius:10px;background:rgba(15,23,42,0.85);border:1px solid rgba(148,163,184,0.25);text-align:left;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="btnCancelAttendanceScan">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal QR Code Absensi Admin (Auto Refresh 10 Detik) -->
+  <div class="modal-overlay hidden" id="adminAttendanceQrModal" style="z-index: 3250;">
+    <div class="modal-dialog" style="max-width: 560px; width: 95vw;">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <h2 class="modal-title">📷 QR Code Absensi Live</h2>
+          <p class="modal-subtitle">QR Code otomatis berganti acak setiap 10 detik</p>
+        </div>
+        <button type="button" class="modal-close-btn" id="btnCloseAdminAttQr" title="Tutup">
+          <svg class="svg-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="modal-body" style="max-height: 75vh; overflow-y: auto;">
+        <div style="display:flex;flex-direction:column;align-items:center;gap:10px;">
+          <div id="adminAttendanceQrBox" style="padding:14px;background:#ffffff;border-radius:14px;min-width:240px;min-height:240px;display:flex;align-items:center;justify-content:center;"></div>
+          <div style="width:260px;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;color:#cbd5e1;margin-bottom:4px;">
+              <span>Berganti otomatis dalam:</span>
+              <strong><span id="adminAttCountdown">10</span> detik</strong>
+            </div>
+            <div style="width:100%;height:6px;background:#1e293b;border-radius:999px;overflow:hidden;">
+              <div id="adminAttTimerBar" style="width:100%;height:100%;background:#14b8a6;transition:width 0.9s linear;"></div>
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-top:16px;padding:12px;border-radius:10px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.2);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong style="font-size:13px;color:#f1f5f9;">Riwayat Absen Hari Ini (<span id="adminAttTodayCount">0</span>)</strong>
+          </div>
+          <div id="adminAttRecentList" style="max-height:130px;overflow-y:auto;"></div>
+        </div>
+
+        <details style="margin-top:12px;padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.2);">
+          <summary style="cursor:pointer;font-weight:600;font-size:13px;color:#e2e8f0;">⚙️ Pengaturan Google Sheet (Apps Script)</summary>
+          <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+            <input type="text" id="adminAttWebhookUrl" class="form-input" placeholder="https://script.google.com/macros/s/.../exec" style="width:100%;box-sizing:border-box;">
+            <input type="text" id="adminAttSecretKey" class="form-input" placeholder="Secret Key (default: arduiblok_absen_2026)" style="width:100%;box-sizing:border-box;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#cbd5e1;">
+              <input type="checkbox" id="adminAttAllowMultiple">
+              Izinkan user yang sama absen lebih dari 1× per hari
+            </label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-compile" id="btnSaveAdminAttConfig" style="padding:6px 12px;font-size:12px;">💾 Simpan Pengaturan</button>
+              <button type="button" class="btn btn-secondary" id="btnCopyAppsScript" style="padding:6px 12px;font-size:12px;">📋 Salin Script Google Sheet</button>
+            </div>
+            <div id="adminAttConfigStatus" style="font-size:12px;"></div>
+          </div>
+        </details>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="btnCloseAdminAttQrFooter">Tutup</button>
+      </div>
+    </div>
+  </div>
+
   <script src="admin.js?v=1.5"></script>
+  <script src="attendance.js?v=1.0"></script>
 
   <!-- In-Browser Arduino HEX Flasher & Web Serial Monitor (with WebUSB Polyfill for Android) -->
   <script src="serial_polyfill.js"></script>

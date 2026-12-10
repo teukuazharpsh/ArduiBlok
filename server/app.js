@@ -14,10 +14,11 @@ const https = require('https');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
-const { router: authRouter } = require('./auth');
+const { router: authRouter, requireAuth } = require('./auth');
 const { router: adminRouter } = require('./admin');
 const { router: projectsRouter } = require('./projects');
 const { router: arenaRouter } = require('./arena');
+const { createUserAttendanceRouter } = require('./attendance');
 const gdriveBackup = require('./gdrive_backup');
 
 const app = express();
@@ -32,6 +33,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/projects', projectsRouter);
 app.use('/api/arena', arenaRouter);
+app.use('/api/attendance', createUserAttendanceRouter(requireAuth));
 
 app.use(express.static(path.join(__dirname, '..', 'public'), {
   etag: false,

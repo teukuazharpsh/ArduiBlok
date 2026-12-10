@@ -26,6 +26,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -81,6 +82,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
 
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermissionDriver: UsbSerialDriver? = null
+    private var pendingWebPermissionRequest: PermissionRequest? = null
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -108,6 +110,19 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             ensureArduiBlokFolders()
             saveServerConfigToFile()
             flushPendingFileSave()
+        }
+    }
+
+    private val cameraPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val req = pendingWebPermissionRequest ?: return@registerForActivityResult
+        pendingWebPermissionRequest = null
+        if (granted) {
+            req.grant(req.resources)
+        } else {
+            req.deny()
+            Toast.makeText(this, "Izin kamera diperlukan untuk scan QR absensi.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -180,6 +195,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         settings.allowContentAccess = true
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
+        settings.mediaPlaybackRequiresUserGesture = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
 
         CookieManager.getInstance().setAcceptCookie(true)
@@ -230,6 +246,26 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                runOnUiThread {
+                    val wantsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                    if (!wantsCamera) {
+                        request.grant(request.resources)
+                        return@runOnUiThread
+                    }
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        request.grant(request.resources)
+                    } else {
+                        pendingWebPermissionRequest?.deny()
+                        pendingWebPermissionRequest = request
+                        cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                }
+            }
+
             override fun onShowFileChooser(
                 webView: WebView?,
                 filePathCallback: ValueCallback<Array<Uri>>?,
