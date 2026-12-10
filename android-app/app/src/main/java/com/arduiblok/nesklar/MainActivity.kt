@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.text.InputType
 import android.util.Base64
 import android.view.Gravity
 import android.view.ViewGroup
@@ -33,6 +34,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -52,11 +54,11 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         private const val ACTION_USB_PERMISSION = "com.arduiblok.nesklar.USB_PERMISSION"
         private const val PREFS_NAME = "arduiblok_server_prefs"
         private const val KEY_SERVER_MODE = "server_mode"
-        private const val KEY_CUSTOM_URL = "custom_url"
+        private const val KEY_BACKUP_HOST = "backup_host"
+        private const val KEY_BACKUP_PORT = "backup_port"
+        private const val KEY_BACKUP_URL = "backup_url"
         private const val MODE_MAIN = "main"
         private const val MODE_BACKUP = "backup"
-        private const val MODE_CUSTOM = "custom"
-        private const val URL_BACKUP = "http://192.168.0.181:3000"
     }
 
     private lateinit var webView: WebView
@@ -254,10 +256,9 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
     private fun getActiveServerUrl(): String {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return when (getActiveServerMode()) {
-            MODE_BACKUP -> URL_BACKUP
-            MODE_CUSTOM -> {
-                val custom = prefs.getString(KEY_CUSTOM_URL, "")?.trim().orEmpty()
-                if (custom.startsWith("http://") || custom.startsWith("https://")) custom
+            MODE_BACKUP -> {
+                val backup = prefs.getString(KEY_BACKUP_URL, "")?.trim().orEmpty()
+                if (backup.startsWith("http://") || backup.startsWith("https://")) backup
                 else getString(R.string.arduiblok_url)
             }
             else -> getString(R.string.arduiblok_url)
@@ -266,8 +267,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
 
     private fun getActiveServerLabel(): String {
         return when (getActiveServerMode()) {
-            MODE_BACKUP -> "Server Lokal (Cadangan)"
-            MODE_CUSTOM -> "Server Kustom"
+            MODE_BACKUP -> "Server Cadangan"
             else -> "Server Utama"
         }
     }
@@ -279,15 +279,10 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
 
     private fun showServerSelectorDialog() {
         val currentMode = getActiveServerMode()
-        val checkedIndex = when (currentMode) {
-            MODE_MAIN -> 0
-            MODE_BACKUP -> 1
-            else -> 2
-        }
+        val checkedIndex = if (currentMode == MODE_BACKUP) 1 else 0
         val labels = arrayOf(
             "Server Utama",
-            "Server Lokal (Cadangan)",
-            "Server Kustom (Input Manual)"
+            "Server Cadangan"
         )
 
         AlertDialog.Builder(this)
@@ -304,17 +299,8 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                         loadSelectedServer()
                     }
                     1 -> {
-                        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            .edit()
-                            .putString(KEY_SERVER_MODE, MODE_BACKUP)
-                            .apply()
                         dialog.dismiss()
-                        Toast.makeText(this, "Beralih ke Server Lokal (Cadangan)", Toast.LENGTH_SHORT).show()
-                        loadSelectedServer()
-                    }
-                    2 -> {
-                        dialog.dismiss()
-                        showCustomUrlDialog()
+                        showBackupServerDialog()
                     }
                 }
             }
@@ -322,29 +308,72 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             .show()
     }
 
-    private fun showCustomUrlDialog() {
-        val input = EditText(this).apply {
-            hint = "Contoh: http://192.168.1.10:3000"
+    private fun showBackupServerDialog() {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val savedHost = prefs.getString(KEY_BACKUP_HOST, "") ?: ""
+        val savedPort = prefs.getString(KEY_BACKUP_PORT, "") ?: ""
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 8)
+        }
+
+        val lblHost = TextView(this).apply {
+            text = "URL / IP Server Cadangan"
+            textSize = 13f
+        }
+        val inputHost = EditText(this).apply {
+            hint = "Contoh: 192.168.0.181 atau http://192.168.0.181"
+            setText(savedHost)
             setSingleLine(true)
         }
+
+        val lblPort = TextView(this).apply {
+            text = "Port (Opsional)"
+            textSize = 13f
+            setPadding(0, 16, 0, 0)
+        }
+        val inputPort = EditText(this).apply {
+            hint = "Contoh: 3000"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(savedPort)
+            setSingleLine(true)
+        }
+
+        container.addView(lblHost)
+        container.addView(inputHost)
+        container.addView(lblPort)
+        container.addView(inputPort)
+
         AlertDialog.Builder(this)
-            .setTitle("Masukkan Alamat Server Kustom")
-            .setView(input)
+            .setTitle("Pengaturan Server Cadangan")
+            .setView(container)
             .setPositiveButton("Simpan & Muat") { _, _ ->
-                var raw = input.text.toString().trim()
-                if (raw.isNotEmpty() && !raw.startsWith("http://") && !raw.startsWith("https://")) {
-                    raw = "http://$raw"
-                }
-                if (raw.isEmpty()) {
-                    Toast.makeText(this, "Alamat server tidak boleh kosong.", Toast.LENGTH_SHORT).show()
+                val rawHost = inputHost.text.toString().trim().trimEnd('/')
+                val rawPort = inputPort.text.toString().trim()
+                if (rawHost.isEmpty()) {
+                    Toast.makeText(this, "URL / IP Server Cadangan tidak boleh kosong.", Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
-                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putString(KEY_SERVER_MODE, MODE_CUSTOM)
-                    .putString(KEY_CUSTOM_URL, raw)
+
+                var finalUrl = rawHost
+                if (!finalUrl.startsWith("http://") && !finalUrl.startsWith("https://")) {
+                    finalUrl = "http://$finalUrl"
+                }
+                if (rawPort.isNotEmpty()) {
+                    val uri = Uri.parse(finalUrl)
+                    val hostOnly = uri.host ?: rawHost
+                    val scheme = uri.scheme ?: "http"
+                    finalUrl = "$scheme://$hostOnly:$rawPort"
+                }
+
+                prefs.edit()
+                    .putString(KEY_SERVER_MODE, MODE_BACKUP)
+                    .putString(KEY_BACKUP_HOST, rawHost)
+                    .putString(KEY_BACKUP_PORT, rawPort)
+                    .putString(KEY_BACKUP_URL, finalUrl)
                     .apply()
-                Toast.makeText(this, "Beralih ke Server Kustom", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Beralih ke Server Cadangan", Toast.LENGTH_SHORT).show()
                 loadSelectedServer()
             }
             .setNegativeButton("Batal", null)
