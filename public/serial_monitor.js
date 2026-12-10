@@ -168,6 +168,9 @@
     // Jika berjalan di dalam APK Android ArduiBlok (WebView + usb-serial-for-android),
     // gunakan driver USB OTG native Android untuk kompatibilitas maksimal (AVR, ESP8266, ESP32).
     if (window.ArduiBlokAndroidUSB) {
+      if (document.body && !document.body.classList.contains('android-app')) {
+        document.body.classList.add('android-app');
+      }
       return AndroidNativeSerial;
     }
     // Pada HP Android, Chrome 'navigator.serial' hanya mendeteksi Bluetooth RFCOMM,
