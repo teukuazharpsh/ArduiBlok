@@ -543,6 +543,36 @@ router.get('/me', requireAuth, (req, res) => {
   });
 });
 
+// ── 7b. Ubah Username Pengguna Aktif ─────────────────────────
+router.patch('/username', requireAuth, (req, res) => {
+  const raw = String((req.body && req.body.username) || '').trim();
+  if (!/^[a-zA-Z0-9_. -]{3,32}$/.test(raw)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Username harus 3–32 karakter (huruf, angka, spasi, _, ., atau -).'
+    });
+  }
+
+  const result = db.updateUserUsername(req.user.id, raw);
+  if (!result.ok) {
+    if (result.reason === 'taken') {
+      return res.status(409).json({ success: false, error: 'Username tersebut sudah digunakan akun lain.' });
+    }
+    return res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan.' });
+  }
+
+  return res.json({
+    success: true,
+    message: 'Username berhasil diubah.',
+    user: {
+      id: result.user.id,
+      username: result.user.username,
+      email: result.user.email,
+      isAdmin: req.user.isAdmin
+    }
+  });
+});
+
 // ── 8. Heartbeat / Sinyal Keaktifan Pengguna ─────────────────
 router.post('/heartbeat', requireAuth, (req, res) => {
   db.updateUserLastActive(req.user.id);

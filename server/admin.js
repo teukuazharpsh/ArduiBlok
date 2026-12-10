@@ -119,7 +119,39 @@ router.get('/users', (req, res) => {
   }
 });
 
-// ── 3. Hapus Pengguna (Opsional untuk Moderasi) ───────────────
+// ── 3. Ubah Username & Hapus Pengguna ────────────────────────
+router.patch('/users/:id/username', (req, res) => {
+  try {
+    const raw = String((req.body && req.body.username) || '').trim();
+    if (!/^[a-zA-Z0-9_. -]{3,32}$/.test(raw)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Username harus 3–32 karakter (huruf, angka, spasi, _, ., atau -).'
+      });
+    }
+
+    const result = db.updateUserUsername(req.params.id, raw);
+    if (!result.ok) {
+      if (result.reason === 'taken') {
+        return res.status(409).json({ success: false, error: 'Username tersebut sudah digunakan akun lain.' });
+      }
+      return res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan.' });
+    }
+
+    return res.json({
+      success: true,
+      message: `Username berhasil diubah menjadi "${result.user.username}".`,
+      user: {
+        id: result.user.id,
+        username: result.user.username,
+        email: result.user.email
+      }
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Gagal mengubah username: ' + err.message });
+  }
+});
+
 router.delete('/users/:id', (req, res) => {
   try {
     const userId = req.params.id;

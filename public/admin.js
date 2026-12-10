@@ -383,9 +383,10 @@
         ? '<span style="color: #34d399; font-weight: 600; font-size: 11px;">Sedang aktif</span>'
         : (u.lastActiveAt ? `<span style="color: #94a3b8; font-size: 11px;">${formatRelativeTime(u.lastActiveAt)}</span>` : '<span style="color: #64748b; font-size: 11px;">Belum aktif</span>');
 
+      const renameBtn = `<button class="btn-rename-user" data-id="${u.id}" data-name="${escapeHtml(u.username || '')}" style="background: rgba(13,148,136,0.2); color: #2dd4bf; border: 1px solid rgba(20,184,166,0.45); border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 600; cursor: pointer; margin-right: 4px;">Rename</button>`;
       const actionBtn = isSelf
-        ? '<span style="color: #64748b; font-size: 11px; font-weight: 600; font-style: italic;">(Akun Anda)</span>'
-        : `<button class="btn-del-user" data-id="${u.id}" data-name="${u.username || u.email}">Hapus</button>`;
+        ? `${renameBtn}<span style="color: #64748b; font-size: 11px; font-weight: 600; font-style: italic;">(Akun Anda)</span>`
+        : `${renameBtn}<button class="btn-del-user" data-id="${u.id}" data-name="${escapeHtml(u.username || u.email)}">Hapus</button>`;
 
       return `
         <tr>
@@ -400,7 +401,16 @@
       `;
     }).join('');
 
-    // Pasang listener hapus pengguna
+    // Pasang listener rename & hapus pengguna
+    const renameButtons = adminUsersTableBody.querySelectorAll('.btn-rename-user');
+    renameButtons.forEach(btn => {
+      btn.addEventListener('click', function() {
+        const id = this.getAttribute('data-id');
+        const name = this.getAttribute('data-name');
+        handleRenameUser(id, name);
+      });
+    });
+
     const delButtons = adminUsersTableBody.querySelectorAll('.btn-del-user');
     delButtons.forEach(btn => {
       btn.addEventListener('click', function(e) {
@@ -409,6 +419,36 @@
         handleDeleteUser(id, name);
       });
     });
+  }
+
+  async function handleRenameUser(userId, currentName) {
+    const nextName = prompt(
+      `Ubah username untuk "${currentName}" (3–32 karakter):`,
+      currentName || ''
+    );
+    if (nextName === null) return;
+    const clean = nextName.trim();
+    if (!clean || clean === currentName) return;
+
+    try {
+      const res = await fetch(`/api/admin/users/${userId}/username`, {
+        method: 'PATCH',
+        headers: {
+          ...getAuthHeader(),
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ username: clean })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        showAdminAlert(data.error || 'Gagal mengubah username.', 'error');
+        return;
+      }
+      showAdminAlert(data.message || 'Username berhasil diubah.', 'success');
+      loadUsersList(true);
+    } catch (err) {
+      showAdminAlert('Koneksi ke server gagal: ' + err.message, 'error');
+    }
   }
 
   async function handleDeleteUser(userId, name) {

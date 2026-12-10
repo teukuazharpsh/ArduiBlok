@@ -1066,6 +1066,48 @@
 
     // Periksa status sesi login saat startup
     checkExistingSession();
+
+    const btnRenameUsernameDropdown = document.getElementById('btnRenameUsernameDropdown');
+    if (btnRenameUsernameDropdown) {
+      btnRenameUsernameDropdown.addEventListener('click', async function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (userDropdownMenu) userDropdownMenu.classList.add('hidden');
+        if (!authToken || !currentUser) return;
+
+        const nextName = prompt(
+          'Masukkan username baru (3–32 karakter, huruf/angka/spasi/_/./-):',
+          currentUser.username || ''
+        );
+        if (nextName === null) return;
+        const clean = nextName.trim();
+        if (!clean || clean === currentUser.username) return;
+
+        try {
+          const res = await fetch('/api/auth/username', {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ' + authToken
+            },
+            body: JSON.stringify({ username: clean })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            alert(data.error || 'Gagal mengubah username.');
+            return;
+          }
+          currentUser.username = data.user.username;
+          try {
+            localStorage.setItem('arduiblok_user_data', JSON.stringify(currentUser));
+          } catch (err) {}
+          updateAuthUI();
+          alert('Username berhasil diubah menjadi: ' + currentUser.username);
+        } catch (err) {
+          alert('Gagal terhubung ke server: ' + err.message);
+        }
+      });
+    }
   }
 
   // Export module

@@ -128,6 +128,21 @@ function updateUserPassword(userId, newPasswordHash) {
   return false;
 }
 
+function updateUserUsername(userId, newUsername) {
+  const user = dbData.users.find(u => u.id === userId);
+  if (!user) return { ok: false, reason: 'not_found' };
+  const clean = String(newUsername || '').trim();
+  const normalized = clean.toLowerCase();
+  const conflict = dbData.users.find(
+    u => u.id !== userId && u.username && u.username.toLowerCase() === normalized
+  );
+  if (conflict) return { ok: false, reason: 'taken' };
+  user.username = clean;
+  user.updatedAt = new Date().toISOString();
+  saveDatabaseSync();
+  return { ok: true, user };
+}
+
 // ── OTP Operations ───────────────────────────────────────────
 
 // purpose: 'verify' (verifikasi email pendaftaran) | 'reset' (lupa password)
@@ -444,6 +459,7 @@ module.exports = {
   createUser,
   verifyUser,
   updateUserPassword,
+  updateUserUsername,
   saveOtp,
   getLatestOtp,
   incrementOtpAttempts,
