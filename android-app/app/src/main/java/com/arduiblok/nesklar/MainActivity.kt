@@ -49,6 +49,8 @@ import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import com.hoho.android.usbserial.util.SerialInputOutputManager
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -123,6 +125,25 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         } else {
             req.deny()
             Toast.makeText(this, "Izin kamera diperlukan untuk scan QR absensi.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val nativeQrScanLauncher = registerForActivityResult(ScanContract()) { result ->
+        val contents = result?.contents
+        runOnUiThread {
+            if (!contents.isNullOrBlank()) {
+                val quoted = JSONObject.quote(contents)
+                webView.evaluateJavascript(
+                    "if(window.__arduiblokOnAndroidQrScanned){window.__arduiblokOnAndroidQrScanned(true,$quoted);}",
+                    null
+                )
+            } else {
+                val msg = JSONObject.quote("Pemindaian QR dibatalkan.")
+                webView.evaluateJavascript(
+                    "if(window.__arduiblokOnAndroidQrScanned){window.__arduiblokOnAndroidQrScanned(false,$msg);}",
+                    null
+                )
+            }
         }
     }
 
@@ -502,6 +523,19 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         @JavascriptInterface
         fun reloadServer() {
             runOnUiThread { loadSelectedServer() }
+        }
+
+        @JavascriptInterface
+        fun startQrScan() {
+            runOnUiThread {
+                val options = ScanOptions().apply {
+                    setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    setPrompt("Arahkan kamera ke QR Code Absensi Admin")
+                    setBeepEnabled(true)
+                    setOrientationLocked(false)
+                }
+                nativeQrScanLauncher.launch(options)
+            }
         }
     }
 

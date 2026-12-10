@@ -80,4 +80,5 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("com.github.mik3y:usb-serial-for-android:3.8.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

@@ -146,7 +146,11 @@
         var retryBtn = document.getElementById('btnRetryScanQr');
         if (retryBtn) {
           retryBtn.addEventListener('click', function() {
-            startCameraScan();
+            if (window.ArduiBlokAndroidUI && typeof window.ArduiBlokAndroidUI.startQrScan === 'function') {
+              startNativeAndroidQrScan();
+            } else {
+              startCameraScan();
+            }
           });
         }
       }
@@ -218,6 +222,37 @@
     }
   }
 
+  function startNativeAndroidQrScan() {
+    isSubmittingScan = false;
+    if (scanResultEl) {
+      scanResultEl.classList.add('hidden');
+      scanResultEl.innerHTML = '';
+    }
+    if (scanVideo && scanVideo.parentElement) {
+      scanVideo.parentElement.style.display = 'none';
+    }
+    setScanStatus('Membuka kamera scanner QR Android...', false);
+
+    window.__arduiblokOnAndroidQrScanned = function(ok, payload) {
+      if (ok && payload) {
+        submitQrToken(payload);
+      } else {
+        setScanStatus(payload || 'Pemindaian dibatalkan.', true);
+        if (scanResultEl) {
+          scanResultEl.classList.remove('hidden');
+          scanResultEl.innerHTML =
+            '<button type="button" class="btn btn-compile" id="btnRetryNativeQr" style="padding:6px 14px;">Buka Kamera Scan Lagi</button>';
+          var retryBtn = document.getElementById('btnRetryNativeQr');
+          if (retryBtn) {
+            retryBtn.addEventListener('click', startNativeAndroidQrScan);
+          }
+        }
+      }
+    };
+
+    window.ArduiBlokAndroidUI.startQrScan();
+  }
+
   function openScanModal() {
     if (!window.ArduiBlokAuth || !window.ArduiBlokAuth.isLoggedIn || !window.ArduiBlokAuth.isLoggedIn()) {
       if (confirm('Silakan masuk (Login) terlebih dahulu sebelum melakukan absensi.\n\nBuka halaman Login sekarang?')) {
@@ -228,7 +263,14 @@
       return;
     }
     if (scanModal) scanModal.classList.remove('hidden');
-    startCameraScan();
+    if (window.ArduiBlokAndroidUI && typeof window.ArduiBlokAndroidUI.startQrScan === 'function') {
+      startNativeAndroidQrScan();
+    } else {
+      if (scanVideo && scanVideo.parentElement) {
+        scanVideo.parentElement.style.display = '';
+      }
+      startCameraScan();
+    }
   }
 
   // ── 2. Admin Live QR Generator (10s Auto-Refresh) ─────────
