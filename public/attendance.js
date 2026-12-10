@@ -345,6 +345,10 @@
           allowMultiplePerDay: mulIn ? mulIn.checked : false
         })
       });
+      var ctype = res.headers.get('content-type') || '';
+      if (ctype.indexOf('application/json') === -1) {
+        throw new Error('Server mengembalikan HTTP ' + res.status + ' (bukan JSON). Pastikan sudah git pull dan restart Node (server/app.js) di STB.');
+      }
       var data = await res.json();
       if (!res.ok || !data.success) {
         throw new Error((data && data.error) || 'Gagal menyimpan konfigurasi');
