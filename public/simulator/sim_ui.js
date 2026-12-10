@@ -2336,6 +2336,43 @@
           setCanvasZoom(canvasZoom + (e.deltaY < 0 ? 0.2 : -0.2));
         }
       }, { passive: false });
+
+      // Pinch-to-Zoom (2 jari cubit) pada kanvas simulasi track robot di HP/Tablet
+      var simPinchStartDist = 0;
+      var simPinchStartZoom = 1.0;
+
+      function getSimTouchDist(touches) {
+        var dx = touches[0].clientX - touches[1].clientX;
+        var dy = touches[0].clientY - touches[1].clientY;
+        return Math.sqrt(dx * dx + dy * dy);
+      }
+
+      trackCanvas.parentElement.addEventListener('touchstart', function(e) {
+        if (e.touches && e.touches.length === 2) {
+          isDraggingRobot = false;
+          simPinchStartDist = getSimTouchDist(e.touches);
+          simPinchStartZoom = canvasZoom;
+        }
+      }, { passive: true });
+
+      trackCanvas.parentElement.addEventListener('touchmove', function(e) {
+        if (e.touches && e.touches.length === 2 && simPinchStartDist > 10) {
+          e.preventDefault();
+          var dist = getSimTouchDist(e.touches);
+          var ratio = dist / simPinchStartDist;
+          setCanvasZoom(simPinchStartZoom * ratio);
+        }
+      }, { passive: false });
+
+      trackCanvas.parentElement.addEventListener('touchend', function(e) {
+        if (!e.touches || e.touches.length < 2) {
+          simPinchStartDist = 0;
+        }
+      }, { passive: true });
+
+      trackCanvas.parentElement.addEventListener('touchcancel', function() {
+        simPinchStartDist = 0;
+      }, { passive: true });
     }
 
     // Modal Bantuan (? Bantuan)

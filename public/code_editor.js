@@ -169,46 +169,6 @@ void loop() {
           self.zoom(e.deltaY < 0 ? 1 : -1);
         }
       }, { passive: false });
-
-      // 3. Tombol cepat A- / % / A+ di pojok kanan atas editor
-      var host = el.parentElement || el;
-      if (host && !document.getElementById('editorZoomControls')) {
-        var computedPos = window.getComputedStyle(host).position;
-        if (!computedPos || computedPos === 'static') {
-          host.style.position = 'relative';
-        }
-        var box = document.createElement('div');
-        box.id = 'editorZoomControls';
-        box.style.cssText = 'position:absolute;top:10px;right:16px;z-index:25;display:inline-flex;align-items:center;gap:4px;background:rgba(15,23,42,0.82);border:1px solid rgba(148,163,184,0.3);border-radius:8px;padding:3px 6px;backdrop-filter:blur(6px);user-select:none;';
-
-        var btnStyle = 'background:rgba(51,65,85,0.75);color:#e2e8f0;border:none;border-radius:5px;padding:3px 8px;font-size:12px;font-weight:700;cursor:pointer;line-height:1.2;';
-        var btnOut = document.createElement('button');
-        btnOut.type = 'button';
-        btnOut.textContent = 'A-';
-        btnOut.title = 'Perkecil Teks Kode';
-        btnOut.style.cssText = btnStyle;
-
-        var lbl = document.createElement('span');
-        lbl.id = 'editorZoomLevelLabel';
-        lbl.textContent = Math.round((currentFontSize / 13.5) * 100) + '%';
-        lbl.title = 'Ketuk untuk reset ke 100%';
-        lbl.style.cssText = 'color:#cbd5e1;font-size:11px;font-family:monospace;min-width:36px;text-align:center;cursor:pointer;';
-
-        var btnIn = document.createElement('button');
-        btnIn.type = 'button';
-        btnIn.textContent = 'A+';
-        btnIn.title = 'Perbesar Teks Kode';
-        btnIn.style.cssText = btnStyle;
-
-        btnOut.addEventListener('click', function(e) { e.stopPropagation(); self.zoom(-1); });
-        btnIn.addEventListener('click', function(e) { e.stopPropagation(); self.zoom(1); });
-        lbl.addEventListener('click', function(e) { e.stopPropagation(); self.setFontSize(13.5); });
-
-        box.appendChild(btnOut);
-        box.appendChild(lbl);
-        box.appendChild(btnIn);
-        host.appendChild(box);
-      }
     },
 
     /**
