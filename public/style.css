@@ -1715,6 +1715,16 @@ body.mode-text #tabCode {
   }
 
   /* Baris 4 Kolom 2: Tombol Compile */
+  .mobile-header-compile-btn {
+    display: inline-flex !important;
+    grid-column: 2;
+    grid-row: 4;
+  }
+
+  .floating-compile-btn {
+    display: none !important;
+  }
+
   .btn-compile {
     grid-column: 2;
     grid-row: 4;
@@ -7267,15 +7277,46 @@ body.mode-text #blocklyDiv {
   .sim-toolbar .btn,
   .sim-toolbar label {
     font-size: 0.74rem;
-    padding: 6px 8px;
+    padding: 5px 8px;
     flex: 1 1 calc(50% - 6px);
     justify-content: center;
     text-align: center;
     box-sizing: border-box;
   }
 
-  /* Operator Arena khusus desktop — sembunyikan di mobile */
-  #btnSimOpenOperator {
+  .sim-toolbar .sim-inline-label {
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 8px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    font-size: 0.72rem;
+    white-space: nowrap;
+  }
+
+  .sim-toolbar .sim-mode-label {
+    flex: 1 1 100%;
+  }
+
+  .sim-toolbar .sim-speed-label {
+    flex: 0 1 40%;
+  }
+
+  .sim-toolbar .sim-track-label {
+    flex: 1 1 56%;
+  }
+
+  .sim-toolbar .sim-inline-label select {
+    min-width: 0;
+    flex: 1 1 auto;
+    padding: 3px 6px;
+    font-size: 0.72rem;
+  }
+
+  /* Operator Arena & Tab Baru khusus desktop — sembunyikan di mobile */
+  #btnSimOpenOperator,
+  #btnSimPopout {
     display: none !important;
   }
 
@@ -7373,7 +7414,7 @@ body.mode-text #blocklyDiv {
   }
 
   .sim-view-group .btn {
-    flex: 1 1 calc(50% - 5px);
+    flex: 1 1 auto;
     justify-content: center;
     font-size: 0.72rem;
     padding: 5px 8px;
@@ -7430,8 +7471,14 @@ body.mode-text #blocklyDiv {
   }
 }
 
-/* Sembunyikan tombol Operator Arena di aplikasi Android (termasuk mode landscape/tablet) */
-body.android-app #btnSimOpenOperator {
+/* Tombol Compile khusus mobile disembunyikan di desktop */
+.mobile-header-compile-btn {
+  display: none;
+}
+
+/* Sembunyikan tombol Operator Arena & Tab Baru di aplikasi Android (termasuk mode landscape/tablet) */
+body.android-app #btnSimOpenOperator,
+body.android-app #btnSimPopout {
   display: none !important;
 }
 
