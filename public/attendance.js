@@ -121,14 +121,14 @@
 
       var rec = data.record || {};
       var sheetNote = data.sheetSynced
-        ? '<span style="color:#34d399;">✅ Tersimpan otomatis ke Google Sheet</span>'
-        : '<span style="color:#fbbf24;">⚠️ Tercatat di server (' + escapeHtml(data.sheetError || 'Google Sheet belum diset') + ')</span>';
+        ? '<span style="color:#059669;font-weight:600;">✅ Tersimpan otomatis ke Google Sheet</span>'
+        : '<span style="color:#d97706;font-weight:600;">⚠️ Tercatat di server (' + escapeHtml(data.sheetError || 'Google Sheet belum diset') + ')</span>';
 
       if (scanResultEl) {
         scanResultEl.classList.remove('hidden');
         scanResultEl.innerHTML =
-          '<div style="font-size:16px;font-weight:700;color:#34d399;margin-bottom:6px;">✅ Absensi Berhasil!</div>' +
-          '<div style="font-size:13px;color:#e2e8f0;line-height:1.6;">' +
+          '<div style="font-size:16px;font-weight:700;color:#059669;margin-bottom:6px;">✅ Absensi Berhasil!</div>' +
+          '<div style="font-size:13px;color:var(--text-primary, #0f172a);line-height:1.6;">' +
             '<strong>Nama:</strong> ' + escapeHtml(rec.name) + '<br>' +
             '<strong>Tanggal:</strong> ' + escapeHtml(rec.date) + '<br>' +
             '<strong>Jam:</strong> ' + escapeHtml(rec.time) + '<br>' +
@@ -306,13 +306,13 @@
     }
     if (!adminQrRecentListEl) return;
     if (!logs || logs.length === 0) {
-      adminQrRecentListEl.innerHTML = '<div style="color:#94a3b8;font-size:12px;text-align:center;padding:12px;">Belum ada yang absen hari ini.</div>';
+      adminQrRecentListEl.innerHTML = '<div style="color:var(--text-muted, #64748b);font-size:12px;text-align:center;padding:12px;">Belum ada yang absen hari ini.</div>';
       return;
     }
     adminQrRecentListEl.innerHTML = logs.map(function(l) {
-      return '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-bottom:1px solid rgba(148,163,184,0.15);font-size:12px;">' +
-        '<span style="color:#f1f5f9;font-weight:600;">' + escapeHtml(l.name) + '</span>' +
-        '<span style="color:#38bdf8;font-family:monospace;">' + escapeHtml(l.time) + '</span>' +
+      return '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-bottom:1px solid var(--border-color, #e2e8f0);font-size:12.5px;">' +
+        '<span style="color:var(--text-primary, #0f172a);font-weight:600;">' + escapeHtml(l.name) + '</span>' +
+        '<span style="color:var(--accent-primary, #0d9488);font-family:monospace;font-weight:600;">' + escapeHtml(l.time) + '</span>' +
       '</div>';
     }).join('');
   }
