@@ -7279,11 +7279,22 @@ body.mode-text #blocklyDiv {
     display: none !important;
   }
 
+  .sim-modal-header,
+  .sim-toolbar,
+  .sim-pose-bar,
+  .sim-scale-bar,
+  .sim-arena-bar {
+    flex: 0 0 auto;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
   .sim-pose-bar {
     gap: 6px;
     padding: 8px;
-    overflow-x: hidden;
-    box-sizing: border-box;
+    height: auto;
+    overflow: visible;
   }
 
   .sim-marker-mode-group {
