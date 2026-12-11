@@ -1102,11 +1102,28 @@
     const profileAvatarInput = document.getElementById('profileAvatarInput');
     const btnRemoveProfileAvatar = document.getElementById('btnRemoveProfileAvatar');
     const btnSaveProfileUsername = document.getElementById('btnSaveProfileUsername');
+    const btnToggleProfilePassSection = document.getElementById('btnToggleProfilePassSection');
+    const profilePassFlowContainer = document.getElementById('profilePassFlowContainer');
+    const profilePassStepSend = document.getElementById('profilePassStepSend');
+    const profilePassStepForm = document.getElementById('profilePassStepForm');
+    const profilePassEmailHint = document.getElementById('profilePassEmailHint');
+    const btnCancelProfilePass = document.getElementById('btnCancelProfilePass');
     const btnRequestProfilePassOtp = document.getElementById('btnRequestProfilePassOtp');
+    const btnResendProfilePassOtp = document.getElementById('btnResendProfilePassOtp');
     const profileOtpInput = document.getElementById('profileOtpInput');
     const profileNewPassInput = document.getElementById('profileNewPassInput');
     const profileConfirmPassInput = document.getElementById('profileConfirmPassInput');
     const btnSaveProfileNewPass = document.getElementById('btnSaveProfileNewPass');
+
+    function resetProfilePassFlow() {
+      if (profilePassFlowContainer) profilePassFlowContainer.classList.add('hidden');
+      if (profilePassStepSend) profilePassStepSend.classList.remove('hidden');
+      if (profilePassStepForm) profilePassStepForm.classList.add('hidden');
+      if (btnToggleProfilePassSection) btnToggleProfilePassSection.classList.remove('hidden');
+      if (profileOtpInput) profileOtpInput.value = '';
+      if (profileNewPassInput) profileNewPassInput.value = '';
+      if (profileConfirmPassInput) profileConfirmPassInput.value = '';
+    }
 
     function showProfileAlert(msg, isError) {
       if (!profileAlertBanner) return;
@@ -1129,14 +1146,13 @@
       if (profileAlertBanner) profileAlertBanner.classList.add('hidden');
       if (profileUsernameInput) profileUsernameInput.value = currentUser.username || '';
       if (profileEmailDisplay) profileEmailDisplay.textContent = currentUser.email || '-';
+      if (profilePassEmailHint) profilePassEmailHint.textContent = currentUser.email || '-';
       if (profileRoleSubtitle) {
         profileRoleSubtitle.textContent = currentUser.isAdmin
           ? 'Akun Superadmin — Kelola foto profil, username & password'
           : 'Kelola foto profil, username & password akun Anda';
       }
-      if (profileOtpInput) profileOtpInput.value = '';
-      if (profileNewPassInput) profileNewPassInput.value = '';
-      if (profileConfirmPassInput) profileConfirmPassInput.value = '';
+      resetProfilePassFlow();
       updateUserNavbar();
       profileModal.classList.remove('hidden');
     }
@@ -1257,26 +1273,51 @@
       });
     }
 
-    if (btnRequestProfilePassOtp) {
-      btnRequestProfilePassOtp.addEventListener('click', async function() {
-        if (!authToken || !currentUser) return;
-        btnRequestProfilePassOtp.disabled = true;
-        try {
-          showProfileAlert('Mengirim kode verifikasi ke email...', false);
-          const res = await fetch('/api/auth/password/request-otp', {
-            method: 'POST',
-            headers: { 'Authorization': 'Bearer ' + authToken }
-          });
-          const data = await res.json();
-          if (!res.ok || !data.success) {
-            throw new Error(data.error || 'Gagal mengirim kode OTP.');
-          }
-          showProfileAlert(data.message || 'Kode OTP terkirim ke email Anda.', false);
-        } catch (err) {
-          showProfileAlert(err.message, true);
-        } finally {
-          btnRequestProfilePassOtp.disabled = false;
+    if (btnToggleProfilePassSection) {
+      btnToggleProfilePassSection.addEventListener('click', function() {
+        if (profilePassFlowContainer) profilePassFlowContainer.classList.remove('hidden');
+        if (profilePassStepSend) profilePassStepSend.classList.remove('hidden');
+        btnToggleProfilePassSection.classList.add('hidden');
+      });
+    }
+
+    if (btnCancelProfilePass) {
+      btnCancelProfilePass.addEventListener('click', resetProfilePassFlow);
+    }
+
+    async function handleSendProfilePassOtp(triggerBtn) {
+      if (!authToken || !currentUser) return;
+      if (triggerBtn) triggerBtn.disabled = true;
+      try {
+        showProfileAlert('Mengirim kode verifikasi ke email...', false);
+        const res = await fetch('/api/auth/password/request-otp', {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + authToken }
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || 'Gagal mengirim kode OTP.');
         }
+        if (profilePassStepSend) profilePassStepSend.classList.add('hidden');
+        if (profilePassStepForm) profilePassStepForm.classList.remove('hidden');
+        showProfileAlert(data.message || 'Kode OTP terkirim ke email Anda. Silakan isi kode & password baru.', false);
+        if (profileOtpInput) profileOtpInput.focus();
+      } catch (err) {
+        showProfileAlert(err.message, true);
+      } finally {
+        if (triggerBtn) triggerBtn.disabled = false;
+      }
+    }
+
+    if (btnRequestProfilePassOtp) {
+      btnRequestProfilePassOtp.addEventListener('click', function() {
+        handleSendProfilePassOtp(btnRequestProfilePassOtp);
+      });
+    }
+
+    if (btnResendProfilePassOtp) {
+      btnResendProfilePassOtp.addEventListener('click', function() {
+        handleSendProfilePassOtp(btnResendProfilePassOtp);
       });
     }
 
@@ -1312,9 +1353,7 @@
           if (!res.ok || !data.success) {
             throw new Error(data.error || 'Gagal memperbarui password.');
           }
-          if (profileOtpInput) profileOtpInput.value = '';
-          if (profileNewPassInput) profileNewPassInput.value = '';
-          if (profileConfirmPassInput) profileConfirmPassInput.value = '';
+          resetProfilePassFlow();
           showProfileAlert('Password berhasil diperbarui!', false);
         } catch (err) {
           showProfileAlert(err.message, true);

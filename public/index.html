@@ -2220,17 +2220,38 @@
           <div style="margin-top: 6px; font-size: 11px; color: var(--text-muted, #64748b);">Email akun: <strong id="profileEmailDisplay">-</strong></div>
         </div>
 
-        <!-- 3. Ubah Password (Wajib OTP Email) -->
+        <!-- 3. Ubah Password (Bertahap + Wajib OTP Email) -->
         <div style="padding: 14px; border-radius: 12px; background: var(--bg-card, #f8fafc); border: 1px solid var(--border-color, #cbd5e1);">
-          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
-            <div style="font-size: 13px; font-weight: 700; color: var(--text-primary, #0f172a);">🔒 Ubah Password</div>
-            <button type="button" class="btn btn-secondary" id="btnRequestProfilePassOtp" style="padding: 5px 10px; font-size: 11.5px;">📧 Kirim Kode ke Email</button>
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <div>
+              <div style="font-size: 13px; font-weight: 700; color: var(--text-primary, #0f172a);">🔒 Ubah Password</div>
+              <div style="font-size: 11px; color: var(--text-muted, #64748b); margin-top: 2px;">Memerlukan kode OTP verifikasi ke email akun Anda</div>
+            </div>
+            <button type="button" class="btn btn-secondary" id="btnToggleProfilePassSection" style="padding: 6px 12px; font-size: 12px;">🔑 Ganti Password</button>
           </div>
-          <div style="display: flex; flex-direction: column; gap: 8px;">
-            <input type="text" id="profileOtpInput" class="form-select" maxlength="8" placeholder="Kode Verifikasi (OTP) dari Email" style="width: 100%; box-sizing: border-box;">
-            <input type="password" id="profileNewPassInput" class="form-select" placeholder="Password Baru (minimal 6 karakter)" style="width: 100%; box-sizing: border-box;">
-            <input type="password" id="profileConfirmPassInput" class="form-select" placeholder="Konfirmasi Password Baru" style="width: 100%; box-sizing: border-box;">
-            <button type="button" class="btn btn-compile" id="btnSaveProfileNewPass" style="padding: 8px 14px; font-size: 12.5px; width: 100%; justify-content: center;">Simpan Password Baru</button>
+
+          <div id="profilePassFlowContainer" class="hidden" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color, #cbd5e1);">
+            <!-- Tahap 1: Kirim OTP -->
+            <div id="profilePassStepSend" style="display: flex; flex-direction: column; gap: 8px;">
+              <div style="font-size: 12px; color: var(--text-secondary, #475569);">
+                Kode verifikasi akan dikirim ke: <strong id="profilePassEmailHint">-</strong>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <button type="button" class="btn btn-compile" id="btnRequestProfilePassOtp" style="padding: 7px 14px; font-size: 12px; flex: 1; justify-content: center;">📧 Kirim Kode OTP ke Email</button>
+                <button type="button" class="btn btn-secondary" id="btnCancelProfilePass" style="padding: 7px 12px; font-size: 12px;">Batal</button>
+              </div>
+            </div>
+
+            <!-- Tahap 2: Input OTP & Password Baru (muncul setelah OTP terkirim) -->
+            <div id="profilePassStepForm" class="hidden" style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px;">
+              <input type="text" id="profileOtpInput" class="form-select" maxlength="8" placeholder="Kode Verifikasi (OTP) dari Email" style="width: 100%; box-sizing: border-box;">
+              <input type="password" id="profileNewPassInput" class="form-select" placeholder="Password Baru (minimal 6 karakter)" style="width: 100%; box-sizing: border-box;">
+              <input type="password" id="profileConfirmPassInput" class="form-select" placeholder="Konfirmasi Password Baru" style="width: 100%; box-sizing: border-box;">
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <button type="button" class="btn btn-compile" id="btnSaveProfileNewPass" style="padding: 8px 14px; font-size: 12.5px; flex: 1; justify-content: center;">Simpan Password Baru</button>
+                <button type="button" class="btn btn-secondary" id="btnResendProfilePassOtp" style="padding: 8px 12px; font-size: 12px;">Kirim Ulang OTP</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
