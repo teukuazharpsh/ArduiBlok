@@ -224,38 +224,8 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             registerReceiver(usbPermissionReceiver, filter)
         }
 
-        val rootContainer = FrameLayout(this)
         webView = WebView(this)
-        rootContainer.addView(
-            webView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-
-        val btnSwitchServer = TextView(this).apply {
-            text = "⚙ Server"
-            textSize = 11f
-            setTextColor(Color.parseColor("#E2E8F0"))
-            setPadding(24, 12, 24, 12)
-            alpha = 0.78f
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#CC0F172A"))
-                cornerRadius = 32f
-                setStroke(2, Color.parseColor("#475569"))
-            }
-            setOnClickListener { showServerSelectorDialog() }
-        }
-        val btnParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.START
-            setMargins(20, 0, 0, 20)
-        }
-        rootContainer.addView(btnSwitchServer, btnParams)
-        setContentView(rootContainer)
+        setContentView(webView)
 
         val settings = webView.settings
         settings.javaScriptEnabled = true
@@ -476,37 +446,176 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
 
     private fun showServerSelectorDialog() {
         val currentMode = getActiveServerMode()
-        val checkedIndex = if (currentMode == MODE_BACKUP) 1 else 0
-        val labels = arrayOf(
-            "Server Utama",
-            "Server Cadangan"
-        )
+        val dialog = Dialog(this)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
 
-        AlertDialog.Builder(this)
-            .setTitle("Pilih Server ArduiBlok (v${getInstalledVersionName()})")
-            .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
-                when (which) {
-                    0 -> {
-                        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            .edit()
-                            .putString(KEY_SERVER_MODE, MODE_MAIN)
-                            .apply()
-                        saveServerConfigToFile()
-                        dialog.dismiss()
-                        Toast.makeText(this, "Beralih ke Server Utama", Toast.LENGTH_SHORT).show()
-                        loadSelectedServer()
-                    }
-                    1 -> {
-                        dialog.dismiss()
-                        showBackupServerDialog()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(18))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0F172A"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#334155"))
+            }
+        }
+
+        // Header
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(14) }
+        }
+        val logo = ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) }
+        }
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(this).apply {
+            text = "Pilih Server ArduiBlok"
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
+        })
+        titleCol.addView(TextView(this).apply {
+            text = "Aplikasi Android v${getInstalledVersionName()}"
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+        })
+        header.addView(logo)
+        header.addView(titleCol)
+        card.addView(header)
+
+        fun buildServerOptionCard(title: String, subtitle: String, active: Boolean, onClick: () -> Unit): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = GradientDrawable().apply {
+                    setColor(if (active) Color.parseColor("#134E4A") else Color.parseColor("#1E293B"))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(if (active) 2 else 1), Color.parseColor(if (active) "#0D9488" else "#334155"))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
+
+                val textCol = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                textCol.addView(TextView(this@MainActivity).apply {
+                    text = title
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#F8FAFC"))
+                })
+                textCol.addView(TextView(this@MainActivity).apply {
+                    text = subtitle
+                    textSize = 11.5f
+                    setTextColor(Color.parseColor(if (active) "#99F6E4" else "#94A3B8"))
+                })
+
+                val badge = TextView(this@MainActivity).apply {
+                    text = if (active) "AKTIF" else "PILIH"
+                    textSize = 11f
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    setTextColor(Color.parseColor(if (active) "#CCFBF1" else "#CBD5E1"))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor(if (active) "#0D9488" else "#334155"))
+                        cornerRadius = dp(99).toFloat()
                     }
                 }
+                addView(textCol)
+                addView(badge)
+                setOnClickListener { onClick() }
             }
-            .setNeutralButton("Cek Update") { _, _ ->
+        }
+
+        card.addView(
+            buildServerOptionCard(
+                "🌐 Server Utama",
+                "Server cloud resmi ArduiBlok",
+                currentMode != MODE_BACKUP
+            ) {
+                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_SERVER_MODE, MODE_MAIN)
+                    .apply()
+                saveServerConfigToFile()
+                dialog.dismiss()
+                Toast.makeText(this, "Beralih ke Server Utama", Toast.LENGTH_SHORT).show()
+                loadSelectedServer()
+            }
+        )
+
+        card.addView(
+            buildServerOptionCard(
+                "🖥️ Server Cadangan",
+                "Gunakan IP / URL & Port server lokal Anda",
+                currentMode == MODE_BACKUP
+            ) {
+                dialog.dismiss()
+                showBackupServerDialog()
+            }
+        )
+
+        // Footer buttons
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        val btnCheckUpd = TextView(this).apply {
+            text = "🔄 Cek Update"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#2DD4BF"))
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#0D9488"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(10) }
+            setOnClickListener {
+                dialog.dismiss()
                 checkAppUpdate(manual = true)
             }
-            .setNegativeButton("Tutup", null)
-            .show()
+        }
+        val btnClose = TextView(this).apply {
+            text = "Tutup"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#475569"))
+            }
+            setOnClickListener { dialog.dismiss() }
+        }
+        btnRow.addView(btnCheckUpd)
+        btnRow.addView(btnClose)
+        card.addView(btnRow)
+
+        dialog.setContentView(card)
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.90).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.show()
     }
 
     private fun showBackupServerDialog() {
@@ -514,47 +623,133 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         val savedHost = prefs.getString(KEY_BACKUP_HOST, "") ?: ""
         val savedPort = prefs.getString(KEY_BACKUP_PORT, "") ?: ""
 
-        val container = LinearLayout(this).apply {
+        val dialog = Dialog(this)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 8)
+            setPadding(dp(20), dp(20), dp(20), dp(18))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0F172A"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#334155"))
+            }
         }
 
-        val lblHost = TextView(this).apply {
-            text = "URL / IP Server Cadangan"
-            textSize = 13f
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(14) }
         }
+        val logo = ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) }
+        }
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        titleCol.addView(TextView(this).apply {
+            text = "Pengaturan Server Cadangan"
+            textSize = 15.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
+        })
+        titleCol.addView(TextView(this).apply {
+            text = "Masukkan alamat IP / URL dan Port lokal"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+        })
+        header.addView(logo)
+        header.addView(titleCol)
+        card.addView(header)
+
+        fun styleDarkInput(et: EditText) {
+            et.setTextColor(Color.parseColor("#F8FAFC"))
+            et.setHintTextColor(Color.parseColor("#64748B"))
+            et.textSize = 13.5f
+            et.setPadding(dp(12), dp(10), dp(12), dp(10))
+            et.background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#475569"))
+            }
+        }
+
+        card.addView(TextView(this).apply {
+            text = "URL / IP Server Cadangan"
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(0, 0, 0, dp(6))
+        })
         val inputHost = EditText(this).apply {
-            hint = "Contoh: 192.168.0.181 atau http://192.168.0.181"
+            hint = "Contoh: 192.168.0.181"
             setText(savedHost)
             setSingleLine(true)
+            styleDarkInput(this)
         }
+        card.addView(inputHost)
 
-        val lblPort = TextView(this).apply {
+        card.addView(TextView(this).apply {
             text = "Port (Opsional)"
-            textSize = 13f
-            setPadding(0, 16, 0, 0)
-        }
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(0, dp(12), 0, dp(6))
+        })
         val inputPort = EditText(this).apply {
             hint = "Contoh: 3000"
             inputType = InputType.TYPE_CLASS_NUMBER
             setText(savedPort)
             setSingleLine(true)
+            styleDarkInput(this)
         }
+        card.addView(inputPort)
 
-        container.addView(lblHost)
-        container.addView(inputHost)
-        container.addView(lblPort)
-        container.addView(inputPort)
-
-        AlertDialog.Builder(this)
-            .setTitle("Pengaturan Server Cadangan")
-            .setView(container)
-            .setPositiveButton("Simpan & Muat") { _, _ ->
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(18) }
+        }
+        val btnCancel = TextView(this).apply {
+            text = "Batal"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#475569"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(10) }
+            setOnClickListener { dialog.dismiss() }
+        }
+        val btnSave = TextView(this).apply {
+            text = "Simpan & Muat"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0D9488"))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
                 val rawHost = inputHost.text.toString().trim().trimEnd('/')
                 val rawPort = inputPort.text.toString().trim()
                 if (rawHost.isEmpty()) {
-                    Toast.makeText(this, "URL / IP Server Cadangan tidak boleh kosong.", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
+                    Toast.makeText(this@MainActivity, "URL / IP Server Cadangan tidak boleh kosong.", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
                 }
 
                 var finalUrl = rawHost
@@ -575,11 +770,18 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                     .putString(KEY_BACKUP_URL, finalUrl)
                     .apply()
                 saveServerConfigToFile()
-                Toast.makeText(this, "Beralih ke Server Cadangan", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+                Toast.makeText(this@MainActivity, "Beralih ke Server Cadangan", Toast.LENGTH_SHORT).show()
                 loadSelectedServer()
             }
-            .setNegativeButton("Batal", null)
-            .show()
+        }
+        btnRow.addView(btnCancel)
+        btnRow.addView(btnSave)
+        card.addView(btnRow)
+
+        dialog.setContentView(card)
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.90).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.show()
     }
 
     private fun showOfflineServerPage() {

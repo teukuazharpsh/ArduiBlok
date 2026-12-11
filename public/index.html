@@ -88,6 +88,9 @@
           <div class="auth-forgot-prompt">
             <a href="#" id="linkForgotPassword">🔑 Lupa password?</a>
           </div>
+          <div class="auth-forgot-prompt hidden" id="loginAndroidServerWrap" style="margin-top:8px;">
+            <a href="#" id="btnLoginSwitchServer" style="color:#2dd4bf;">🌐 Pilih Server (Utama / Cadangan)</a>
+          </div>
         </form>
       </div>
 
@@ -1708,6 +1711,14 @@
               <svg class="svg-icon" viewBox="0 0 24 24" style="color: #6366f1;"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path></svg>
               <span>Proyek Cloud Saya</span>
             </button>
+            <!-- Item Pilih Server (Khusus APK Android) -->
+            <div id="androidServerDropdownSection" class="hidden">
+              <div class="user-dropdown-divider"></div>
+              <button class="user-dropdown-item" id="btnOpenAndroidServerSelector" type="button">
+                <svg class="svg-icon" viewBox="0 0 24 24" style="color: #38bdf8;"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+                <span>Pilih Server &amp; Update</span>
+              </button>
+            </div>
             <!-- Item Khusus Superadmin (Hanya muncul jika akun superadmin terotentikasi) -->
             <div id="adminDropdownSection" class="hidden">
               <div class="user-dropdown-divider"></div>

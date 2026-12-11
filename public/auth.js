@@ -1402,6 +1402,36 @@
         }
       });
     }
+
+    // Item Pilih Server & Cek Update khusus APK Android
+    const hasAndroidUiBridge = !!(window.ArduiBlokAndroidUI && typeof window.ArduiBlokAndroidUI.openServerSelector === 'function');
+    const androidServerDropdownSection = document.getElementById('androidServerDropdownSection');
+    const btnOpenAndroidServerSelector = document.getElementById('btnOpenAndroidServerSelector');
+    const loginAndroidServerWrap = document.getElementById('loginAndroidServerWrap');
+    const btnLoginSwitchServer = document.getElementById('btnLoginSwitchServer');
+
+    if (hasAndroidUiBridge) {
+      if (androidServerDropdownSection) androidServerDropdownSection.classList.remove('hidden');
+      if (loginAndroidServerWrap) loginAndroidServerWrap.classList.remove('hidden');
+    }
+    if (btnOpenAndroidServerSelector) {
+      btnOpenAndroidServerSelector.addEventListener('click', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (userDropdownMenu) userDropdownMenu.classList.add('hidden');
+        if (window.ArduiBlokAndroidUI && window.ArduiBlokAndroidUI.openServerSelector) {
+          window.ArduiBlokAndroidUI.openServerSelector();
+        }
+      });
+    }
+    if (btnLoginSwitchServer) {
+      btnLoginSwitchServer.addEventListener('click', function(e) {
+        e.preventDefault();
+        if (window.ArduiBlokAndroidUI && window.ArduiBlokAndroidUI.openServerSelector) {
+          window.ArduiBlokAndroidUI.openServerSelector();
+        }
+      });
+    }
   }
 
   // Export module
