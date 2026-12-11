@@ -87,6 +87,10 @@
     if (bodyEl) bodyEl.textContent = item.message;
     if (cardEl) cardEl.style.borderTop = '3px solid ' + meta.accent;
 
+    modal.style.zIndex = '200000';
+    if (modal.parentElement === document.body) {
+      document.body.appendChild(modal);
+    }
     modal.classList.remove('hidden');
     if (okBtn) {
       setTimeout(function() { try { okBtn.focus(); } catch (e) {} }, 20);
