@@ -432,7 +432,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         )
 
         AlertDialog.Builder(this)
-            .setTitle("Pilih Server ArduiBlok")
+            .setTitle("Pilih Server ArduiBlok (v${getInstalledVersionName()})")
             .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
                 when (which) {
                     0 -> {
