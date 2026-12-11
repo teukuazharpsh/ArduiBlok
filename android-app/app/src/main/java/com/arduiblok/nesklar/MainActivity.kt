@@ -3,6 +3,7 @@ package com.arduiblok.nesklar
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.app.Dialog
 import android.app.DownloadManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -10,7 +11,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
@@ -39,6 +43,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -922,18 +927,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                 if (remoteVer.isNotEmpty() && apkUrl.isNotEmpty() && isNewerVersion(remoteVer, localVer)) {
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) {
-                            AlertDialog.Builder(this)
-                                .setTitle("Update Aplikasi Tersedia")
-                                .setMessage(
-                                    "Versi terpasang: v$localVer\n" +
-                                    "Versi terbaru: v$remoteVer\n\n" +
-                                    "Apakah Anda ingin mengunduh dan memperbarui ArduiBlok sekarang?"
-                                )
-                                .setPositiveButton("Update Sekarang") { _, _ ->
-                                    downloadAndInstallApk(apkUrl, remoteVer)
-                                }
-                                .setNegativeButton("Nanti", null)
-                                .show()
+                            showStyledUpdateDialog(localVer, remoteVer, apkUrl)
                         }
                     }
                 } else if (manual) {
@@ -951,29 +945,208 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         }
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun showStyledUpdateDialog(localVer: String, remoteVer: String, apkUrl: String) {
+        val dialog = Dialog(this)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(18))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0F172A"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#334155"))
+            }
+        }
+
+        // Header dengan Logo + Judul
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val logo = ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                marginEnd = dp(12)
+            }
+        }
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val titleTv = TextView(this).apply {
+            text = "Update Aplikasi Tersedia"
+            textSize = 16.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
+        }
+        val subTv = TextView(this).apply {
+            text = "ArduiBlok Studio"
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+        }
+        titleCol.addView(titleTv)
+        titleCol.addView(subTv)
+        header.addView(logo)
+        header.addView(titleCol)
+        card.addView(header)
+
+        // Kartu Perbandingan Versi
+        val verBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#334155"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(14)
+                bottomMargin = dp(12)
+            }
+        }
+
+        fun makeVerRow(label: String, value: String, highlight: Boolean): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(3), 0, dp(3))
+                val lTv = TextView(this@MainActivity).apply {
+                    text = label
+                    textSize = 13f
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val vTv = TextView(this@MainActivity).apply {
+                    text = value
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(dp(10), dp(3), dp(10), dp(3))
+                    if (highlight) {
+                        setTextColor(Color.parseColor("#CCFBF1"))
+                        background = GradientDrawable().apply {
+                            setColor(Color.parseColor("#0D9488"))
+                            cornerRadius = dp(99).toFloat()
+                        }
+                    } else {
+                        setTextColor(Color.parseColor("#94A3B8"))
+                    }
+                }
+                addView(lTv)
+                addView(vTv)
+            }
+        }
+
+        verBox.addView(makeVerRow("Versi Terpasang", "v$localVer", false))
+        verBox.addView(makeVerRow("Versi Terbaru", "v$remoteVer", true))
+        card.addView(verBox)
+
+        val descTv = TextView(this).apply {
+            text = "Perbarui aplikasi sekarang untuk mendapatkan fitur dan perbaikan terbaru tanpa menghapus data Anda."
+            textSize = 13f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setLineSpacing(dp(2).toFloat(), 1f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(16)
+            }
+        }
+        card.addView(descTv)
+
+        // Tombol Aksi
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        val btnLater = TextView(this).apply {
+            text = "Nanti"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#475569"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(10) }
+            setOnClickListener { dialog.dismiss() }
+        }
+        val btnUpdate = TextView(this).apply {
+            text = "Update Sekarang"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0D9488"))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
+                dialog.dismiss()
+                downloadAndInstallApk(apkUrl, remoteVer)
+            }
+        }
+        btnRow.addView(btnLater)
+        btnRow.addView(btnUpdate)
+        card.addView(btnRow)
+
+        dialog.setContentView(card)
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.90).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.show()
+    }
+
     private fun downloadAndInstallApk(apkUrl: String, versionName: String) {
+        val progressDialog = Dialog(this).apply {
+            window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setCancelable(false)
+        }
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 32, 48, 24)
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0F172A"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#334155"))
+            }
+        }
+        val titleTv = TextView(this).apply {
+            text = "Mengunduh ArduiBlok v$versionName"
+            textSize = 15.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
         }
         val statusText = TextView(this).apply {
-            text = "Mengunduh ArduiBlok v$versionName (0%)..."
+            text = "Menyiapkan unduhan (0%)..."
             textSize = 13f
-            setPadding(0, 0, 0, 16)
+            setTextColor(Color.parseColor("#2DD4BF"))
+            setPadding(0, dp(6), 0, dp(14))
         }
         val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
             isIndeterminate = false
+            progressTintList = ColorStateList.valueOf(Color.parseColor("#0D9488"))
+            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#334155"))
         }
+        container.addView(titleTv)
         container.addView(statusText)
         container.addView(progressBar)
 
-        val progressDialog = AlertDialog.Builder(this)
-            .setTitle("Mengunduh Pembaruan")
-            .setView(container)
-            .setCancelable(false)
-            .show()
+        progressDialog.setContentView(container)
+        progressDialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.88).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        progressDialog.show()
 
         thread {
             try {
