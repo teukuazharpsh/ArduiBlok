@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- OTA test release -->
     <string name="app_name">ArduiBlok</string>
     <string name="arduiblok_url">https://arduiblok.robotikanesklar.my.id</string>
 </resources>
