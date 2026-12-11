@@ -5040,6 +5040,28 @@
       const toolbox = workspace.getToolbox();
 
       if (toolbox) {
+        if (!toolbox.__abPatchedMetrics) {
+          toolbox.__abPatchedMetrics = true;
+          const origGetWidth = typeof toolbox.getWidth === 'function' ? toolbox.getWidth.bind(toolbox) : null;
+          const origGetClientRect = typeof toolbox.getClientRect === 'function' ? toolbox.getClientRect.bind(toolbox) : null;
+          toolbox.getWidth = function() {
+            return toolboxVisible && origGetWidth ? origGetWidth() : 0;
+          };
+          if (origGetClientRect) {
+            toolbox.getClientRect = function() {
+              return toolboxVisible ? origGetClientRect() : null;
+            };
+          }
+          if (typeof toolbox.getFlyout === 'function') {
+            const fly = toolbox.getFlyout();
+            if (fly && typeof fly.getClientRect === 'function') {
+              const origFlyRect = fly.getClientRect.bind(fly);
+              fly.getClientRect = function() {
+                return (toolboxVisible && fly.isVisible && fly.isVisible()) ? origFlyRect() : null;
+              };
+            }
+          }
+        }
         if (!visible && typeof toolbox.getFlyout === 'function') {
           const flyout = toolbox.getFlyout();
           if (flyout && typeof flyout.hide === 'function') {
