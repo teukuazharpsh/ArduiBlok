@@ -4885,6 +4885,9 @@
       currentTheme = theme;
       document.documentElement.setAttribute('data-theme', theme);
       localStorage.setItem('arduiblok_theme', theme);
+      if (window.ArduiBlokAndroidUI && typeof window.ArduiBlokAndroidUI.setThemeMode === 'function') {
+        try { window.ArduiBlokAndroidUI.setThemeMode(theme === 'dark'); } catch (e) {}
+      }
 
       if (typeof workspace !== 'undefined' && workspace) {
         workspace.setTheme(theme === 'dark' ? darkTheme : lightTheme);

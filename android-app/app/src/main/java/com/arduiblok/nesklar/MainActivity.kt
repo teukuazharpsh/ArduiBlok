@@ -78,6 +78,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         private const val KEY_BACKUP_HOST = "backup_host"
         private const val KEY_BACKUP_PORT = "backup_port"
         private const val KEY_BACKUP_URL = "backup_url"
+        private const val KEY_DARK_THEME = "is_dark_theme"
         private const val MODE_MAIN = "main"
         private const val MODE_BACKUP = "backup"
         private const val KEY_STORAGE_PROMPTED = "storage_prompted"
@@ -251,11 +252,17 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                 super.onPageFinished(view, url)
                 if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
                     view.evaluateJavascript(
-                        "(function(){var t=(document.title||'').toLowerCase();var b=(document.body&&document.body.innerText||'').toLowerCase();if(t.indexOf('bad gateway')!==-1||t.indexOf('502')!==-1||t.indexOf('504')!==-1||t.indexOf('521')!==-1||t.indexOf('522')!==-1||t.indexOf('524')!==-1||t.indexOf('530')!==-1||(b.indexOf('cloudflare')!==-1&&b.indexOf('error code')!==-1)){return 'CF_ERR';}return 'OK';})()"
+                        "(function(){var t=(document.title||'').toLowerCase();var b=(document.body&&document.body.innerText||'').toLowerCase();if(t.indexOf('bad gateway')!==-1||t.indexOf('502')!==-1||t.indexOf('504')!==-1||t.indexOf('521')!==-1||t.indexOf('522')!==-1||t.indexOf('524')!==-1||t.indexOf('530')!==-1||(b.indexOf('cloudflare')!==-1&&b.indexOf('error code')!==-1)){return 'CF_ERR';}return localStorage.getItem('arduiblok_theme')||'light';})()"
                     ) { res ->
                         if (res != null && res.contains("CF_ERR")) {
                             showOfflineServerPage()
                         } else {
+                            if (res != null) {
+                                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                    .edit()
+                                    .putBoolean(KEY_DARK_THEME, res.contains("dark"))
+                                    .apply()
+                            }
                             injectBlobDownloadInterceptor()
                         }
                     }
@@ -445,7 +452,62 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         webView.loadUrl(lastLoadedUrl)
     }
 
+    private data class DialogPalette(
+        val bgCard: Int,
+        val bgInner: Int,
+        val bgBtnSec: Int,
+        val border: Int,
+        val textPrimary: Int,
+        val textSecondary: Int,
+        val textMuted: Int,
+        val accent: Int,
+        val accentText: Int,
+        val activeBg: Int,
+        val activeSub: Int,
+        val progressBg: Int
+    )
+
+    private fun isAppDarkTheme(): Boolean {
+        return getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_DARK_THEME, false)
+    }
+
+    private fun getDialogPalette(): DialogPalette {
+        return if (isAppDarkTheme()) {
+            DialogPalette(
+                bgCard = Color.parseColor("#0F172A"),
+                bgInner = Color.parseColor("#1E293B"),
+                bgBtnSec = Color.parseColor("#1E293B"),
+                border = Color.parseColor("#334155"),
+                textPrimary = Color.parseColor("#F8FAFC"),
+                textSecondary = Color.parseColor("#CBD5E1"),
+                textMuted = Color.parseColor("#94A3B8"),
+                accent = Color.parseColor("#0D9488"),
+                accentText = Color.parseColor("#2DD4BF"),
+                activeBg = Color.parseColor("#134E4A"),
+                activeSub = Color.parseColor("#99F6E4"),
+                progressBg = Color.parseColor("#334155")
+            )
+        } else {
+            DialogPalette(
+                bgCard = Color.parseColor("#FFFFFF"),
+                bgInner = Color.parseColor("#F8FAFC"),
+                bgBtnSec = Color.parseColor("#F1F5F9"),
+                border = Color.parseColor("#CBD5E1"),
+                textPrimary = Color.parseColor("#0F172A"),
+                textSecondary = Color.parseColor("#334155"),
+                textMuted = Color.parseColor("#64748B"),
+                accent = Color.parseColor("#0D9488"),
+                accentText = Color.parseColor("#0D9488"),
+                activeBg = Color.parseColor("#F0FDFA"),
+                activeSub = Color.parseColor("#0F766E"),
+                progressBg = Color.parseColor("#E2E8F0")
+            )
+        }
+    }
+
     private fun showServerSelectorDialog() {
+        val pal = getDialogPalette()
         val currentMode = getActiveServerMode()
         val dialog = Dialog(this).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -456,9 +518,9 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(18))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FFFFFF"))
+                setColor(pal.bgCard)
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#CBD5E1"))
+                setStroke(dp(1), pal.border)
             }
         }
 
@@ -483,12 +545,12 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             text = "Pilih Server ArduiBlok"
             textSize = 16f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0F172A"))
+            setTextColor(pal.textPrimary)
         })
         titleCol.addView(TextView(this).apply {
             text = "Aplikasi Android v${getInstalledVersionName()}"
             textSize = 12f
-            setTextColor(Color.parseColor("#64748B"))
+            setTextColor(pal.textMuted)
         })
         header.addView(logo)
         header.addView(titleCol)
@@ -500,9 +562,9 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(14), dp(12), dp(14), dp(12))
                 background = GradientDrawable().apply {
-                    setColor(if (active) Color.parseColor("#F0FDFA") else Color.parseColor("#F8FAFC"))
+                    setColor(if (active) pal.activeBg else pal.bgInner)
                     cornerRadius = dp(12).toFloat()
-                    setStroke(dp(if (active) 2 else 1), Color.parseColor(if (active) "#0D9488" else "#CBD5E1"))
+                    setStroke(dp(if (active) 2 else 1), if (active) pal.accent else pal.border)
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -517,12 +579,12 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                     text = title
                     textSize = 14f
                     setTypeface(null, Typeface.BOLD)
-                    setTextColor(Color.parseColor("#0F172A"))
+                    setTextColor(pal.textPrimary)
                 })
                 textCol.addView(TextView(this@MainActivity).apply {
                     text = subtitle
                     textSize = 11.5f
-                    setTextColor(Color.parseColor(if (active) "#0F766E" else "#64748B"))
+                    setTextColor(if (active) pal.activeSub else pal.textMuted)
                 })
 
                 val badge = TextView(this@MainActivity).apply {
@@ -530,9 +592,9 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                     textSize = 11f
                     setTypeface(null, Typeface.BOLD)
                     setPadding(dp(10), dp(4), dp(10), dp(4))
-                    setTextColor(Color.parseColor(if (active) "#FFFFFF" else "#475569"))
+                    setTextColor(if (active) Color.WHITE else pal.textSecondary)
                     background = GradientDrawable().apply {
-                        setColor(Color.parseColor(if (active) "#0D9488" else "#E2E8F0"))
+                        setColor(if (active) pal.accent else pal.border)
                         cornerRadius = dp(99).toFloat()
                     }
                 }
@@ -583,12 +645,12 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             text = "🔄 Cek Update"
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0D9488"))
+            setTextColor(pal.accentText)
             setPadding(dp(14), dp(9), dp(14), dp(9))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F0FDFA"))
+                setColor(pal.activeBg)
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#0D9488"))
+                setStroke(dp(1), pal.accent)
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -603,12 +665,12 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             text = "Tutup"
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#475569"))
+            setTextColor(pal.textSecondary)
             setPadding(dp(16), dp(9), dp(16), dp(9))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F1F5F9"))
+                setColor(pal.bgBtnSec)
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#CBD5E1"))
+                setStroke(dp(1), pal.border)
             }
             setOnClickListener { dialog.dismiss() }
         }
@@ -622,6 +684,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
     }
 
     private fun showBackupServerDialog() {
+        val pal = getDialogPalette()
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val savedHost = prefs.getString(KEY_BACKUP_HOST, "") ?: ""
         val savedPort = prefs.getString(KEY_BACKUP_PORT, "") ?: ""
@@ -635,9 +698,9 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(18))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FFFFFF"))
+                setColor(pal.bgCard)
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#CBD5E1"))
+                setStroke(dp(1), pal.border)
             }
         }
 
@@ -660,26 +723,26 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             text = "Pengaturan Server Cadangan"
             textSize = 15.5f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0F172A"))
+            setTextColor(pal.textPrimary)
         })
         titleCol.addView(TextView(this).apply {
             text = "Masukkan alamat IP / URL dan Port lokal"
             textSize = 11.5f
-            setTextColor(Color.parseColor("#64748B"))
+            setTextColor(pal.textMuted)
         })
         header.addView(logo)
         header.addView(titleCol)
         card.addView(header)
 
-        fun styleLightInput(et: EditText) {
-            et.setTextColor(Color.parseColor("#0F172A"))
-            et.setHintTextColor(Color.parseColor("#94A3B8"))
+        fun styleThemedInput(et: EditText) {
+            et.setTextColor(pal.textPrimary)
+            et.setHintTextColor(pal.textMuted)
             et.textSize = 13.5f
             et.setPadding(dp(12), dp(10), dp(12), dp(10))
             et.background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F8FAFC"))
+                setColor(pal.bgInner)
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#CBD5E1"))
+                setStroke(dp(1), pal.border)
             }
         }
 
@@ -687,14 +750,14 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             text = "URL / IP Server Cadangan"
             textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#334155"))
+            setTextColor(pal.textSecondary)
             setPadding(0, 0, 0, dp(6))
         })
         val inputHost = EditText(this).apply {
             hint = "Contoh: 192.168.0.181"
             setText(savedHost)
             setSingleLine(true)
-            styleLightInput(this)
+            styleThemedInput(this)
         }
         card.addView(inputHost)
 
@@ -702,7 +765,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             text = "Port (Opsional)"
             textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#334155"))
+            setTextColor(pal.textSecondary)
             setPadding(0, dp(12), 0, dp(6))
         })
         val inputPort = EditText(this).apply {
@@ -710,7 +773,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             inputType = InputType.TYPE_CLASS_NUMBER
             setText(savedPort)
             setSingleLine(true)
-            styleLightInput(this)
+            styleThemedInput(this)
         }
         card.addView(inputPort)
 
@@ -726,12 +789,12 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             text = "Batal"
             textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#475569"))
+            setTextColor(pal.textSecondary)
             setPadding(dp(16), dp(10), dp(16), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F1F5F9"))
+                setColor(pal.bgBtnSec)
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#CBD5E1"))
+                setStroke(dp(1), pal.border)
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -746,7 +809,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             setTextColor(Color.WHITE)
             setPadding(dp(18), dp(10), dp(18), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0D9488"))
+                setColor(pal.accent)
                 cornerRadius = dp(10).toFloat()
             }
             setOnClickListener {
@@ -841,6 +904,14 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                 }
                 nativeQrScanLauncher.launch(options)
             }
+        }
+
+        @JavascriptInterface
+        fun setThemeMode(isDark: Boolean) {
+            getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_DARK_THEME, isDark)
+                .apply()
         }
     }
 
@@ -1155,6 +1226,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun showStyledUpdateDialog(localVer: String, remoteVer: String, apkUrl: String) {
+        val pal = getDialogPalette()
         val dialog = Dialog(this).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -1164,9 +1236,9 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(18))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FFFFFF"))
+                setColor(pal.bgCard)
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#CBD5E1"))
+                setStroke(dp(1), pal.border)
             }
         }
 
@@ -1188,12 +1260,12 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             text = "Update Aplikasi Tersedia"
             textSize = 16.5f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0F172A"))
+            setTextColor(pal.textPrimary)
         }
         val subTv = TextView(this).apply {
             text = "ArduiBlok Studio"
             textSize = 12f
-            setTextColor(Color.parseColor("#64748B"))
+            setTextColor(pal.textMuted)
         }
         titleCol.addView(titleTv)
         titleCol.addView(subTv)
@@ -1206,9 +1278,9 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F8FAFC"))
+                setColor(pal.bgInner)
                 cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.parseColor("#CBD5E1"))
+                setStroke(dp(1), pal.border)
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1227,7 +1299,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                 val lTv = TextView(this@MainActivity).apply {
                     text = label
                     textSize = 13f
-                    setTextColor(Color.parseColor("#334155"))
+                    setTextColor(pal.textSecondary)
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 }
                 val vTv = TextView(this@MainActivity).apply {
@@ -1236,13 +1308,13 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                     setTypeface(null, Typeface.BOLD)
                     setPadding(dp(10), dp(3), dp(10), dp(3))
                     if (highlight) {
-                        setTextColor(Color.parseColor("#FFFFFF"))
+                        setTextColor(Color.WHITE)
                         background = GradientDrawable().apply {
-                            setColor(Color.parseColor("#0D9488"))
+                            setColor(pal.accent)
                             cornerRadius = dp(99).toFloat()
                         }
                     } else {
-                        setTextColor(Color.parseColor("#64748B"))
+                        setTextColor(pal.textMuted)
                     }
                 }
                 addView(lTv)
@@ -1257,7 +1329,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         val descTv = TextView(this).apply {
             text = "Perbarui aplikasi sekarang untuk mendapatkan fitur dan perbaikan terbaru tanpa menghapus data Anda."
             textSize = 13f
-            setTextColor(Color.parseColor("#475569"))
+            setTextColor(pal.textSecondary)
             setLineSpacing(dp(2).toFloat(), 1f)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1277,13 +1349,13 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             text = "Nanti"
             textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#475569"))
+            setTextColor(pal.textSecondary)
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(10), dp(16), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F1F5F9"))
+                setColor(pal.bgBtnSec)
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#CBD5E1"))
+                setStroke(dp(1), pal.border)
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1299,7 +1371,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             gravity = Gravity.CENTER
             setPadding(dp(18), dp(10), dp(18), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0D9488"))
+                setColor(pal.accent)
                 cornerRadius = dp(10).toFloat()
             }
             setOnClickListener {
@@ -1317,6 +1389,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
     }
 
     private fun downloadAndInstallApk(apkUrl: String, versionName: String) {
+        val pal = getDialogPalette()
         val progressDialog = Dialog(this).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -1326,9 +1399,9 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(20), dp(22), dp(22))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FFFFFF"))
+                setColor(pal.bgCard)
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#CBD5E1"))
+                setStroke(dp(1), pal.border)
             }
         }
         val header = LinearLayout(this).apply {
@@ -1347,7 +1420,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             text = "Mengunduh ArduiBlok v$versionName"
             textSize = 15.5f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0F172A"))
+            setTextColor(pal.textPrimary)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         header.addView(logo)
@@ -1357,7 +1430,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             text = "Menyiapkan unduhan (0%)..."
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0D9488"))
+            setTextColor(pal.accentText)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1367,8 +1440,8 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             max = 100
             progress = 0
             isIndeterminate = false
-            progressTintList = ColorStateList.valueOf(Color.parseColor("#0D9488"))
-            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#E2E8F0"))
+            progressTintList = ColorStateList.valueOf(pal.accent)
+            progressBackgroundTintList = ColorStateList.valueOf(pal.progressBg)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
