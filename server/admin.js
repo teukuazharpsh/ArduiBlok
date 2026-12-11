@@ -552,6 +552,27 @@ router.get('/projects/:id', (req, res) => {
 
 router.use('/attendance', requireSuperAdmin, createAdminAttendanceRouter());
 
+// ── 9. Restart Service Node.js (systemctl restart arduiblok) ─
+router.post('/restart', requireSuperAdmin, (req, res) => {
+  res.json({
+    success: true,
+    message: 'Perintah restart service arduiblok dikirim. Server akan aktif kembali dalam beberapa detik...'
+  });
+
+  setTimeout(() => {
+    console.log('[Admin Restart] Memulai ulang service arduiblok...');
+    try {
+      const cmd = process.getuid && process.getuid() === 0
+        ? 'systemctl restart arduiblok'
+        : 'sudo -n systemctl restart arduiblok || systemctl restart arduiblok';
+      execSync(cmd, { stdio: 'ignore', timeout: 8000 });
+    } catch (e) {
+      console.warn('[Admin Restart] systemctl fallback ke process.exit(0):', e.message);
+      process.exit(0);
+    }
+  }, 500);
+});
+
 module.exports = {
   router,
   isSuperAdmin

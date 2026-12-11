@@ -112,6 +112,10 @@
     if (btnApplyUpdate) {
       btnApplyUpdate.addEventListener('click', handleApplyUpdate);
     }
+    const btnAdminRestartNode = document.getElementById('btnAdminRestartNode');
+    if (btnAdminRestartNode) {
+      btnAdminRestartNode.addEventListener('click', handleRestartNodeServer);
+    }
     if (btnCloseUpdaterLog && updaterLogBox) {
       btnCloseUpdaterLog.addEventListener('click', () => {
         updaterLogBox.classList.add('hidden');
@@ -1107,6 +1111,53 @@
     if (projNameInp) projNameInp.value = proj.name + ' (' + proj.ownerUsername + ')';
     closeAdminModal();
     showAlert('Program "' + proj.name + '" (' + (loadedText ? 'Mode Teks' : 'Mode Block') + ') dimuat ke studio.', 'success');
+  }
+
+  async function handleRestartNodeServer() {
+    if (!confirm('Restart service Node.js ArduiBlok di STB sekarang?\n\nKoneksi ke server akan terputus sebentar (~3–5 detik).')) {
+      return;
+    }
+    const btn = document.getElementById('btnAdminRestartNode');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '⏳ Merestart...';
+    }
+    try {
+      const res = await fetch('/api/admin/restart', {
+        method: 'POST',
+        headers: getAuthHeader()
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error((data && data.error) || 'Gagal mengirim perintah restart.');
+      }
+      showAlert('⏳ Service Node STB sedang di-restart, menunggu server aktif kembali...', 'warning');
+
+      let backOnline = false;
+      for (let attempt = 0; attempt < 15; attempt++) {
+        await new Promise(r => setTimeout(r, 1500));
+        try {
+          const ping = await fetch('/api/admin/stats', { headers: getAuthHeader(), cache: 'no-store' });
+          if (ping.ok) {
+            backOnline = true;
+            break;
+          }
+        } catch (e) {}
+      }
+      if (backOnline) {
+        showAlert('✅ Service Node STB berhasil di-restart dan sudah aktif kembali!', 'success');
+        loadServerStats();
+      } else {
+        showAlert('⚠️ Perintah restart sudah dikirim. Silakan refresh halaman jika server belum merespons.', 'warning');
+      }
+    } catch (err) {
+      showAlert('Gagal merestart Node STB: ' + err.message, 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '🔄 Restart Node STB';
+      }
+    }
   }
 
   function escapeHtml(str) {

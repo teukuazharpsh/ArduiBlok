@@ -624,7 +624,10 @@
             <div style="font-weight: 700; font-size: 13.5px; color: #f8fafc;">📷 Absensi Kamera QR Code (Auto Google Sheet)</div>
             <div style="font-size: 12px; color: #94a3b8;">Tampilkan QR Code acak yang otomatis berganti setiap 10 detik untuk dipindai oleh user.</div>
           </div>
-          <button type="button" class="btn btn-compile" id="btnOpenAdminAttendanceQr" style="padding: 8px 14px; font-size: 13px;">📷 Tampilkan QR Absen</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-compile" id="btnOpenAdminAttendanceQr" style="padding: 8px 14px; font-size: 13px;">📷 Tampilkan QR Absen</button>
+            <button type="button" class="btn btn-secondary" id="btnAdminRestartNode" title="Restart service Node.js ArduiBlok di STB (systemctl restart arduiblok)" style="padding: 8px 14px; font-size: 13px; border-color: rgba(245,158,11,0.45); color: #fbbf24;">🔄 Restart Node STB</button>
+          </div>
         </div>
 
         <!-- 1. Statistik Server -->
