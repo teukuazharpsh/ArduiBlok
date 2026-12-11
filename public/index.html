@@ -2242,15 +2242,20 @@
               </div>
             </div>
 
-            <!-- Tahap 2: Input OTP & Password Baru (muncul setelah OTP terkirim) -->
-            <div id="profilePassStepForm" class="hidden" style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px;">
-              <input type="text" id="profileOtpInput" class="form-select" maxlength="8" placeholder="Kode Verifikasi (OTP) dari Email" style="width: 100%; box-sizing: border-box;">
+            <!-- Tahap 2: Input & Verifikasi OTP (muncul setelah OTP terkirim) -->
+            <div id="profilePassStepVerifyOtp" class="hidden" style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px;">
+              <input type="text" id="profileOtpInput" class="form-select" maxlength="8" placeholder="Masukkan Kode Verifikasi (OTP) dari Email" style="width: 100%; box-sizing: border-box;">
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <button type="button" class="btn btn-compile" id="btnVerifyProfilePassOtp" style="padding: 8px 14px; font-size: 12.5px; flex: 1; justify-content: center;">✔️ Verifikasi OTP</button>
+                <button type="button" class="btn btn-secondary" id="btnResendProfilePassOtp" style="padding: 8px 12px; font-size: 12px;">Kirim Ulang</button>
+              </div>
+            </div>
+
+            <!-- Tahap 3: Input Password Baru (muncul setelah OTP berhasil diverifikasi) -->
+            <div id="profilePassStepNewPass" class="hidden" style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px;">
               <input type="password" id="profileNewPassInput" class="form-select" placeholder="Password Baru (minimal 6 karakter)" style="width: 100%; box-sizing: border-box;">
               <input type="password" id="profileConfirmPassInput" class="form-select" placeholder="Konfirmasi Password Baru" style="width: 100%; box-sizing: border-box;">
-              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                <button type="button" class="btn btn-compile" id="btnSaveProfileNewPass" style="padding: 8px 14px; font-size: 12.5px; flex: 1; justify-content: center;">Simpan Password Baru</button>
-                <button type="button" class="btn btn-secondary" id="btnResendProfilePassOtp" style="padding: 8px 12px; font-size: 12px;">Kirim Ulang OTP</button>
-              </div>
+              <button type="button" class="btn btn-compile" id="btnSaveProfileNewPass" style="padding: 8px 14px; font-size: 12.5px; width: 100%; justify-content: center;">Simpan Password Baru</button>
             </div>
           </div>
         </div>

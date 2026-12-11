@@ -671,16 +671,11 @@ router.post('/password/request-otp', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/password/confirm', requireAuth, async (req, res) => {
+router.post('/password/verify-otp', requireAuth, (req, res) => {
   try {
-    const { otp, newPassword } = req.body || {};
-    const cleanOtp = String(otp || '').trim();
-    const passStr = String(newPassword || '');
+    const cleanOtp = String((req.body && req.body.otp) || '').trim();
     if (!cleanOtp) {
       return res.status(400).json({ success: false, error: 'Kode OTP wajib diisi.' });
-    }
-    if (passStr.length < 6) {
-      return res.status(400).json({ success: false, error: 'Password baru minimal 6 karakter.' });
     }
     const email = req.user.email;
     const otpEntry = db.getLatestOtp(email, 'change_password');
@@ -700,10 +695,63 @@ router.post('/password/confirm', requireAuth, async (req, res) => {
       return res.status(400).json({ success: false, error: 'Kode OTP salah.' });
     }
 
+    const verifiedToken = jwt.sign(
+      { userId: req.user.id, email, purpose: 'change_password_verified' },
+      JWT_SECRET,
+      { expiresIn: '10m' }
+    );
+    db.deleteOtpsForEmail(email, 'change_password');
+
+    return res.json({
+      success: true,
+      verifiedToken,
+      message: 'Kode OTP terverifikasi! Silakan masukkan password baru Anda.'
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Gagal memverifikasi kode OTP: ' + err.message });
+  }
+});
+
+router.post('/password/confirm', requireAuth, async (req, res) => {
+  try {
+    const { otp, verifiedToken, newPassword } = req.body || {};
+    const passStr = String(newPassword || '');
+    if (passStr.length < 6) {
+      return res.status(400).json({ success: false, error: 'Password baru minimal 6 karakter.' });
+    }
+
+    const email = req.user.email;
+    let authorized = false;
+
+    if (verifiedToken) {
+      try {
+        const decoded = jwt.verify(String(verifiedToken), JWT_SECRET);
+        if (decoded && decoded.purpose === 'change_password_verified' && decoded.userId === req.user.id) {
+          authorized = true;
+        }
+      } catch (e) {
+        return res.status(400).json({ success: false, error: 'Sesi verifikasi OTP sudah kedaluwarsa. Silakan ulangi kirim OTP.' });
+      }
+    } else {
+      const cleanOtp = String(otp || '').trim();
+      if (!cleanOtp) {
+        return res.status(400).json({ success: false, error: 'Verifikasi OTP diperlukan.' });
+      }
+      const otpEntry = db.getLatestOtp(email, 'change_password');
+      if (!otpEntry || Date.now() > otpEntry.expiresAt || otpEntry.code !== cleanOtp) {
+        return res.status(400).json({ success: false, error: 'Kode OTP tidak valid atau sudah kedaluwarsa.' });
+      }
+      authorized = true;
+      db.deleteOtpsForEmail(email, 'change_password');
+    }
+
+    if (!authorized) {
+      return res.status(403).json({ success: false, error: 'Verifikasi OTP tidak valid.' });
+    }
+
     const salt = await bcrypt.genSalt(10);
     const hash = await bcrypt.hash(passStr, salt);
     db.updateUserPassword(req.user.id, hash);
-    db.deleteOtpsForEmail(email, 'change_password');
 
     return res.json({ success: true, message: 'Password berhasil diperbarui!' });
   } catch (err) {

@@ -1105,20 +1105,25 @@
     const btnToggleProfilePassSection = document.getElementById('btnToggleProfilePassSection');
     const profilePassFlowContainer = document.getElementById('profilePassFlowContainer');
     const profilePassStepSend = document.getElementById('profilePassStepSend');
-    const profilePassStepForm = document.getElementById('profilePassStepForm');
+    const profilePassStepVerifyOtp = document.getElementById('profilePassStepVerifyOtp');
+    const profilePassStepNewPass = document.getElementById('profilePassStepNewPass');
     const profilePassEmailHint = document.getElementById('profilePassEmailHint');
     const btnCancelProfilePass = document.getElementById('btnCancelProfilePass');
     const btnRequestProfilePassOtp = document.getElementById('btnRequestProfilePassOtp');
+    const btnVerifyProfilePassOtp = document.getElementById('btnVerifyProfilePassOtp');
     const btnResendProfilePassOtp = document.getElementById('btnResendProfilePassOtp');
     const profileOtpInput = document.getElementById('profileOtpInput');
     const profileNewPassInput = document.getElementById('profileNewPassInput');
     const profileConfirmPassInput = document.getElementById('profileConfirmPassInput');
     const btnSaveProfileNewPass = document.getElementById('btnSaveProfileNewPass');
+    let verifiedPassToken = '';
 
     function resetProfilePassFlow() {
+      verifiedPassToken = '';
       if (profilePassFlowContainer) profilePassFlowContainer.classList.add('hidden');
       if (profilePassStepSend) profilePassStepSend.classList.remove('hidden');
-      if (profilePassStepForm) profilePassStepForm.classList.add('hidden');
+      if (profilePassStepVerifyOtp) profilePassStepVerifyOtp.classList.add('hidden');
+      if (profilePassStepNewPass) profilePassStepNewPass.classList.add('hidden');
       if (btnToggleProfilePassSection) btnToggleProfilePassSection.classList.remove('hidden');
       if (profileOtpInput) profileOtpInput.value = '';
       if (profileNewPassInput) profileNewPassInput.value = '';
@@ -1299,14 +1304,50 @@
           throw new Error(data.error || 'Gagal mengirim kode OTP.');
         }
         if (profilePassStepSend) profilePassStepSend.classList.add('hidden');
-        if (profilePassStepForm) profilePassStepForm.classList.remove('hidden');
-        showProfileAlert(data.message || 'Kode OTP terkirim ke email Anda. Silakan isi kode & password baru.', false);
+        if (profilePassStepVerifyOtp) profilePassStepVerifyOtp.classList.remove('hidden');
+        if (profilePassStepNewPass) profilePassStepNewPass.classList.add('hidden');
+        showProfileAlert(data.message || 'Kode OTP terkirim ke email Anda. Masukkan kode lalu klik Verifikasi OTP.', false);
         if (profileOtpInput) profileOtpInput.focus();
       } catch (err) {
         showProfileAlert(err.message, true);
       } finally {
         if (triggerBtn) triggerBtn.disabled = false;
       }
+    }
+
+    if (btnVerifyProfilePassOtp) {
+      btnVerifyProfilePassOtp.addEventListener('click', async function() {
+        if (!authToken || !currentUser) return;
+        const otp = profileOtpInput ? profileOtpInput.value.trim() : '';
+        if (!otp) {
+          showProfileAlert('Masukkan kode OTP yang dikirim ke email Anda.', true);
+          return;
+        }
+        btnVerifyProfilePassOtp.disabled = true;
+        try {
+          const res = await fetch('/api/auth/password/verify-otp', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ' + authToken
+            },
+            body: JSON.stringify({ otp })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success || !data.verifiedToken) {
+            throw new Error(data.error || 'Kode OTP tidak valid.');
+          }
+          verifiedPassToken = data.verifiedToken;
+          if (profilePassStepVerifyOtp) profilePassStepVerifyOtp.classList.add('hidden');
+          if (profilePassStepNewPass) profilePassStepNewPass.classList.remove('hidden');
+          showProfileAlert(data.message || 'OTP terverifikasi! Silakan masukkan password baru.', false);
+          if (profileNewPassInput) profileNewPassInput.focus();
+        } catch (err) {
+          showProfileAlert(err.message, true);
+        } finally {
+          btnVerifyProfilePassOtp.disabled = false;
+        }
+      });
     }
 
     if (btnRequestProfilePassOtp) {
@@ -1324,11 +1365,10 @@
     if (btnSaveProfileNewPass) {
       btnSaveProfileNewPass.addEventListener('click', async function() {
         if (!authToken || !currentUser) return;
-        const otp = profileOtpInput ? profileOtpInput.value.trim() : '';
         const p1 = profileNewPassInput ? profileNewPassInput.value : '';
         const p2 = profileConfirmPassInput ? profileConfirmPassInput.value : '';
-        if (!otp) {
-          showProfileAlert('Masukkan kode OTP yang dikirim ke email Anda.', true);
+        if (!verifiedPassToken) {
+          showProfileAlert('Silakan verifikasi kode OTP terlebih dahulu.', true);
           return;
         }
         if (p1.length < 6) {
@@ -1347,7 +1387,7 @@
               'Content-Type': 'application/json',
               'Authorization': 'Bearer ' + authToken
             },
-            body: JSON.stringify({ otp, newPassword: p1 })
+            body: JSON.stringify({ verifiedToken: verifiedPassToken, newPassword: p1 })
           });
           const data = await res.json();
           if (!res.ok || !data.success) {
