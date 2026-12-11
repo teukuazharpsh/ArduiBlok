@@ -608,10 +608,67 @@
     try {
       var ports = await api.getPorts();
       if (ports && ports.length > 0) {
-        currentPort = ports[0];
-        updateBadgeUI();
+        if (!currentPort) {
+          currentPort = ports[0];
+          updateBadgeUI();
+        }
+      } else if (currentPort || isConnected) {
+        await handleHardwareDisconnect();
       }
     } catch (e) {}
+  }
+
+  async function handleHardwareDisconnect() {
+    if (isConnected) {
+      try { await disconnectPort(); } catch (e) {}
+    }
+    currentPort = null;
+    isConnected = false;
+    updateBadgeUI();
+    if (root.ArduiBlokDeviceManager && typeof root.ArduiBlokDeviceManager.renderPorts === 'function') {
+      try { root.ArduiBlokDeviceManager.renderPorts(); } catch (e) {}
+    }
+  }
+
+  function startRealtimePortMonitor() {
+    if ('serial' in navigator && navigator.serial && navigator.serial.addEventListener) {
+      try {
+        navigator.serial.addEventListener('disconnect', function(e) {
+          var targetPort = e && (e.port || e.target);
+          if (!targetPort || !currentPort || targetPort === currentPort) {
+            handleHardwareDisconnect();
+          } else {
+            checkExistingPorts();
+          }
+        });
+        navigator.serial.addEventListener('connect', function() {
+          checkExistingPorts();
+        });
+      } catch (e) {}
+    }
+
+    if ('usb' in navigator && navigator.usb && navigator.usb.addEventListener) {
+      try {
+        navigator.usb.addEventListener('disconnect', function() {
+          handleHardwareDisconnect();
+        });
+        navigator.usb.addEventListener('connect', function() {
+          checkExistingPorts();
+        });
+      } catch (e) {}
+    }
+
+    window.__arduiblokOnAndroidUsbDetached = function() {
+      handleHardwareDisconnect();
+    };
+    window.__arduiblokOnAndroidUsbAttached = function() {
+      checkExistingPorts();
+    };
+
+    setInterval(function() {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      checkExistingPorts();
+    }, 2000);
   }
 
   function initUI() {
@@ -883,6 +940,8 @@
     }
 
     updateBadgeUI();
+    checkExistingPorts();
+    startRealtimePortMonitor();
   }
 
   // Auto initialize when DOM ready

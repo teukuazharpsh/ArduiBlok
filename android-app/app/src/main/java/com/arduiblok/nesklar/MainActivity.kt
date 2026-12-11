@@ -149,14 +149,34 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
 
     private val usbPermissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (ACTION_USB_PERMISSION != intent.action) return
-            val driver = pendingPermissionDriver
-            pendingPermissionDriver = null
-            val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-            if (granted && driver != null) {
-                notifyDeviceSelected(driver.device)
-            } else {
-                notifyDeviceError("Izin USB OTG ditolak oleh pengguna.", cancelled = false)
+            when (intent.action) {
+                ACTION_USB_PERMISSION -> {
+                    val driver = pendingPermissionDriver
+                    pendingPermissionDriver = null
+                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    if (granted && driver != null) {
+                        notifyDeviceSelected(driver.device)
+                    } else {
+                        notifyDeviceError("Izin USB OTG ditolak oleh pengguna.", cancelled = false)
+                    }
+                }
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    closeUsbSerial()
+                    runOnUiThread {
+                        webView.evaluateJavascript(
+                            "if(window.__arduiblokOnAndroidUsbDetached){window.__arduiblokOnAndroidUsbDetached();}",
+                            null
+                        )
+                    }
+                }
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    runOnUiThread {
+                        webView.evaluateJavascript(
+                            "if(window.__arduiblokOnAndroidUsbAttached){window.__arduiblokOnAndroidUsbAttached();}",
+                            null
+                        )
+                    }
+                }
             }
         }
     }
@@ -167,7 +187,11 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
 
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
 
-        val filter = IntentFilter(ACTION_USB_PERMISSION)
+        val filter = IntentFilter().apply {
+            addAction(ACTION_USB_PERMISSION)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(usbPermissionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
