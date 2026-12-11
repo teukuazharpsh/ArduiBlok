@@ -326,7 +326,7 @@
   }
 
   function isBlockingOverlayOpen() {
-    var ids = ['welcomeOverlay', 'authOverlay', 'loadingOverlay'];
+    var ids = ['welcomeModeModal', 'welcomeOverlay', 'authOverlay', 'loadingOverlay'];
     for (var i = 0; i < ids.length; i++) {
       var el = document.getElementById(ids[i]);
       if (el && !el.classList.contains('hidden')) {
@@ -345,7 +345,7 @@
     var checks = 0;
     var timer = setInterval(function() {
       checks++;
-      if (checks > 60) {
+      if (checks > 600) {
         clearInterval(timer);
         return;
       }
@@ -353,11 +353,11 @@
         clearInterval(timer);
         setTimeout(function() {
           try {
-            if (localStorage.getItem(TOUR_STORAGE_KEY) !== '1') {
+            if (!isBlockingOverlayOpen() && localStorage.getItem(TOUR_STORAGE_KEY) !== '1') {
               startTour(0);
             }
           } catch (e) {}
-        }, 450);
+        }, 500);
       }
     }, 500);
   }
