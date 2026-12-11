@@ -5039,8 +5039,16 @@
       toolboxVisible = visible;
       const toolbox = workspace.getToolbox();
 
-      if (toolbox && typeof toolbox.setVisible === 'function') {
-        toolbox.setVisible(visible);
+      if (toolbox) {
+        if (!visible && typeof toolbox.getFlyout === 'function') {
+          const flyout = toolbox.getFlyout();
+          if (flyout && typeof flyout.hide === 'function') {
+            try { flyout.hide(); } catch (e) {}
+          }
+        }
+        if (typeof toolbox.setVisible === 'function') {
+          toolbox.setVisible(visible);
+        }
         if (!visible && typeof toolbox.clearSelection === 'function') {
           toolbox.clearSelection();
         }
@@ -5054,11 +5062,34 @@
 
       updateToolboxIcons(visible);
 
-      setTimeout(function() {
-        Blockly.svgResize(workspace);
-      }, 50);
+      const doResize = function() {
+        if (!workspace) return;
+        try {
+          if (typeof workspace.resizeContents === 'function') workspace.resizeContents();
+          Blockly.svgResize(workspace);
+          if (typeof workspace.recordDragTargets === 'function') workspace.recordDragTargets();
+        } catch (e) {}
+      };
+      doResize();
+      setTimeout(doResize, 80);
     }
     window.setToolboxVisibility = setToolboxVisibility;
+
+    // Pastikan batas geser workspace diperbarui setelah drag blok selesai di mobile
+    if (workspace && typeof workspace.addChangeListener === 'function') {
+      workspace.addChangeListener(function(event) {
+        if (event && event.type === Blockly.Events.BLOCK_DRAG && event.isStart === false) {
+          if (window.innerWidth <= 900) {
+            setTimeout(function() {
+              try {
+                if (typeof workspace.resizeContents === 'function') workspace.resizeContents();
+                Blockly.svgResize(workspace);
+              } catch (e) {}
+            }, 60);
+          }
+        }
+      });
+    }
 
     function toggleToolbox() {
       if (window.ArduiBlokToolboxSearch && typeof window.ArduiBlokToolboxSearch.clear === 'function') {

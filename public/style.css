@@ -1293,8 +1293,17 @@ body.mode-text #tabCode {
   box-shadow: 1px 0 3px rgba(0, 0, 0, 0.02) !important;
 }
 
-.toolbox-hidden .blocklyToolboxDiv {
+.toolbox-hidden .blocklyToolboxDiv,
+.toolbox-hidden .blocklyFlyout,
+.toolbox-hidden .blocklyFlyoutScrollbar {
   display: none !important;
+  pointer-events: none !important;
+}
+
+.toolbox-hidden #blocklyDiv,
+.toolbox-hidden .injectionDiv {
+  width: 100% !important;
+  left: 0 !important;
 }
 
 /* ── Toolbox Native Block Search Bar ────────────────────────── */
