@@ -1914,7 +1914,7 @@
         <span class="status-dot"></span>
         <span>ArduiBlok Web IDE</span>
         <span>|</span>
-        <span>Target: Arduino Uno (FQBN: arduino:avr:uno)</span>
+        <span id="statusBoardTarget">Target: Arduino Uno (FQBN: arduino:avr:uno)</span>
       </div>
       <div class="status-right">
         <span id="blockCount">0 blok</span>
@@ -3167,6 +3167,12 @@
       if (currentBoardLabel) {
         currentBoardLabel.textContent = currentBoardConfig.shortLabel || currentBoardConfig.displayName;
       }
+      const statusBoardTarget = document.getElementById('statusBoardTarget');
+      if (statusBoardTarget && currentBoardConfig) {
+        statusBoardTarget.textContent =
+          'Target: ' + (currentBoardConfig.displayName || 'Arduino Uno') +
+          ' (FQBN: ' + (currentBoardConfig.fqbn || 'arduino:avr:uno') + ')';
+      }
     }
     updateBoardBadgeLabel();
 
@@ -3644,9 +3650,10 @@
         var flyoutDiv = document.querySelector('.blocklyFlyout');
         if (flyoutDiv) flyoutDiv.style.display = 'none';
 
-        // Update floating toolbar
+        // Update floating toolbar & status bar
         if (floatingGroupBlock) floatingGroupBlock.classList.add('hidden');
         if (floatingGroupText) floatingGroupText.classList.remove('hidden');
+        if (blockCount) blockCount.classList.add('hidden');
 
         // Inisialisasi editor teks
         if (window.ArduiBlokEditor) {
@@ -3702,9 +3709,10 @@
           }
         }
 
-        // Update floating toolbar
+        // Update floating toolbar & status bar
         if (floatingGroupText) floatingGroupText.classList.add('hidden');
         if (floatingGroupBlock) floatingGroupBlock.classList.remove('hidden');
+        if (blockCount) blockCount.classList.remove('hidden');
 
         setTimeout(function() {
           Blockly.svgResize(workspace);
