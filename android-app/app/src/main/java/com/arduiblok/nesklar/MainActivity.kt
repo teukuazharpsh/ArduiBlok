@@ -39,12 +39,14 @@ import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
@@ -56,6 +58,9 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
 
@@ -70,6 +75,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         private const val MODE_BACKUP = "backup"
         private const val KEY_STORAGE_PROMPTED = "storage_prompted"
         private const val ROOT_FOLDER_NAME = "ArduiBlok"
+        private const val GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/teukuazharpsh/ArduiBlok/releases/latest"
     }
 
     private lateinit var webView: WebView
@@ -77,6 +83,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
     private var lastLoadedUrl: String = ""
     private var pendingSaveFilename: String? = null
     private var pendingSaveBase64: String? = null
+    private var pendingInstallApkFile: File? = null
 
     private var serialPort: UsbSerialPort? = null
     private var usbConnection: UsbDeviceConnection? = null
@@ -144,6 +151,18 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                     null
                 )
             }
+        }
+    }
+
+    private val manageUnknownSourcesLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val apk = pendingInstallApkFile ?: return@registerForActivityResult
+        pendingInstallApkFile = null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+            installApkFile(apk)
+        } else {
+            Toast.makeText(this, "Izin instalasi aplikasi diperlukan untuk memperbarui.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -372,6 +391,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         }
 
         loadSelectedServer()
+        checkAppUpdate(manual = false)
     }
 
     private fun getActiveServerMode(): String {
@@ -430,6 +450,9 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                         showBackupServerDialog()
                     }
                 }
+            }
+            .setNeutralButton("Cek Update") { _, _ ->
+                checkAppUpdate(manual = true)
             }
             .setNegativeButton("Tutup", null)
             .show()
@@ -786,6 +809,195 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         fun saveBase64File(filename: String, dataUrlOrBase64: String) {
             saveFileToArduiBlokStorage(filename, dataUrlOrBase64)
         }
+    }
+
+    // ── In-App OTA Self-Update via GitHub Releases ────────────
+    private fun getInstalledVersionName(): String {
+        return try {
+            val pInfo = packageManager.getPackageInfo(packageName, 0)
+            pInfo.versionName ?: "1.0.0"
+        } catch (_: Exception) {
+            "1.0.0"
+        }
+    }
+
+    private fun isNewerVersion(remoteRaw: String, localRaw: String): Boolean {
+        val rParts = remoteRaw.trimStart('v', 'V').split('.').map { it.toIntOrNull() ?: 0 }
+        val lParts = localRaw.trimStart('v', 'V').split('.').map { it.toIntOrNull() ?: 0 }
+        val maxLen = maxOf(rParts.size, lParts.size)
+        for (i in 0 until maxLen) {
+            val r = if (i < rParts.size) rParts[i] else 0
+            val l = if (i < lParts.size) lParts[i] else 0
+            if (r > l) return true
+            if (r < l) return false
+        }
+        return false
+    }
+
+    private fun checkAppUpdate(manual: Boolean) {
+        if (manual) {
+            Toast.makeText(this, "Memeriksa pembaruan aplikasi...", Toast.LENGTH_SHORT).show()
+        }
+        thread {
+            try {
+                val conn = (URL(GITHUB_LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "ArduiBlok-Android")
+                }
+                if (conn.responseCode != 200) {
+                    if (manual) {
+                        runOnUiThread {
+                            Toast.makeText(this, "Belum ada rilis update di GitHub.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    return@thread
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                val remoteTag = json.optString("tag_name", "").trim()
+                val remoteVer = remoteTag.trimStart('v', 'V')
+                val localVer = getInstalledVersionName()
+                val assets = json.optJSONArray("assets")
+                var apkUrl = ""
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        val name = asset.optString("name", "")
+                        if (name.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = asset.optString("browser_download_url", "")
+                            break
+                        }
+                    }
+                }
+
+                if (remoteVer.isNotEmpty() && apkUrl.isNotEmpty() && isNewerVersion(remoteVer, localVer)) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            AlertDialog.Builder(this)
+                                .setTitle("Update Aplikasi Tersedia")
+                                .setMessage(
+                                    "Versi terpasang: v$localVer\n" +
+                                    "Versi terbaru: v$remoteVer\n\n" +
+                                    "Apakah Anda ingin mengunduh dan memperbarui ArduiBlok sekarang?"
+                                )
+                                .setPositiveButton("Update Sekarang") { _, _ ->
+                                    downloadAndInstallApk(apkUrl, remoteVer)
+                                }
+                                .setNegativeButton("Nanti", null)
+                                .show()
+                        }
+                    }
+                } else if (manual) {
+                    runOnUiThread {
+                        Toast.makeText(this, "Aplikasi sudah versi terbaru (v$localVer).", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: Exception) {
+                if (manual) {
+                    runOnUiThread {
+                        Toast.makeText(this, "Gagal memeriksa update: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun downloadAndInstallApk(apkUrl: String, versionName: String) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 32, 48, 24)
+        }
+        val statusText = TextView(this).apply {
+            text = "Mengunduh ArduiBlok v$versionName (0%)..."
+            textSize = 13f
+            setPadding(0, 0, 0, 16)
+        }
+        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            isIndeterminate = false
+        }
+        container.addView(statusText)
+        container.addView(progressBar)
+
+        val progressDialog = AlertDialog.Builder(this)
+            .setTitle("Mengunduh Pembaruan")
+            .setView(container)
+            .setCancelable(false)
+            .show()
+
+        thread {
+            try {
+                val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+                val apkFile = File(updatesDir, "ArduiBlok-update.apk")
+                if (apkFile.exists()) apkFile.delete()
+
+                val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    setRequestProperty("User-Agent", "ArduiBlok-Android")
+                }
+                val totalBytes = conn.contentLengthLong
+                var downloaded = 0L
+                conn.inputStream.use { input ->
+                    FileOutputStream(apkFile).use { output ->
+                        val buf = ByteArray(8192)
+                        var read: Int
+                        while (input.read(buf).also { read = it } != -1) {
+                            output.write(buf, 0, read)
+                            downloaded += read
+                            if (totalBytes > 0) {
+                                val pct = ((downloaded * 100) / totalBytes).toInt().coerceIn(0, 100)
+                                runOnUiThread {
+                                    progressBar.progress = pct
+                                    statusText.text = "Mengunduh ArduiBlok v$versionName ($pct%)..."
+                                }
+                            }
+                        }
+                    }
+                }
+
+                runOnUiThread {
+                    if (progressDialog.isShowing) progressDialog.dismiss()
+                    installApkFile(apkFile)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (progressDialog.isShowing) progressDialog.dismiss()
+                    Toast.makeText(this, "Gagal mengunduh update: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun installApkFile(apkFile: File) {
+        if (!apkFile.exists()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            pendingInstallApkFile = apkFile
+            AlertDialog.Builder(this)
+                .setTitle("Izin Instalasi Diperlukan")
+                .setMessage("Izinkan ArduiBlok untuk memasang pembaruan aplikasi di Pengaturan HP Anda.")
+                .setPositiveButton("Buka Pengaturan") { _, _ ->
+                    val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                    manageUnknownSourcesLauncher.launch(intent)
+                }
+                .setNegativeButton("Batal", null)
+                .show()
+            return
+        }
+
+        val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(installIntent)
     }
 
     override fun onDestroy() {

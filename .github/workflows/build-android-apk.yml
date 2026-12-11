@@ -1,5 +1,8 @@
 name: Build Android APK
 
+permissions:
+  contents: write
+
 on:
   push:
     branches: [ main ]
@@ -70,3 +73,11 @@ jobs:
           name: ArduiBlok-Android-v${{ steps.version.outputs.name }}
           path: android-app/app/build/outputs/apk/release/ArduiBlok-nesklar-v${{ steps.version.outputs.name }}.apk
           retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.name }}
+          name: ArduiBlok Android v${{ steps.version.outputs.name }}
+          files: android-app/app/build/outputs/apk/release/ArduiBlok-nesklar-v${{ steps.version.outputs.name }}.apk
+          generate_release_notes: true
