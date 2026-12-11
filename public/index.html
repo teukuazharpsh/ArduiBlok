@@ -2872,6 +2872,28 @@
     // ── DOM References ────────────────────────────────────
     const blocklyDiv = document.getElementById('blocklyDiv');
     const workspaceContainer = document.getElementById('workspaceContainer');
+    function resetWorkspaceForNewFile() {
+      if (currentAppMode === 'text' && window.ArduiBlokEditor) {
+        const blankCode = 'void setup() {\n  \n}\n\nvoid loop() {\n  \n}\n';
+        window.ArduiBlokEditor.setValue(blankCode);
+        try { localStorage.setItem('arduiblok_text_code', blankCode); } catch (e) {}
+      } else if (workspace) {
+        try { localStorage.removeItem('arduiblok_saved_workspace'); } catch (e) {}
+        workspace.clear();
+        const initialXml = (typeof defaultXml !== 'undefined' && defaultXml)
+          ? defaultXml
+          : '<xml><block type="arduino_setup" x="35" y="35"></block><block type="arduino_loop" x="35" y="210"></block></xml>';
+        try {
+          Blockly.Xml.domToWorkspace(Blockly.utils.xml.textToDom(initialXml), workspace);
+        } catch (e) {}
+        if (typeof generateCode === 'function') generateCode();
+      }
+      if (projectNameInput) {
+        projectNameInput.value = 'Proyek Baru';
+        try { localStorage.setItem('arduiblok_current_project_name', 'Proyek Baru'); } catch (e) {}
+      }
+    }
+
     const btnMobileNewFile = document.getElementById('btnMobileNewFile');
     if (btnMobileNewFile) {
       btnMobileNewFile.addEventListener('click', function() {
@@ -2880,19 +2902,7 @@
         if (hasBlocks || hasText) {
           if (!confirm('Buat file program baru yang kosong?\n\nPastikan perubahan saat ini sudah disimpan jika masih diperlukan.')) return;
         }
-        if (currentAppMode === 'text' && window.ArduiBlokEditor) {
-          const blankCode = 'void setup() {\n  \n}\n\nvoid loop() {\n  \n}\n';
-          window.ArduiBlokEditor.setValue(blankCode);
-          try { localStorage.setItem('arduiblok_text_code', blankCode); } catch (e) {}
-        } else if (workspace) {
-          workspace.clear();
-          if (typeof generateCode === 'function') generateCode();
-          try { localStorage.setItem('arduiblok_saved_workspace', ''); } catch (e) {}
-        }
-        if (projectNameInput) {
-          projectNameInput.value = 'Proyek Baru';
-          try { localStorage.setItem('arduiblok_current_project_name', 'Proyek Baru'); } catch (e) {}
-        }
+        resetWorkspaceForNewFile();
       });
     }
 
@@ -4520,18 +4530,7 @@
           if (!confirm('Buat file program baru yang kosong?\n\nPastikan perubahan Anda saat ini sudah disimpan ke Cloud jika masih diperlukan.')) return;
         }
         currentCloudProjectId = null;
-        if (currentAppMode === 'text' && window.ArduiBlokEditor) {
-          window.ArduiBlokEditor.setValue('void setup() {\n  \n}\n\nvoid loop() {\n  \n}\n', -1);
-          try { localStorage.setItem('arduiblok_saved_text_code', window.ArduiBlokEditor.getValue() || ''); } catch (e) {}
-        } else if (workspace) {
-          workspace.clear();
-          if (typeof generateCode === 'function') generateCode();
-          try { localStorage.setItem('arduiblok_saved_workspace', ''); } catch (e) {}
-        }
-        if (projectNameInput) {
-          projectNameInput.value = 'Proyek Baru';
-          try { localStorage.setItem('arduiblok_current_project_name', 'Proyek Baru'); } catch (e) {}
-        }
+        resetWorkspaceForNewFile();
         if (cloudNameInput) cloudNameInput.value = 'Proyek Baru';
         fetchCloudProjects();
         closeCloudModal();
