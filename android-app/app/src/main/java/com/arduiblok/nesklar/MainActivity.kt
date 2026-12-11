@@ -273,7 +273,19 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String?) {
                 super.onPageFinished(view, url)
-                injectBlobDownloadInterceptor()
+                if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                    view.evaluateJavascript(
+                        "(function(){var t=(document.title||'').toLowerCase();var b=(document.body&&document.body.innerText||'').toLowerCase();if(t.indexOf('bad gateway')!==-1||t.indexOf('502')!==-1||t.indexOf('504')!==-1||t.indexOf('521')!==-1||t.indexOf('522')!==-1||t.indexOf('524')!==-1||t.indexOf('530')!==-1||(b.indexOf('cloudflare')!==-1&&b.indexOf('error code')!==-1)){return 'CF_ERR';}return 'OK';})()"
+                    ) { res ->
+                        if (res != null && res.contains("CF_ERR")) {
+                            showOfflineServerPage()
+                        } else {
+                            injectBlobDownloadInterceptor()
+                        }
+                    }
+                } else {
+                    injectBlobDownloadInterceptor()
+                }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -295,7 +307,8 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                 error: WebResourceError
             ) {
                 if (request.isForMainFrame) {
-                    showOfflineServerPage()
+                    view.stopLoading()
+                    view.post { showOfflineServerPage() }
                 }
             }
 
@@ -305,7 +318,8 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                 errorResponse: WebResourceResponse
             ) {
                 if (request.isForMainFrame && errorResponse.statusCode >= 500) {
-                    showOfflineServerPage()
+                    view.stopLoading()
+                    view.post { showOfflineServerPage() }
                 }
             }
         }
