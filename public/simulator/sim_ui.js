@@ -1713,6 +1713,11 @@
       if (simSheetBackdrop) simSheetBackdrop.hidden = !(isTools || isLayout);
       if (btnMobileTools) btnMobileTools.setAttribute('aria-expanded', isTools ? 'true' : 'false');
       if (btnMobileLayout) btnMobileLayout.setAttribute('aria-expanded', isLayout ? 'true' : 'false');
+      // Jangan biarkan drawer konfigurasi dan bottom sheet terbuka bersamaan.
+      if ((isTools || isLayout) && cfgPanel) {
+        cfgPanel.classList.remove('sim-cfg-open');
+        cfgPanel.classList.add('sim-cfg-collapsed');
+      }
     }
 
     function closeSimSheets() {
@@ -2717,8 +2722,10 @@
     var cfgPanel = document.getElementById('simCfgPanel');
     if (btnToggleCfg && cfgPanel) {
       btnToggleCfg.addEventListener('click', function() {
+        var willOpen = !cfgPanel.classList.contains('sim-cfg-open');
         cfgPanel.classList.toggle('sim-cfg-open');
         cfgPanel.classList.toggle('sim-cfg-collapsed');
+        if (willOpen) closeSimSheets();
       });
     }
     if (btnCloseCfg && cfgPanel) {

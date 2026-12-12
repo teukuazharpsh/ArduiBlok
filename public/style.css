@@ -8917,3 +8917,66 @@ body.sim-pseudo-fs-lock {
   }
 }
 
+/* ═══════════════════════════════════════════════════════════════
+   Simulator mobile configuration drawer
+   Drawer konfigurasi harus berada DI ATAS Tier 1 bar & control sheets,
+   dengan header/tab/aksi tetap terlihat dan hanya isi form yang scroll.
+   ═══════════════════════════════════════════════════════════════ */
+@media (max-width: 1024px) {
+  #simCfgPanel.sim-cfg-col {
+    inset: 8px;
+    z-index: 10070;
+    padding: 12px;
+    overflow: hidden;
+    border-radius: 14px;
+    box-sizing: border-box;
+  }
+
+  #simCfgPanel .sim-cfg-drawer-header {
+    flex: 0 0 auto;
+    padding-bottom: 8px;
+  }
+
+  #simCfgPanel .sim-cfg-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    flex: 0 0 auto;
+  }
+
+  #simCfgPanel .sim-cfg-tab-btn {
+    min-height: 38px;
+    font-size: 0.75rem;
+    padding: 6px 8px;
+  }
+
+  #simCfgPanel .sim-cfg-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-right: 0;
+    overscroll-behavior: contain;
+  }
+
+  #simCfgPanel .sim-apply-cfg-btn {
+    flex: 0 0 auto;
+    margin-top: 8px;
+  }
+}
+
+/* Modal alat yang dibuka DARI dalam simulator harus tampil di atas overlay
+   simulator (keduanya memakai z-index 10000 dan urutan DOM tidak menjamin). */
+#serialMonitorModal.modal-overlay {
+  z-index: 10080;
+}
+
+#serialPlotterModal.modal-overlay {
+  z-index: 10090;
+}
+
+#deviceConnectionModal.modal-overlay,
+#androidOtgModal.modal-overlay {
+  z-index: 10100;
+}
+
