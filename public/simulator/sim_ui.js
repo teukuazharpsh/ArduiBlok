@@ -652,12 +652,39 @@
   // Catatan: kedua tombol (#btnSimFollowRobot dan #btnSimFsFollow) memakai satu
   // sumber kebenaran, yaitu variabel followRobotMode, supaya tidak pernah
   // desinkron saat masuk/keluar mode Fullscreen.
+  //
+  // ── Fullscreen: native + fallback ────────────────────────────────────────
+  // WebView Android hanya bisa fullscreen bila aplikasi membungkusnya
+  // (WebChromeClient.onShowCustomView). Bila API native tidak tersedia atau
+  // ditolak (mis. WebView lama, izin gestur), kita pakai mode pseudo-fullscreen
+  // berbasis CSS agar tombol ⛶ tetap berfungsi.
+  var PSEUDO_FS_CLASS = 'sim-pseudo-fs';
+  var PSEUDO_FS_LOCK_CLASS = 'sim-pseudo-fs-lock';
+
+  function getCanvasWrapEl() {
+    if (typeof document === 'undefined') return null;
+    return document.getElementById('simCanvasWrap');
+  }
+
   function isSimFullscreenActive() {
-    if (typeof document === 'undefined') return false;
-    var wrap = document.getElementById('simCanvasWrap');
+    var wrap = getCanvasWrapEl();
     if (!wrap) return false;
     var fsEl = document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
-    return fsEl === wrap;
+    if (fsEl === wrap) return true;
+    return !!(wrap.classList && wrap.classList.contains(PSEUDO_FS_CLASS));
+  }
+
+  function applyPseudoFullscreen() {
+    var wrap = getCanvasWrapEl();
+    if (!wrap) return;
+    wrap.classList.add(PSEUDO_FS_CLASS);
+    if (document.body) document.body.classList.add(PSEUDO_FS_LOCK_CLASS);
+  }
+
+  function removePseudoFullscreen() {
+    var wrap = getCanvasWrapEl();
+    if (wrap) wrap.classList.remove(PSEUDO_FS_CLASS);
+    if (document.body) document.body.classList.remove(PSEUDO_FS_LOCK_CLASS);
   }
 
   function updateFollowButtons() {
@@ -695,7 +722,8 @@
     var fsElNow = (typeof document !== 'undefined')
       ? (document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null)
       : null;
-    var isFs = (fsElNow === parent);
+    var isFs = (fsElNow === parent) ||
+      !!(parent.classList && parent.classList.contains(PSEUDO_FS_CLASS));
     if (followRobotMode || canvasZoom <= 1.0 || isFs) {
       if (parent.style.overflow !== 'hidden') parent.style.overflow = 'hidden';
       vw = Math.max(100, Math.floor(parent.clientWidth));
@@ -1145,6 +1173,15 @@
   function closeSimulatorModal() {
     if (simEngine && simEngine.running) {
       simEngine.pause();
+    }
+    // Jangan tinggalkan mode fullscreen aktif saat modal ditutup:
+    // lepaskan fallback CSS dan minta browser keluar dari fullscreen native.
+    removePseudoFullscreen();
+    if (document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement) {
+      var exitFs = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+      if (exitFs) {
+        try { exitFs.call(document); } catch (e) { }
+      }
     }
     isSimModalOpen = false;
     if (renderRafId !== null) {
@@ -1810,7 +1847,7 @@
       if (simEngine && simEngine.running) simEngine.pause();
       pushSimHistorySnapshot();
       var isMidRunPause = simEngine && simEngine.getSimTimeMs() > 0;
-      var isFsNormalNow = (typeof document !== 'undefined' && document.fullscreenElement === canvasWrapEl && !fsLayoutActive);
+      var isFsNormalNow = isCanvasFullscreenNormalMode();
       if (isMidRunPause || isFsNormalNow) {
         var curSt = physics.getState();
         var nextLiveDeg = Math.round(curSt.thetaDeg) + deltaDeg;
@@ -1964,7 +2001,7 @@
       // Mouse drag (desktop)
       trackCanvas.addEventListener('mousedown', function(e) {
         if (simEngine && simEngine.running) return;
-        var isFsNormal = (typeof document !== 'undefined' && document.fullscreenElement === canvasWrapEl && !fsLayoutActive);
+        var isFsNormal = isCanvasFullscreenNormalMode();
         var ptClick = canvasClientToMm(e.clientX, e.clientY);
         var stNow = physics ? physics.getState() : null;
         var nearRobot = stNow ? (Math.hypot(ptClick.xMm - stNow.xMm, ptClick.yMm - stNow.yMm) <= 110) : false;
@@ -2018,7 +2055,7 @@
       // Touch drag (mobile): sentuh di dekat robot untuk geser robot, sentuh di area lain untuk scroll kanvas
       trackCanvas.addEventListener('touchstart', function(e) {
         if (simEngine && simEngine.running) return;
-        var isFsNormalT = (typeof document !== 'undefined' && document.fullscreenElement === canvasWrapEl && !fsLayoutActive);
+        var isFsNormalT = isCanvasFullscreenNormalMode();
         if (isFsNormalT) return;
         if (placementMode === 'pan') return;
         if (!e.touches || e.touches.length !== 1) return;
@@ -2195,6 +2232,64 @@
       lastFitBox = null;
     }
 
+    // ── Masuk / keluar fullscreen: native dulu, fallback CSS bila gagal ────
+    function enterCanvasFullscreen() {
+      if (!canvasWrapEl) return;
+      var request = canvasWrapEl.requestFullscreen || canvasWrapEl.webkitRequestFullscreen || canvasWrapEl.msRequestFullscreen;
+      if (!request) {
+        applyPseudoFullscreen();
+        syncFullscreenHud();
+        return;
+      }
+      try {
+        var result = request.call(canvasWrapEl);
+        if (result && typeof result.then === 'function') {
+          result.then(syncFullscreenHud).catch(function() {
+            // WebView APK tanpa bridge fullscreen, izin ditolak, dsb.
+            applyPseudoFullscreen();
+            syncFullscreenHud();
+          });
+        } else {
+          // Implementasi lama tanpa Promise: beri kesempatan event
+          // fullscreenchange terpicu dulu, baru jatuh ke fallback CSS.
+          setTimeout(function() {
+            if (!isSimFullscreenActive()) applyPseudoFullscreen();
+            syncFullscreenHud();
+          }, 250);
+        }
+      } catch (e) {
+        applyPseudoFullscreen();
+        syncFullscreenHud();
+      }
+    }
+
+    function exitCanvasFullscreen() {
+      removePseudoFullscreen();
+      var exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+      if (!exit) {
+        syncFullscreenHud();
+        return;
+      }
+      try {
+        var result = exit.call(document);
+        if (result && typeof result.then === 'function') {
+          result.then(syncFullscreenHud).catch(syncFullscreenHud);
+        } else {
+          syncFullscreenHud();
+        }
+      } catch (e) {
+        syncFullscreenHud();
+      }
+    }
+
+    // True bila kanvas sedang penuh layar TANPA mode "Tata Letak".
+    function isCanvasFullscreenNormalMode() {
+      if (!canvasWrapEl || fsLayoutActive) return false;
+      var fsEl = document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
+      if (fsEl === canvasWrapEl) return true;
+      return !!(canvasWrapEl.classList && canvasWrapEl.classList.contains(PSEUDO_FS_CLASS));
+    }
+
     if (btnFollow) btnFollow.addEventListener('click', toggleFollowRobot);
     if (btnFullscreen && canvasWrapEl) {
       btnFullscreen.addEventListener('click', function() {
@@ -2205,24 +2300,9 @@
         // followRobotMode TIDAK di-reset: status Follow dipertahankan saat masuk/keluar Fullscreen
         updateFollowButtons();
         if (!isSimFullscreenActive()) {
-          if (canvasWrapEl.requestFullscreen) {
-            var reqPromise = canvasWrapEl.requestFullscreen();
-            if (reqPromise && typeof reqPromise.then === 'function') {
-              reqPromise.then(syncFullscreenHud).catch(function() { syncFullscreenHud(); });
-            } else {
-              syncFullscreenHud();
-            }
-          }
+          enterCanvasFullscreen();
         } else {
-          var exitPromise = (document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen);
-          if (exitPromise) {
-            var exitRes = exitPromise.call(document);
-            if (exitRes && typeof exitRes.then === 'function') {
-              exitRes.then(syncFullscreenHud).catch(function() { syncFullscreenHud(); });
-            } else {
-              syncFullscreenHud();
-            }
-          }
+          exitCanvasFullscreen();
         }
       });
     }
@@ -2231,14 +2311,7 @@
         if (simEngine && simEngine.running) simEngine.pause();
         setFsLayoutActive(true);
         if (!isSimFullscreenActive()) {
-          if (canvasWrapEl.requestFullscreen) {
-            var layoutFsPromise = canvasWrapEl.requestFullscreen();
-            if (layoutFsPromise && typeof layoutFsPromise.then === 'function') {
-              layoutFsPromise.then(syncFullscreenHud).catch(function() { syncFullscreenHud(); });
-            } else {
-              syncFullscreenHud();
-            }
-          }
+          enterCanvasFullscreen();
         } else {
           syncFullscreenHud();
         }
@@ -2258,7 +2331,7 @@
       });
     }
 
-    document.addEventListener('fullscreenchange', function() {
+    function handleFullscreenChange() {
       var isFsNow = isSimFullscreenActive();
 
       // Tutup panel serial floating bila keluar dari fullscreen
@@ -2274,6 +2347,21 @@
       // tampil .active ketika masuk fullscreen, dan #btnSimFollowRobot aktif lagi
       // ketika kembali ke tampilan normal.
       syncFullscreenHud();
+    }
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    document.addEventListener('MSFullscreenChange', handleFullscreenChange);
+
+    // Mode pseudo-fullscreen (fallback CSS) tidak memicu event bawaan,
+    // jadi sediakan jalan keluar lewat tombol Escape / keyboard.
+    document.addEventListener('keydown', function(e) {
+      if (!isSimFullscreenActive()) return;
+      var nativeFs = !!(document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement);
+      if (nativeFs) return;
+      if (e.key === 'Escape' || e.keyCode === 27) {
+        exitCanvasFullscreen();
+      }
     });
 
     // Floating Serial Monitor Simulasi di Fullscreen
@@ -2414,9 +2502,7 @@
     if (btnFsZoomOut) btnFsZoomOut.addEventListener('click', function() { setCanvasZoom(canvasZoom - 0.25); });
     if (btnFsZoomFit) btnFsZoomFit.addEventListener('click', function() { toggleFollowRobot(false); setCanvasZoom(1.0); });
     if (btnFsExit) btnFsExit.addEventListener('click', function() {
-      if (document.exitFullscreen) document.exitFullscreen();
-      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-      else if (document.msExitFullscreen) document.msExitFullscreen();
+      exitCanvasFullscreen();
     });
 
     if (liveBroadcastChannel) {

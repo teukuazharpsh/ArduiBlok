@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -27,6 +28,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.util.Base64
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.webkit.CookieManager
@@ -54,6 +56,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
@@ -86,8 +90,12 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         private const val GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/teukuazharpsh/ArduiBlok/releases/latest"
     }
 
+    private lateinit var rootLayout: FrameLayout
     private lateinit var webView: WebView
     private lateinit var usbManager: UsbManager
+    private var fullscreenView: View? = null
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private var webFullscreenActive = false
     private var lastLoadedUrl: String = ""
     private var pendingSaveFilename: String? = null
     private var pendingSaveBase64: String? = null
@@ -226,8 +234,23 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
             registerReceiver(usbPermissionReceiver, filter)
         }
 
+        // Root container: WebView + wadah untuk "custom view" (HTML5 Fullscreen).
+        // Tanpa wadah ini, permintaan fullscreen dari halaman web tidak punya tempat
+        // untuk ditampilkan sehingga requestFullscreen() selalu gagal di WebView.
+        rootLayout = FrameLayout(this)
         webView = WebView(this)
-        setContentView(webView)
+        rootLayout.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        setContentView(rootLayout)
+
+        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
 
         val settings = webView.settings
         settings.javaScriptEnabled = true
@@ -235,8 +258,18 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
         settings.databaseEnabled = true
         settings.allowFileAccess = true
         settings.allowContentAccess = true
+        // useWideViewPort: hormati <meta viewport> halaman.
+        // loadWithOverviewMode HARUS false: bila true, WebView mem-zoom-out seluruh
+        // halaman saat ada satu elemen yang lebih lebar dari layar, sehingga tata letak
+        // mobile tampak mengecil/bergeser (tidak terjadi di Chrome Android).
         settings.useWideViewPort = true
-        settings.loadWithOverviewMode = true
+        settings.loadWithOverviewMode = false
+        // Kunci skala teks agar pengaturan "Ukuran font" sistem tidak memperbesar teks
+        // dan merusak tinggi header/tombol pada layout mobile.
+        settings.textZoom = 100
+        settings.setSupportZoom(false)
+        settings.builtInZoomControls = false
+        settings.displayZoomControls = false
         settings.mediaPlaybackRequiresUserGesture = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
 
@@ -378,6 +411,44 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                     false
                 }
             }
+
+            // ── HTML5 Fullscreen Bridge ───────────────────────────────────────
+            // WebView TIDAK menampilkan fullscreen sendiri: setiap
+            // element.requestFullscreen() dari halaman web diteruskan ke sini.
+            // Tanpa dua override di bawah, tombol "⛶ Fullscreen" di simulator
+            // tidak berefek sama sekali di dalam APK.
+            override fun onShowCustomView(view: View?, callback: WebChromeClient.CustomViewCallback?) {
+                if (callback == null) return
+                if (webFullscreenActive) {
+                    // Sudah ada tampilan fullscreen aktif, tolak permintaan baru.
+                    callback.onCustomViewHidden()
+                    return
+                }
+                webFullscreenActive = true
+                fullscreenCallback = callback
+                // Sebagian implementasi WebView meneruskan WebView itu sendiri
+                // sebagai custom view; jangan dipindah-pindah parent-nya.
+                if (view != null && view !== webView) {
+                    val parent = view.parent as? ViewGroup
+                    if (parent != null && parent !== rootLayout) {
+                        parent.removeView(view)
+                    }
+                    fullscreenView = view
+                    rootLayout.addView(
+                        view,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                    webView.visibility = View.GONE
+                }
+                enterImmersiveMode()
+            }
+
+            override fun onHideCustomView() {
+                exitWebFullscreen()
+            }
         }
 
         webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
@@ -403,6 +474,12 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                // Tombol Back saat fullscreen: keluar dari fullscreen dulu,
+                // jangan menavigasi riwayat halaman.
+                if (webFullscreenActive) {
+                    exitWebFullscreen()
+                    return
+                }
                 if (webView.canGoBack()) {
                     webView.goBack()
                 } else {
@@ -421,6 +498,41 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
 
         loadSelectedServer()
         checkAppUpdate(manual = false)
+    }
+
+    // ── Fullscreen Bridge: helper tampilan layar penuh ─────────────────────────
+    private fun enterImmersiveMode() {
+        WindowInsetsControllerCompat(window, rootLayout).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    private fun exitImmersiveMode() {
+        WindowInsetsControllerCompat(window, rootLayout).show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun exitWebFullscreen() {
+        val view = fullscreenView
+        val callback = fullscreenCallback
+        val wasActive = webFullscreenActive
+        fullscreenView = null
+        fullscreenCallback = null
+        webFullscreenActive = false
+        if (view != null) {
+            rootLayout.removeView(view)
+            webView.visibility = View.VISIBLE
+        }
+        callback?.onCustomViewHidden()
+        if (wasActive) {
+            exitImmersiveMode()
+            // Sinkronkan state halaman: pastikan tidak tertinggal di mode fullscreen.
+            webView.evaluateJavascript(
+                "(function(){try{if(document.fullscreenElement||document.webkitFullscreenElement){" +
+                    "var f=document.exitFullscreen||document.webkitExitFullscreen;if(f)f.call(document);}}catch(e){}})()",
+                null
+            )
+        }
     }
 
     private fun getActiveServerMode(): String {
