@@ -20,6 +20,7 @@ const { router: projectsRouter } = require('./projects');
 const { router: arenaRouter } = require('./arena');
 const { createUserAttendanceRouter } = require('./attendance');
 const gdriveBackup = require('./gdrive_backup');
+const libraryCatalog = require('./library_catalog');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -38,7 +39,7 @@ app.use('/api/attendance', createUserAttendanceRouter(requireAuth));
 app.use(express.static(path.join(__dirname, '..', 'public'), {
   etag: false,
   maxAge: 0,
-  setHeaders: function(res) {
+  setHeaders: function (res) {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
@@ -217,7 +218,7 @@ function isValidLibraryFolder(folderPath) {
 
 function getInstalledLibraries() {
   const installed = new Set(['Servo', 'Wire', 'SPI', 'SoftwareSerial', 'EEPROM', 'HID']);
-  
+
   const possiblePaths = [
     LIBRARIES_DIR,
     path.join(process.env.USERPROFILE || '', 'Documents', 'Arduino', 'libraries'),
@@ -238,12 +239,47 @@ function getInstalledLibraries() {
             installed.add(d.name.replace(/-/g, ' '));
           }
         });
-      } catch (e) {}
+      } catch (e) { }
     }
   });
 
   return Array.from(installed);
 }
+
+// ── Cache daftar library terpasang ─────────────────────────
+// getInstalledLibraries() melakukan I/O sinkron ke beberapa folder; cache
+// singkat mencegah pembacaan disk berulang pada setiap request pencarian.
+let installedCache = { list: null, set: null, at: 0 };
+const INSTALLED_TTL_MS = 15000;
+
+function getInstalledCached(force) {
+  const now = Date.now();
+  if (!force && installedCache.list && (now - installedCache.at) < INSTALLED_TTL_MS) {
+    return installedCache;
+  }
+  const list = getInstalledLibraries();
+  const set = new Set();
+  list.forEach(name => {
+    set.add(libraryCatalog.normalize(name));
+    set.add(libraryCatalog.normalize(name.replace(/_/g, ' ')));
+    set.add(libraryCatalog.normalize(name.replace(/-/g, ' ')));
+  });
+  installedCache = { list: list, set: set, at: now };
+  return installedCache;
+}
+
+function invalidateInstalledCache() {
+  installedCache = { list: null, set: null, at: 0 };
+}
+
+// Nama library kurasi populer (dinormalisasi) untuk bonus ranking.
+const FEATURED_LIBRARIES = new Set(
+  POPULAR_LIBRARIES.map(lib => libraryCatalog.normalize(lib.name))
+);
+
+// Bangun indeks katalog library di background saat startup agar
+// pencarian pertama tidak menunggu proses arduino-cli.
+libraryCatalog.ensureCatalog().catch(() => { });
 
 // Pastikan konfigurasi arduino-cli mengizinkan instalasi library .zip / git-url
 try {
@@ -289,106 +325,42 @@ app.get('/health', (req, res) => {
 });
 
 // ── GET /api/libraries/search ──────────────────────────────
-app.get('/api/libraries/search', (req, res) => {
+// Pencarian dilayani dari indeks in-memory (library_catalog) sehingga
+// respons berada di kisaran milidetik, bukan ±5 detik per ketikan.
+app.get('/api/libraries/search', async (req, res) => {
   const rawQuery = (req.query.q || '').trim();
   const category = (req.query.category || req.query.cat || '').trim();
-  const query = rawQuery.toLowerCase();
-  const installedList = getInstalledLibraries();
 
-  // 1. Ambil kecocokan awal dari katalog cepat bawaan
-  let localResults = POPULAR_LIBRARIES.filter(lib => {
-    const matchCat = !category || category.toLowerCase() === 'all' || (lib.category || '').toLowerCase() === category.toLowerCase();
-    if (!matchCat) return false;
-    if (!query) return true;
-    return lib.name.toLowerCase().includes(query) ||
-           lib.author.toLowerCase().includes(query) ||
-           lib.sentence.toLowerCase().includes(query) ||
-           lib.category.toLowerCase().includes(query) ||
-           lib.header.toLowerCase().includes(query);
-  });
-
-  // Tentukan kata kunci pencarian ke arduino-cli
-  const searchTerm = rawQuery || (category && category.toLowerCase() !== 'all' ? category : '');
-
-  // Jika tidak ada query dan tidak ada filter kategori khusus, kirim katalog rekomendasi cepat
-  if (!searchTerm || (searchTerm.length < 2 && (!category || category.toLowerCase() === 'all'))) {
-    const formatted = localResults.map(lib => ({
-      ...lib,
-      installed: installedList.some(inst =>
-        inst.toLowerCase() === lib.name.toLowerCase() ||
-        inst.toLowerCase().replace(/_/g, ' ') === lib.name.toLowerCase()
-      )
-    }));
-    return res.json({
-      success: true,
-      count: formatted.length,
-      libraries: formatted
-    });
-  }
-
-  // 2. Lakukan live search via arduino-cli lib search ke seluruh katalog resmi Arduino (~6000+ library)
-  execFile(
-    'arduino-cli',
-    ['lib', 'search', searchTerm, '--format', 'json'],
-    { timeout: 15000, maxBuffer: 25 * 1024 * 1024 },
-    (error, stdout, stderr) => {
-      let combined = [...localResults];
-      const seenNames = new Set(localResults.map(l => l.name.toLowerCase()));
-
-      if (!error && stdout) {
-        try {
-          const cliData = JSON.parse(stdout);
-          if (cliData && Array.isArray(cliData.libraries)) {
-            cliData.libraries.forEach(item => {
-              const name = item.name || '';
-              if (!name || seenNames.has(name.toLowerCase())) return;
-
-              const rel = item.latest || (item.releases ? Object.values(item.releases)[0] : null) || {};
-              const libCat = rel.category || 'General';
-
-              // Filter kategori jika ditentukan
-              if (category && category.toLowerCase() !== 'all' && libCat.toLowerCase() !== category.toLowerCase()) {
-                return;
-              }
-
-              seenNames.add(name.toLowerCase());
-
-              const header = (rel.provides_includes && rel.provides_includes.length > 0)
-                ? rel.provides_includes[0]
-                : (name.replace(/\s+/g, '') + '.h');
-
-              combined.push({
-                name: name,
-                author: rel.author || rel.maintainer || 'Arduino Contributor',
-                version: rel.version || '1.0.0',
-                sentence: rel.sentence || rel.paragraph || `Library ${name} untuk Arduino.`,
-                category: libCat,
-                header: header,
-                exampleInclude: `#include <${header}>`
-              });
-            });
-          }
-        } catch (parseErr) {
-          console.warn('[library] Parse error from CLI search:', parseErr.message);
-        }
-      }
-
-      // Tandai status installed dan batasi maksimal 200 hasil per query agar browser tetap sangat cepat
-      const limitedResults = combined.slice(0, 200).map(lib => ({
-        ...lib,
-        installed: installedList.some(inst =>
-          inst.toLowerCase() === lib.name.toLowerCase() ||
-          inst.toLowerCase().replace(/_/g, ' ') === lib.name.toLowerCase()
-        )
-      }));
-
-      res.json({
-        success: true,
-        count: limitedResults.length,
-        libraries: limitedResults
+  try {
+    const ready = await libraryCatalog.ensureCatalog();
+    if (!ready) {
+      return res.status(503).json({
+        success: false,
+        error: 'Indeks katalog library belum siap. Coba lagi sebentar.',
+        libraries: []
       });
     }
-  );
+
+    const installed = getInstalledCached(false);
+    const result = libraryCatalog.search(rawQuery, category, installed.set, FEATURED_LIBRARIES);
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      success: true,
+      count: result.libraries.length,
+      total: result.total,
+      libraries: result.libraries
+    });
+  } catch (e) {
+    console.error('[library] Error pencarian:', e.message);
+    res.status(500).json({ success: false, error: e.message, libraries: [] });
+  }
+});
+
+// ── GET /api/libraries/status ──────────────────────────────
+// Berguna untuk memantau kesiapan indeks katalog (warm-up).
+app.get('/api/libraries/status', (req, res) => {
+  res.json({ success: true, catalog: libraryCatalog.getStatus() });
 });
 
 // ── GET /api/libraries/installed ───────────────────────────
@@ -433,6 +405,7 @@ app.post('/api/libraries/install', (req, res) => {
       }
 
       console.log(`[library] Sukses install "${libName}":`, stdout);
+      invalidateInstalledCache();
       res.json({
         success: true,
         message: `Library "${libName}" berhasil dipasang!`,
@@ -471,7 +444,7 @@ app.post('/api/libraries/upload-zip', async (req, res) => {
     // Pastikan unsafe_install aktif
     try {
       execSync('arduino-cli config set library.enable_unsafe_install true', { stdio: 'ignore' });
-    } catch (e) {}
+    } catch (e) { }
 
     // Jalankan instalasi menggunakan arduino-cli lib install --zip-path
     execFile(
@@ -506,7 +479,7 @@ app.post('/api/libraries/upload-zip', async (req, res) => {
               try {
                 execSync(`tar -xf "${tempZipPath}" -C "${targetExtractDir}"`, { timeout: 30000 });
                 extracted = true;
-              } catch (tErr) {}
+              } catch (tErr) { }
             }
           } else {
             try {
@@ -516,12 +489,12 @@ app.post('/api/libraries/upload-zip', async (req, res) => {
               try {
                 execSync(`tar -xf "${tempZipPath}" -C "${targetExtractDir}"`, { timeout: 30000 });
                 extracted = true;
-              } catch (tErr) {}
+              } catch (tErr) { }
             }
           }
 
           if (!extracted) {
-            try { if (fs.existsSync(tempZipPath)) fs.unlinkSync(tempZipPath); } catch (e) {}
+            try { if (fs.existsSync(tempZipPath)) fs.unlinkSync(tempZipPath); } catch (e) { }
             return res.status(500).json({
               success: false,
               error: `Gagal mengekstrak berkas .zip library. Pastikan file zip valid dan tidak rusak.`,
@@ -531,7 +504,7 @@ app.post('/api/libraries/upload-zip', async (req, res) => {
         }
 
         // Hapus file zip sementara
-        try { if (fs.existsSync(tempZipPath)) fs.unlinkSync(tempZipPath); } catch (e) {}
+        try { if (fs.existsSync(tempZipPath)) fs.unlinkSync(tempZipPath); } catch (e) { }
 
         // Scan direktori library untuk mendeteksi file header (.h) utama
         let detectedHeader = '';
@@ -546,7 +519,7 @@ app.post('/api/libraries/upload-zip', async (req, res) => {
                 searchHeader(path.join(dir, item.name), (depth || 0) + 1);
               }
             }
-          } catch (e) {}
+          } catch (e) { }
         };
 
         // Cari di direktori ekstraksi target terlebih dahulu
@@ -561,6 +534,7 @@ app.post('/api/libraries/upload-zip', async (req, res) => {
         }
 
         console.log(`[library] Sukses memasang .zip library: "${detectedLibName}" (Header: ${detectedHeader})`);
+        invalidateInstalledCache();
 
         res.json({
           success: true,
@@ -573,7 +547,7 @@ app.post('/api/libraries/upload-zip', async (req, res) => {
       }
     );
   } catch (err) {
-    try { if (fs.existsSync(tempZipPath)) fs.unlinkSync(tempZipPath); } catch (e) {}
+    try { if (fs.existsSync(tempZipPath)) fs.unlinkSync(tempZipPath); } catch (e) { }
     console.error(`[library] Exception upload-zip:`, err);
     res.status(500).json({
       success: false,
@@ -601,7 +575,7 @@ function runInCompileQueue(taskFn) {
 
   const runPromise = compileQueueTail.then(() => taskFn());
   // Pastikan antrean tetap lanjut meskipun task gagal
-  compileQueueTail = runPromise.catch(() => {});
+  compileQueueTail = runPromise.catch(() => { });
   return runPromise.finally(() => {
     compileQueueDepth = Math.max(0, compileQueueDepth - 1);
   });
@@ -617,7 +591,7 @@ function isCorruptedCoreArchiveError(msg) {
 function cleanArduinoCoreCache() {
   try {
     execSync('arduino-cli cache clean', { timeout: 15000, stdio: 'ignore' });
-  } catch (e) {}
+  } catch (e) { }
   const homeDir = process.env.HOME || process.env.USERPROFILE || '';
   const cacheDirs = [
     '/root/.cache/arduino/cores',
@@ -630,7 +604,7 @@ function cleanArduinoCoreCache() {
       if (fs.existsSync(dir)) {
         fs.rmSync(dir, { recursive: true, force: true });
       }
-    } catch (e) {}
+    } catch (e) { }
   });
 }
 
@@ -655,7 +629,7 @@ function getLocalLibraryFolderMap() {
           }
         }
       });
-    } catch (e) {}
+    } catch (e) { }
   });
   return map;
 }
@@ -697,7 +671,7 @@ async function syncMissingLibrariesToRemote(remoteBase, remoteKey) {
     } catch (syncErr) {
       console.warn(`[library-sync] Gagal sinkronisasi "${libName}": ${syncErr.message}`);
     } finally {
-      try { if (fs.existsSync(tmpTgz)) fs.unlinkSync(tmpTgz); } catch (e) {}
+      try { if (fs.existsSync(tmpTgz)) fs.unlinkSync(tmpTgz); } catch (e) { }
     }
   }
 }
@@ -792,196 +766,196 @@ async function runCompileJob(code, fqbn, lockToken) {
   acquireCompileLock(fqbn, token);
   try {
     // Whitelist FQBN yang didukung
-  const allowedFqbns = [
-    'arduino:avr:uno',
-    'arduino:avr:nano:cpu=atmega328old',
-    'arduino:avr:nano:cpu=atmega328',
-    'arduino:avr:nano:cpu=atmega168',
-    'arduino:avr:mega:cpu=atmega2560',
-    'arduino:avr:pro:cpu=16MHzatmega328',
-    'arduino:avr:pro:cpu=8MHzatmega328',
-    'arduino:avr:leonardo',
-    'esp8266:esp8266:nodemcuv2',
-    'esp8266:esp8266:d1_mini',
-    'esp8266:esp8266:generic',
-    'esp32:esp32:esp32',
-    'esp32:esp32:esp32doit-devkit-v1',
-    'esp32:esp32:esp32c3',
-    'esp32:esp32:esp32s3'
-  ];
-  const targetFqbn = (typeof fqbn === 'string' && allowedFqbns.includes(fqbn.trim()))
-    ? fqbn.trim()
-    : 'arduino:avr:uno';
+    const allowedFqbns = [
+      'arduino:avr:uno',
+      'arduino:avr:nano:cpu=atmega328old',
+      'arduino:avr:nano:cpu=atmega328',
+      'arduino:avr:nano:cpu=atmega168',
+      'arduino:avr:mega:cpu=atmega2560',
+      'arduino:avr:pro:cpu=16MHzatmega328',
+      'arduino:avr:pro:cpu=8MHzatmega328',
+      'arduino:avr:leonardo',
+      'esp8266:esp8266:nodemcuv2',
+      'esp8266:esp8266:d1_mini',
+      'esp8266:esp8266:generic',
+      'esp32:esp32:esp32',
+      'esp32:esp32:esp32doit-devkit-v1',
+      'esp32:esp32:esp32c3',
+      'esp32:esp32:esp32s3'
+    ];
+    const targetFqbn = (typeof fqbn === 'string' && allowedFqbns.includes(fqbn.trim()))
+      ? fqbn.trim()
+      : 'arduino:avr:uno';
 
-  let remoteBase = String(process.env.REMOTE_COMPILE_URL || '').trim().replace(/\/+$/, '');
-  if (remoteBase && !/^https?:\/\//i.test(remoteBase)) {
-    remoteBase = 'http://' + remoteBase;
-  }
-  if (remoteBase) {
-    console.log(`[compile] Meneruskan kompilasi (${targetFqbn}) ke remote worker: ${remoteBase}`);
-    const headers = { 'Content-Type': 'application/json' };
-    const remoteKey = String(process.env.REMOTE_COMPILE_KEY || '').trim();
-    if (remoteKey) headers['x-compile-key'] = remoteKey;
-
-    let rRes;
-    try {
-      await syncMissingLibrariesToRemote(remoteBase, remoteKey);
-      rRes = await fetch(remoteBase + '/compile', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ code, fqbn: targetFqbn }),
-        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(320000) : undefined
-      });
-    } catch (netErr) {
-      const reason = (netErr.cause && (netErr.cause.code || netErr.cause.message)) || netErr.message;
-      console.warn(`[compile] Remote worker gagal dihubungi (${reason}). Beralih ke compiler lokal STB...`);
-      rRes = null;
+    let remoteBase = String(process.env.REMOTE_COMPILE_URL || '').trim().replace(/\/+$/, '');
+    if (remoteBase && !/^https?:\/\//i.test(remoteBase)) {
+      remoteBase = 'http://' + remoteBase;
     }
+    if (remoteBase) {
+      console.log(`[compile] Meneruskan kompilasi (${targetFqbn}) ke remote worker: ${remoteBase}`);
+      const headers = { 'Content-Type': 'application/json' };
+      const remoteKey = String(process.env.REMOTE_COMPILE_KEY || '').trim();
+      if (remoteKey) headers['x-compile-key'] = remoteKey;
 
-    if (rRes) {
-      const ctype = rRes.headers.get('content-type') || '';
-      if (!ctype.includes('application/json') || rRes.status >= 500) {
-        console.warn(`[compile] Remote worker bermasalah (HTTP ${rRes.status}). Beralih ke compiler lokal STB...`);
-      } else {
-        const rData = await rRes.json();
-        if (!rRes.ok || !rData.success) {
-          const rErr = new Error((rData && rData.error) || 'Remote compile gagal.');
-          rErr.log = (rData && rData.log) || rErr.message;
-          throw rErr;
+      let rRes;
+      try {
+        await syncMissingLibrariesToRemote(remoteBase, remoteKey);
+        rRes = await fetch(remoteBase + '/compile', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ code, fqbn: targetFqbn }),
+          signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(320000) : undefined
+        });
+      } catch (netErr) {
+        const reason = (netErr.cause && (netErr.cause.code || netErr.cause.message)) || netErr.message;
+        console.warn(`[compile] Remote worker gagal dihubungi (${reason}). Beralih ke compiler lokal STB...`);
+        rRes = null;
+      }
+
+      if (rRes) {
+        const ctype = rRes.headers.get('content-type') || '';
+        if (!ctype.includes('application/json') || rRes.status >= 500) {
+          console.warn(`[compile] Remote worker bermasalah (HTTP ${rRes.status}). Beralih ke compiler lokal STB...`);
+        } else {
+          const rData = await rRes.json();
+          if (!rRes.ok || !rData.success) {
+            const rErr = new Error((rData && rData.error) || 'Remote compile gagal.');
+            rErr.log = (rData && rData.log) || rErr.message;
+            throw rErr;
+          }
+          rData.compiledBy = 'remote';
+          return rData;
         }
-        rData.compiledBy = 'remote';
-        return rData;
       }
     }
-  }
 
-  if (targetFqbn.startsWith('esp32:')) {
-    const esp32Err = new Error('Board ESP32 membutuhkan VPS Compile Worker yang sedang aktif. Pastikan VPS online sebelum kompilasi ESP32.');
-    esp32Err.log = 'Compile ESP32 tidak dijalankan di lokal STB untuk menjaga kapasitas penyimpanan eMMC. Silakan aktifkan VPS Compile Worker.';
-    throw esp32Err;
-  }
+    if (targetFqbn.startsWith('esp32:')) {
+      const esp32Err = new Error('Board ESP32 membutuhkan VPS Compile Worker yang sedang aktif. Pastikan VPS online sebelum kompilasi ESP32.');
+      esp32Err.log = 'Compile ESP32 tidak dijalankan di lokal STB untuk menjaga kapasitas penyimpanan eMMC. Silakan aktifkan VPS Compile Worker.';
+      throw esp32Err;
+    }
 
-  const sketchId = 'sketch_' + uuidv4().replace(/-/g, '').substring(0, 12);
-  const sketchDir = path.join(TEMP_DIR, sketchId);
-  const sketchFile = path.join(sketchDir, sketchId + '.ino');
-  const outputDir = path.join(TEMP_DIR, sketchId + '_build');
+    const sketchId = 'sketch_' + uuidv4().replace(/-/g, '').substring(0, 12);
+    const sketchDir = path.join(TEMP_DIR, sketchId);
+    const sketchFile = path.join(sketchDir, sketchId + '.ino');
+    const outputDir = path.join(TEMP_DIR, sketchId + '_build');
 
-  return await runInCompileQueue(async () => {
+    return await runInCompileQueue(async () => {
       try {
         fs.mkdirSync(sketchDir, { recursive: true });
         fs.mkdirSync(outputDir, { recursive: true });
         fs.writeFileSync(sketchFile, code, 'utf8');
 
-      console.log(`[compile] Sketch created: ${sketchFile} | Target FQBN: ${targetFqbn}`);
+        console.log(`[compile] Sketch created: ${sketchFile} | Target FQBN: ${targetFqbn}`);
 
-      const buildCacheDir = path.join(TEMP_DIR, 'build_cache', targetFqbn.replace(/[^a-zA-Z0-9_-]/g, '_'));
-      fs.mkdirSync(buildCacheDir, { recursive: true });
+        const buildCacheDir = path.join(TEMP_DIR, 'build_cache', targetFqbn.replace(/[^a-zA-Z0-9_-]/g, '_'));
+        fs.mkdirSync(buildCacheDir, { recursive: true });
 
-      const envJobs = parseInt(process.env.COMPILE_JOBS, 10);
-      const compileJobsCount = (Number.isFinite(envJobs) && envJobs >= 1 && envJobs <= 4) ? String(envJobs) : '2';
-      const compileArgs = [
-        'compile',
-        '--fqbn', targetFqbn,
-        '--output-dir', outputDir,
-        '--build-cache-path', buildCacheDir,
-        '--jobs', compileJobsCount
-      ];
+        const envJobs = parseInt(process.env.COMPILE_JOBS, 10);
+        const compileJobsCount = (Number.isFinite(envJobs) && envJobs >= 1 && envJobs <= 4) ? String(envJobs) : '2';
+        const compileArgs = [
+          'compile',
+          '--fqbn', targetFqbn,
+          '--output-dir', outputDir,
+          '--build-cache-path', buildCacheDir,
+          '--jobs', compileJobsCount
+        ];
 
-      if (fs.existsSync(LIBRARIES_DIR)) {
-        compileArgs.push('--libraries', LIBRARIES_DIR);
-      }
-      compileArgs.push(sketchDir);
+        if (fs.existsSync(LIBRARIES_DIR)) {
+          compileArgs.push('--libraries', LIBRARIES_DIR);
+        }
+        compileArgs.push(sketchDir);
 
-      const executeCompileOnce = (argsOverride) => new Promise((resolve, reject) => {
-        execFile(
-          'arduino-cli',
-          argsOverride || compileArgs,
-          {
-            timeout: 600000,
-            maxBuffer: 2 * 1024 * 1024
-          },
-          (error, stdout, stderr) => {
-            const rawLog = ((stdout || '') + (stderr ? '\n' + stderr : '')).trim();
-            if (error) {
-              const cleanStderr = (stderr || '').trim();
-              const cleanStdout = (stdout || '').trim();
-              let detailedMsg = cleanStderr || cleanStdout;
+        const executeCompileOnce = (argsOverride) => new Promise((resolve, reject) => {
+          execFile(
+            'arduino-cli',
+            argsOverride || compileArgs,
+            {
+              timeout: 600000,
+              maxBuffer: 2 * 1024 * 1024
+            },
+            (error, stdout, stderr) => {
+              const rawLog = ((stdout || '') + (stderr ? '\n' + stderr : '')).trim();
+              if (error) {
+                const cleanStderr = (stderr || '').trim();
+                const cleanStdout = (stdout || '').trim();
+                let detailedMsg = cleanStderr || cleanStdout;
 
-              if (!detailedMsg) {
-                if (error.killed) {
-                  if (error.signal === 'SIGKILL') {
-                    detailedMsg = 'Kompilasi dihentikan oleh sistem (Out-Of-Memory / SIGKILL). Memori server terlampaui saat kompilasi.';
-                  } else if (error.signal === 'SIGTERM') {
-                    detailedMsg = 'Kompilasi melebihi batas waktu maksimal (Timeout 600 detik).';
+                if (!detailedMsg) {
+                  if (error.killed) {
+                    if (error.signal === 'SIGKILL') {
+                      detailedMsg = 'Kompilasi dihentikan oleh sistem (Out-Of-Memory / SIGKILL). Memori server terlampaui saat kompilasi.';
+                    } else if (error.signal === 'SIGTERM') {
+                      detailedMsg = 'Kompilasi melebihi batas waktu maksimal (Timeout 600 detik).';
+                    } else {
+                      detailedMsg = `Proses kompilasi dihentikan oleh sinyal: ${error.signal}`;
+                    }
+                  } else if (error.code) {
+                    detailedMsg = `Perintah kompilasi gagal dengan exit code: ${error.code}. ${error.message}`;
                   } else {
-                    detailedMsg = `Proses kompilasi dihentikan oleh sinyal: ${error.signal}`;
+                    detailedMsg = error.message || 'Gagal menjalankan kompilasi.';
                   }
-                } else if (error.code) {
-                  detailedMsg = `Perintah kompilasi gagal dengan exit code: ${error.code}. ${error.message}`;
-                } else {
-                  detailedMsg = error.message || 'Gagal menjalankan kompilasi.';
                 }
+
+                console.error(`[compile] ERROR:\n${detailedMsg}`);
+                const compileErr = new Error(detailedMsg);
+                compileErr.log = rawLog || detailedMsg;
+                reject(compileErr);
+                return;
               }
 
-              console.error(`[compile] ERROR:\n${detailedMsg}`);
-              const compileErr = new Error(detailedMsg);
-              compileErr.log = rawLog || detailedMsg;
-              reject(compileErr);
-              return;
+              console.log(`[compile] SUCCESS: ${stdout}`);
+
+              const files = fs.readdirSync(outputDir);
+              const isEsp = targetFqbn.startsWith('esp8266:') || targetFqbn.startsWith('esp32:');
+              let binaryFile = null;
+              if (isEsp) {
+                binaryFile = files.find(f => f.endsWith('.bin')) || files.find(f => f.endsWith('.hex'));
+              } else {
+                binaryFile = files.find(f => f.endsWith('.hex')) || files.find(f => f.endsWith('.bin'));
+              }
+
+              if (!binaryFile) {
+                const noBinErr = new Error(`Compile berhasil tapi berkas biner output (${isEsp ? '.bin' : '.hex'}) tidak ditemukan di output directory.`);
+                noBinErr.log = rawLog;
+                reject(noBinErr);
+                return;
+              }
+
+              const binExtension = path.extname(binaryFile).toLowerCase();
+              resolve({
+                binPath: path.join(outputDir, binaryFile),
+                binFilename: binaryFile,
+                binType: binExtension === '.bin' ? 'bin' : 'hex',
+                log: rawLog
+              });
             }
+          );
+        });
 
-            console.log(`[compile] SUCCESS: ${stdout}`);
-
-            const files = fs.readdirSync(outputDir);
-            const isEsp = targetFqbn.startsWith('esp8266:') || targetFqbn.startsWith('esp32:');
-            let binaryFile = null;
-            if (isEsp) {
-              binaryFile = files.find(f => f.endsWith('.bin')) || files.find(f => f.endsWith('.hex'));
-            } else {
-              binaryFile = files.find(f => f.endsWith('.hex')) || files.find(f => f.endsWith('.bin'));
-            }
-
-            if (!binaryFile) {
-              const noBinErr = new Error(`Compile berhasil tapi berkas biner output (${isEsp ? '.bin' : '.hex'}) tidak ditemukan di output directory.`);
-              noBinErr.log = rawLog;
-              reject(noBinErr);
-              return;
-            }
-
-            const binExtension = path.extname(binaryFile).toLowerCase();
-            resolve({
-              binPath: path.join(outputDir, binaryFile),
-              binFilename: binaryFile,
-              binType: binExtension === '.bin' ? 'bin' : 'hex',
-              log: rawLog
-            });
-          }
-        );
-      });
-
-      let compileResult;
-      try {
-        compileResult = await executeCompileOnce();
-      } catch (firstErr) {
-        const errLogStr = String(firstErr.log || firstErr.message || '');
-        if (errLogStr.includes('--build-cache-path')) {
-          const fallbackArgs = compileArgs.filter((a, i) => a !== '--build-cache-path' && compileArgs[i - 1] !== '--build-cache-path');
-          compileResult = await executeCompileOnce(fallbackArgs);
-        } else if (isCorruptedCoreArchiveError(errLogStr)) {
-          console.warn('[compile] Terdeteksi cache core.a rusak. Membersihkan cache arduino-cli dan mengulang kompilasi 1x...');
-          cleanArduinoCoreCache();
-          try { fs.rmSync(buildCacheDir, { recursive: true, force: true }); } catch (e) {}
-          fs.mkdirSync(buildCacheDir, { recursive: true });
+        let compileResult;
+        try {
           compileResult = await executeCompileOnce();
-        } else {
-          throw firstErr;
+        } catch (firstErr) {
+          const errLogStr = String(firstErr.log || firstErr.message || '');
+          if (errLogStr.includes('--build-cache-path')) {
+            const fallbackArgs = compileArgs.filter((a, i) => a !== '--build-cache-path' && compileArgs[i - 1] !== '--build-cache-path');
+            compileResult = await executeCompileOnce(fallbackArgs);
+          } else if (isCorruptedCoreArchiveError(errLogStr)) {
+            console.warn('[compile] Terdeteksi cache core.a rusak. Membersihkan cache arduino-cli dan mengulang kompilasi 1x...');
+            cleanArduinoCoreCache();
+            try { fs.rmSync(buildCacheDir, { recursive: true, force: true }); } catch (e) { }
+            fs.mkdirSync(buildCacheDir, { recursive: true });
+            compileResult = await executeCompileOnce();
+          } else {
+            throw firstErr;
+          }
         }
-      }
 
-      const binContent = fs.readFileSync(compileResult.binPath);
-      const binBase64 = binContent.toString('base64');
+        const binContent = fs.readFileSync(compileResult.binPath);
+        const binBase64 = binContent.toString('base64');
 
-      console.log(`[compile] Binary file (${compileResult.binFilename}) size: ${binContent.length} bytes`);
+        console.log(`[compile] Binary file (${compileResult.binFilename}) size: ${binContent.length} bytes`);
 
         return {
           success: true,
@@ -1005,7 +979,7 @@ async function runCompileJob(code, fqbn, lockToken) {
           console.error(`[compile] Cleanup error: ${cleanupErr.message}`);
         }
       }
-  });
+    });
   } finally {
     releaseCompileLock(token);
   }
