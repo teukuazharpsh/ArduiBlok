@@ -218,7 +218,7 @@
   var isDraggingRobot = false;
   var canvasZoom = 1.0;
   var lastFitBox = null;
-  var placementMode = 'start'; // 'start' | 'finish' | 'calibrate_a' | 'calibrate_b'
+  var placementMode = 'pan'; // Default: gerak bebas (kanvas digeser, penanda tidak ikut pindah). 'pan' | 'start' | 'finish' | 'calibrate_a' | 'calibrate_b'
   var scalePtA = null;
   var scalePtB = null;
 
@@ -1632,7 +1632,7 @@
     }
 
     function setPlacementMode(mode) {
-      placementMode = mode || 'start';
+      placementMode = mode || 'pan';
       var isCalib = (placementMode === 'calibrate_a' || placementMode === 'calibrate_b');
       if (btnModePan) btnModePan.classList.toggle('active', placementMode === 'pan');
       if (btnModeStart) btnModeStart.classList.toggle('active', placementMode === 'start');
@@ -2295,7 +2295,8 @@
       btnFullscreen.addEventListener('click', function() {
         setFsLayoutActive(false);
         if (placementMode !== 'calibrate_a' && placementMode !== 'calibrate_b') {
-          setPlacementMode('start');
+          // Kembali ke mode Gerak Bebas (default) agar robot/penanda tidak ikut tergeser.
+          setPlacementMode('pan');
         }
         // followRobotMode TIDAK di-reset: status Follow dipertahankan saat masuk/keluar Fullscreen
         updateFollowButtons();
@@ -3036,6 +3037,10 @@
         }
       });
     }
+
+    // Sinkronkan UI mode penanda saat panel pertama kali disiapkan.
+    // Default adalah "Gerak Bebas" (pan): klik-drag kanvas tidak memindahkan robot/START.
+    setPlacementMode(placementMode);
   }
 
   if (document.readyState === 'loading') {

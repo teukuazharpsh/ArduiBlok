@@ -2871,10 +2871,10 @@
 
       <div class="sim-pose-bar">
         <div class="sim-marker-mode-group" title="Pilih penanda yang akan digeser/diletakkan di kanvas">
-          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimModePan"
+          <button type="button" class="btn btn-secondary sim-marker-btn active" id="btnSimModePan"
             title="Gerak bebas mouse tanpa memindahkan posisi robot/penanda (geser kanvas saat zoom)">🖐️ Gerak
             Bebas</button>
-          <button type="button" class="btn btn-secondary sim-marker-btn active" id="btnSimModeStart">📍 Tandai
+          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimModeStart">📍 Tandai
             Start</button>
           <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimModeFinish">🏁 Tandai Finish</button>
           <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimModeCheckpoint"
@@ -3009,9 +3009,9 @@
                 <button type="button" class="btn btn-danger btn-sm" id="btnSimFsExit">✕ Keluar</button>
               </div>
               <div class="sim-fs-hud-row sim-fs-layout-row hidden" id="simFsLayoutBar">
-                <button type="button" class="btn btn-secondary btn-sm sim-marker-btn" id="btnSimFsModePan"
+                <button type="button" class="btn btn-secondary btn-sm sim-marker-btn active" id="btnSimFsModePan"
                   title="Gerak bebas mouse tanpa memindahkan robot">🖐️ Bebas</button>
-                <button type="button" class="btn btn-secondary btn-sm sim-marker-btn active" id="btnSimFsModeStart">📍
+                <button type="button" class="btn btn-secondary btn-sm sim-marker-btn" id="btnSimFsModeStart">📍
                   Start</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnSimFsRotLeft" title="Putar robot -15°">↺
                   -15°</button>
@@ -3394,7 +3394,7 @@
   <script src="simulator/pin_bridge.js"></script>
   <script src="simulator/pick_place.js"></script>
   <script src="simulator/robot_designer.js"></script>
-  <script src="simulator/sim_ui.js?v=6.8"></script>
+  <script src="simulator/sim_ui.js?v=6.9"></script>
 
   <!-- Application Logic -->
   <script>
