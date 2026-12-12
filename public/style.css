@@ -8256,3 +8256,199 @@ body.sim-pseudo-fs-lock {
     max-height: calc(100dvh - 12px);
   }
 }
+
+/* ── Simulator Mobile Control Sheets (Tier 1 + bottom sheets) ────────────────
+   Desktop tetap memakai toolbar & pose bar seperti biasa. Di layar ≤1024px
+   kedua bar tersebut berubah menjadi bottom sheet yang bisa dibuka/ditutup,
+   sementara Tier 1 (Jalankan, Compile, Kontrol, Atur) selalu terlihat. */
+.sim-mobile-bar,
+.sim-sheet-head,
+.sim-sheet-backdrop,
+.sim-mobile-mode-select {
+  display: none;
+}
+
+@media (max-width: 1024px) {
+  /* Tier 1 — kontrol utama selalu terlihat */
+  .sim-mobile-bar {
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+    width: 100%;
+    position: sticky;
+    top: 0;
+    z-index: 10057;
+    padding: 6px 0;
+    background: var(--bg-card);
+    box-sizing: border-box;
+  }
+
+  .sim-mobile-bar .sim-mobile-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    padding: 6px 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+    box-sizing: border-box;
+  }
+
+  #btnSimMobileRun {
+    flex: 1.3 1 0;
+  }
+
+  #btnSimMobileRun.is-running {
+    background: var(--status-warning, #f59e0b);
+    border-color: var(--status-warning, #f59e0b);
+    color: #1f2937;
+  }
+
+  /* Toolbar & pose bar menjadi bottom sheet */
+  .sim-toolbar,
+  .sim-pose-bar {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: 0;
+    width: auto;
+    max-width: none;
+    max-height: 64dvh;
+    margin: 0;
+    padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-bottom: none;
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -12px 32px rgba(15, 23, 42, 0.28);
+    box-sizing: border-box;
+    z-index: 10060;
+    transform: translateY(105%);
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform 0.22s ease, visibility 0.22s ease;
+  }
+
+  .sim-toolbar.sim-sheet-open,
+  .sim-pose-bar.sim-sheet-open {
+    transform: translateY(0);
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .sim-sheet-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 10055;
+    background: rgba(15, 23, 42, 0.5);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+  }
+
+  .sim-sheet-backdrop[hidden] {
+    display: none !important;
+  }
+
+  .sim-sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    margin: -2px 0 2px;
+    padding: 2px 2px 8px;
+    background: var(--bg-card);
+    border-bottom: 1px solid var(--border-color);
+    box-sizing: border-box;
+  }
+
+  .sim-sheet-head strong {
+    font-size: 0.92rem;
+  }
+
+  .sim-sheet-close {
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  /* Compile/Run/Pause sudah ada di Tier 1 — jangan duplikasi di sheet */
+  .sim-toolbar .sim-sheet-hide-mobile {
+    display: none !important;
+  }
+
+  /* Mode penanda: dropdown menggantikan deretan tombol mode */
+  .sim-marker-mode-group .sim-mode-select-btn {
+    display: none !important;
+  }
+
+  .sim-pose-bar .sim-mobile-mode-select {
+    display: flex;
+    flex: 1 1 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 10px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    font-size: 0.78rem;
+    box-sizing: border-box;
+  }
+
+  .sim-pose-bar .sim-mobile-mode-select select {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  /* Koordinat/rotasi hanya tampil saat mode penanda butuh penempatan */
+  .sim-pose-bar:not(.sim-pose-editing) .sim-pose-edit-only {
+    display: none !important;
+  }
+
+  /* Kanvas mendapat ruang lebih karena kontrol tidak lagi menumpuk */
+  .sim-canvas-wrap {
+    flex: 0 0 auto;
+    height: clamp(260px, 46dvh, 400px);
+    min-height: 260px;
+    max-height: 400px;
+  }
+
+  /* Target sentuh lebih nyaman di dalam sheet */
+  .sim-toolbar .btn,
+  .sim-toolbar label,
+  .sim-pose-bar .btn {
+    font-size: 0.76rem;
+    min-height: 36px;
+  }
+
+  .sim-toolbar .sim-compact-select,
+  .sim-toolbar .sim-inline-label select {
+    min-height: 34px;
+  }
+}
+

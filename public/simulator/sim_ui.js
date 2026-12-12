@@ -219,6 +219,7 @@
   var canvasZoom = 1.0;
   var lastFitBox = null;
   var placementMode = 'pan'; // Default: gerak bebas (kanvas digeser, penanda tidak ikut pindah). 'pan' | 'start' | 'finish' | 'calibrate_a' | 'calibrate_b'
+  var simSheetController = null; // Diisi oleh bindUIEvents: menutup sheet mobile.
   var scalePtA = null;
   var scalePtB = null;
 
@@ -487,6 +488,8 @@
 
     var btnLoad = document.getElementById('btnSimCompileLoad');
     if (btnLoad) btnLoad.disabled = true;
+    var btnMobileLoad = document.getElementById('btnSimMobileCompile');
+    if (btnMobileLoad) btnMobileLoad.disabled = true;
 
     try {
       var fqbn = (root.currentBoardConfig && root.currentBoardConfig.fqbn) || 'arduino:avr:uno';
@@ -530,6 +533,7 @@
       return false;
     } finally {
       if (btnLoad) btnLoad.disabled = false;
+      if (btnMobileLoad) btnMobileLoad.disabled = false;
     }
   }
 
@@ -548,6 +552,15 @@
     if (btnReset) btnReset.disabled = !hasHex;
     if (btnRetryCp) btnRetryCp.disabled = !hasHex || (stats && stats.running);
     if (btnFsRetryCp) btnFsRetryCp.disabled = !hasHex || (stats && stats.running);
+
+    // Tombol Tier 1 mobile: satu tombol toggle Jalankan/Jeda.
+    var btnMobileRun = document.getElementById('btnSimMobileRun');
+    if (btnMobileRun) {
+      var isRunning = !!(stats && stats.running);
+      btnMobileRun.disabled = !hasHex;
+      btnMobileRun.textContent = isRunning ? '⏸ Jeda' : '▶ Jalankan';
+      btnMobileRun.classList.toggle('is-running', isRunning);
+    }
   }
 
   function updateTelemetryUI(stats) {
@@ -1163,6 +1176,8 @@
     var modal = document.getElementById('simulatorModal');
     if (modal) modal.classList.remove('hidden');
     isSimModalOpen = true;
+    // Panel mobile selalu dibuka dengan sheet tertutup (Tier 1 terlihat penuh).
+    if (simSheetController) simSheetController();
     // Pastikan status 🎯 Ikuti Robot (normal + HUD Fullscreen) selalu sinkron saat modal dibuka
     updateFollowButtons();
     updateControlButtons(simEngine ? simEngine.getStats() : null);
@@ -1184,6 +1199,7 @@
       }
     }
     isSimModalOpen = false;
+    if (simSheetController) simSheetController();
     if (renderRafId !== null) {
       cancelAnimationFrame(renderRafId);
       renderRafId = null;
@@ -1208,6 +1224,16 @@
     var btnApplyCfg = document.getElementById('btnSimApplyConfig');
     var btnOpenMon = document.getElementById('btnSimOpenSerialMonitor');
     var btnOpenPlot = document.getElementById('btnSimOpenSerialPlotter');
+
+    // Tier 1 mobile + bottom sheet control
+    var btnMobileRun = document.getElementById('btnSimMobileRun');
+    var btnMobileCompile = document.getElementById('btnSimMobileCompile');
+    var btnMobileTools = document.getElementById('btnSimMobileTools');
+    var btnMobileLayout = document.getElementById('btnSimMobileLayout');
+    var simToolbarSheet = document.getElementById('simToolbarSheet');
+    var simPoseSheetEl = document.getElementById('simPoseSheet');
+    var simSheetBackdrop = document.getElementById('simSheetBackdrop');
+    var selMobileMarkerMode = document.getElementById('simMobileMarkerMode');
 
     if (btnOpen) btnOpen.addEventListener('click', openSimulatorModal);
     if (btnClose) btnClose.addEventListener('click', closeSimulatorModal);
@@ -1319,6 +1345,13 @@
       document.querySelectorAll('.sim-pp-only').forEach(function(el) {
         el.classList.toggle('sim-pp-hidden', robotMode !== 'pick_place');
       });
+      // Opsi Box/Drop Zone di dropdown mobile hanya relevan untuk Pick & Place.
+      if (selMobileMarkerMode) {
+        var optBox = selMobileMarkerMode.querySelector('option[value="box"]');
+        var optDropZone = selMobileMarkerMode.querySelector('option[value="dropzone"]');
+        if (optBox) optBox.disabled = robotMode !== 'pick_place';
+        if (optDropZone) optDropZone.disabled = robotMode !== 'pick_place';
+      }
       if (robotMode !== 'pick_place' && (placementMode === 'box' || placementMode === 'dropzone')) {
         setPlacementMode('start');
       }
@@ -1654,6 +1687,87 @@
 
       var tc = document.getElementById('simTrackCanvas');
       if (tc) tc.style.cursor = (placementMode === 'pan') ? 'grab' : '';
+
+      // Sinkronkan dropdown mode penanda (mobile) + editor koordinat.
+      if (selMobileMarkerMode) {
+        var hasModeOption = false;
+        for (var mi = 0; mi < selMobileMarkerMode.options.length; mi++) {
+          if (selMobileMarkerMode.options[mi].value === placementMode) {
+            hasModeOption = true;
+            break;
+          }
+        }
+        selMobileMarkerMode.value = hasModeOption ? placementMode : '';
+      }
+      if (simPoseSheetEl) {
+        simPoseSheetEl.classList.toggle('sim-pose-editing', placementMode !== 'pan');
+      }
+    }
+
+    // ── Kontrol sheet mobile (Tier 1 → bottom sheet) ──────────────────────
+    function setSimSheet(name) {
+      var isTools = name === 'tools';
+      var isLayout = name === 'layout';
+      if (simToolbarSheet) simToolbarSheet.classList.toggle('sim-sheet-open', isTools);
+      if (simPoseSheetEl) simPoseSheetEl.classList.toggle('sim-sheet-open', isLayout);
+      if (simSheetBackdrop) simSheetBackdrop.hidden = !(isTools || isLayout);
+      if (btnMobileTools) btnMobileTools.setAttribute('aria-expanded', isTools ? 'true' : 'false');
+      if (btnMobileLayout) btnMobileLayout.setAttribute('aria-expanded', isLayout ? 'true' : 'false');
+    }
+
+    function closeSimSheets() {
+      setSimSheet(null);
+    }
+    simSheetController = closeSimSheets;
+
+    if (btnMobileTools) {
+      btnMobileTools.addEventListener('click', function() {
+        var isOpen = !!(simToolbarSheet && simToolbarSheet.classList.contains('sim-sheet-open'));
+        setSimSheet(isOpen ? null : 'tools');
+      });
+    }
+    if (btnMobileLayout) {
+      btnMobileLayout.addEventListener('click', function() {
+        var isOpen = !!(simPoseSheetEl && simPoseSheetEl.classList.contains('sim-sheet-open'));
+        setSimSheet(isOpen ? null : 'layout');
+      });
+    }
+    if (simSheetBackdrop) {
+      simSheetBackdrop.addEventListener('click', closeSimSheets);
+    }
+    document.querySelectorAll('[data-sim-sheet-close]').forEach(function(closeBtn) {
+      closeBtn.addEventListener('click', closeSimSheets);
+    });
+    window.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape') closeSimSheets();
+    });
+
+    if (btnMobileCompile) {
+      btnMobileCompile.addEventListener('click', function() {
+        if (btnCompileLoad) btnCompileLoad.click();
+      });
+    }
+    if (btnMobileRun) {
+      btnMobileRun.addEventListener('click', function() {
+        if (!simEngine) return;
+        if (simEngine.running) {
+          simEngine.pause();
+        } else if (simEngine.lastFlashBytes) {
+          simEngine.start();
+        }
+        updateControlButtons(simEngine.getStats());
+        updateTelemetryUI(simEngine.getStats());
+      });
+    }
+
+    if (selMobileMarkerMode) {
+      selMobileMarkerMode.addEventListener('change', function() {
+        scalePtA = null;
+        scalePtB = null;
+        setPlacementMode(selMobileMarkerMode.value);
+        // Setelah memilih mode, tutup sheet supaya kanvas langsung bisa disentuh.
+        closeSimSheets();
+      });
     }
 
     function startCalibrationFlow() {
@@ -1813,7 +1927,11 @@
     }
     if (btnFsModeCheckpoint && btnModeCheckpoint) btnFsModeCheckpoint.addEventListener('click', function() { btnModeCheckpoint.click(); });
     if (btnFsAddCheckpoint && btnAddCheckpoint) btnFsAddCheckpoint.addEventListener('click', function() { btnAddCheckpoint.click(); });
-    if (btnCalibrateScale) btnCalibrateScale.addEventListener('click', startCalibrationFlow);
+    if (btnCalibrateScale) btnCalibrateScale.addEventListener('click', function() {
+      startCalibrationFlow();
+      // Tutup sheet agar kanvas & bar skala langsung bisa dipakai.
+      closeSimSheets();
+    });
     if (btnCancelScale) btnCancelScale.addEventListener('click', cancelCalibrationFlow);
     if (btnApplyScale) btnApplyScale.addEventListener('click', function() { applyCalibrationScale(false); });
     if (btnFsModePan) btnFsModePan.addEventListener('click', function() { scalePtA = null; scalePtB = null; setPlacementMode('pan'); });
@@ -2299,6 +2417,7 @@
           setPlacementMode('pan');
         }
         // followRobotMode TIDAK di-reset: status Follow dipertahankan saat masuk/keluar Fullscreen
+        closeSimSheets();
         updateFollowButtons();
         if (!isSimFullscreenActive()) {
           enterCanvasFullscreen();
@@ -2310,6 +2429,7 @@
     if (btnFsLayout && canvasWrapEl) {
       btnFsLayout.addEventListener('click', function() {
         if (simEngine && simEngine.running) simEngine.pause();
+        closeSimSheets();
         setFsLayoutActive(true);
         if (!isSimFullscreenActive()) {
           enterCanvasFullscreen();
@@ -2326,6 +2446,7 @@
     }
     if (btnPopout) {
       btnPopout.addEventListener('click', function() {
+        closeSimSheets();
         popoutHasConnected = true;
         window.open('/sim-view.html', 'arduiblok_sim_live_view', 'width=1200,height=800');
         setTimeout(broadcastTrackSnapshot, 400);

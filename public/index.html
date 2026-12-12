@@ -29,7 +29,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/ext-language_tools.min.js"></script>
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="style.css?v=6.8">
+  <link rel="stylesheet" href="style.css?v=6.9">
 </head>
 
 <body>
@@ -2816,11 +2816,31 @@
         </div>
       </div>
 
-      <div class="sim-toolbar">
-        <button class="btn btn-compile" id="btnSimCompileLoad"
+      <!-- Tier 1: kontrol utama mobile (disembunyikan di desktop) -->
+      <div class="sim-mobile-bar" id="simMobileBar">
+        <button type="button" class="btn btn-compile sim-mobile-btn" id="btnSimMobileRun" disabled
+          title="Jalankan / jeda simulasi">▶ Jalankan</button>
+        <button type="button" class="btn btn-secondary sim-mobile-btn" id="btnSimMobileCompile"
+          title="Kompilasi kode aktif lalu muat ke simulator">⚙ Compile</button>
+        <button type="button" class="btn btn-secondary sim-mobile-btn" id="btnSimMobileTools"
+          aria-expanded="false" aria-controls="simToolbarSheet"
+          title="Buka panel kontrol &amp; alat">⋯ Kontrol</button>
+        <button type="button" class="btn btn-secondary sim-mobile-btn" id="btnSimMobileLayout"
+          aria-expanded="false" aria-controls="simPoseSheet"
+          title="Buka panel tata letak, posisi &amp; skala">🛠 Atur</button>
+      </div>
+      <div class="sim-sheet-backdrop" id="simSheetBackdrop" hidden></div>
+
+      <div class="sim-toolbar" id="simToolbarSheet">
+        <div class="sim-sheet-head">
+          <strong>Kontrol &amp; Alat</strong>
+          <button type="button" class="sim-sheet-close" data-sim-sheet-close="tools"
+            aria-label="Tutup panel kontrol">✕</button>
+        </div>
+        <button class="btn btn-compile sim-sheet-hide-mobile" id="btnSimCompileLoad"
           title="Kompilasi kode aktif via /compile lalu muat &amp; jalankan">Compile &amp; Jalankan</button>
-        <button class="btn btn-secondary" id="btnSimRun" disabled>Jalankan</button>
-        <button class="btn btn-secondary" id="btnSimPause" disabled>Jeda</button>
+        <button class="btn btn-secondary sim-sheet-hide-mobile" id="btnSimRun" disabled>Jalankan</button>
+        <button class="btn btn-secondary sim-sheet-hide-mobile" id="btnSimPause" disabled>Jeda</button>
         <button class="btn btn-secondary" id="btnSimStep" disabled title="Jalankan 10 ms langkah simulasi">Langkah
           (+10ms)</button>
         <button class="btn btn-secondary" id="btnSimReset" disabled>Atur Ulang</button>
@@ -2869,23 +2889,38 @@
           title="Buka tab baru Arena Operator untuk pertandingan 2 robot (3 device)">🏟️ Operator Arena</button>
       </div>
 
-      <div class="sim-pose-bar">
+      <div class="sim-pose-bar" id="simPoseSheet">
+        <div class="sim-sheet-head">
+          <strong>Tata Letak &amp; Posisi</strong>
+          <button type="button" class="sim-sheet-close" data-sim-sheet-close="layout"
+            aria-label="Tutup panel tata letak">✕</button>
+        </div>
+        <label class="sim-mobile-mode-select">Mode Penanda:
+          <select id="simMobileMarkerMode" class="form-select sim-compact-select">
+            <option value="pan">🖐️ Gerak Bebas</option>
+            <option value="start">📍 Start</option>
+            <option value="finish">🏁 Finish</option>
+            <option value="checkpoint">🚩 Checkpoint</option>
+            <option value="box">📦 Box</option>
+            <option value="dropzone">🎯 Drop Zone</option>
+          </select>
+        </label>
         <div class="sim-marker-mode-group" title="Pilih penanda yang akan digeser/diletakkan di kanvas">
-          <button type="button" class="btn btn-secondary sim-marker-btn active" id="btnSimModePan"
+          <button type="button" class="btn btn-secondary sim-marker-btn sim-mode-select-btn active" id="btnSimModePan"
             title="Gerak bebas mouse tanpa memindahkan posisi robot/penanda (geser kanvas saat zoom)">🖐️ Gerak
             Bebas</button>
-          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimModeStart">📍 Tandai
+          <button type="button" class="btn btn-secondary sim-marker-btn sim-mode-select-btn" id="btnSimModeStart">📍 Tandai
             Start</button>
-          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimModeFinish">🏁 Tandai Finish</button>
-          <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimModeCheckpoint"
+          <button type="button" class="btn btn-secondary sim-marker-btn sim-mode-select-btn" id="btnSimModeFinish">🏁 Tandai Finish</button>
+          <button type="button" class="btn btn-secondary sim-marker-btn sim-mode-select-btn" id="btnSimModeCheckpoint"
             title="Klik di kanvas untuk menaruh atau menggeser titik Checkpoint">🚩 Checkpoint</button>
           <button type="button" class="btn btn-secondary sim-marker-btn" id="btnSimAddCheckpoint"
             title="Tambah titik Checkpoint baru">➕ CP</button>
-          <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimModeBox">📦
+          <button type="button" class="btn btn-secondary sim-marker-btn sim-mode-select-btn sim-pp-only sim-pp-hidden" id="btnSimModeBox">📦
             Geser Box</button>
           <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden" id="btnSimAddBox"
             title="Tambah Box baru ke lintasan">➕ Box</button>
-          <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden"
+          <button type="button" class="btn btn-secondary sim-marker-btn sim-mode-select-btn sim-pp-only sim-pp-hidden"
             id="btnSimModeDropZone">🎯 Drop Zone</button>
           <button type="button" class="btn btn-secondary sim-marker-btn sim-pp-only sim-pp-hidden"
             id="btnSimAddDropZone" title="Tambah Drop Zone baru ke lintasan">➕ Drop Zone</button>
@@ -2901,16 +2936,16 @@
             title="Redo tata letak / skala (Ctrl+Y)" disabled>↪️ Redo</button>
         </div>
         <span class="sim-finish-coord" id="simFinishCoordLabel">Finish: (1100, 1120)</span>
-        <label>X (mm): <input type="number" id="simStartX" step="10" value="1100"></label>
-        <label>Y (mm): <input type="number" id="simStartY" step="10" value="1120"></label>
-        <div class="sim-rotate-group" title="Putar arah hadap bodi robot (kiri -15° / kanan +15°)">
+        <label class="sim-pose-edit-only">X (mm): <input type="number" id="simStartX" step="10" value="1100"></label>
+        <label class="sim-pose-edit-only">Y (mm): <input type="number" id="simStartY" step="10" value="1120"></label>
+        <div class="sim-rotate-group sim-pose-edit-only" title="Putar arah hadap bodi robot (kiri -15° / kanan +15°)">
           <button type="button" class="btn btn-secondary sim-rotate-btn" id="btnSimRotateLeft"
             title="Putar robot ke kiri (-15°)">↺ -</button>
           <label>Sudut θ (°): <input type="number" id="simStartTheta" step="5" min="-180" max="180" value="0"></label>
           <button type="button" class="btn btn-secondary sim-rotate-btn" id="btnSimRotateRight"
             title="Putar robot ke kanan (+15°)">+ ↻</button>
         </div>
-        <button class="btn btn-secondary" id="btnSimApplyPose"
+        <button class="btn btn-secondary sim-pose-edit-only" id="btnSimApplyPose"
           title="Terapkan posisi &amp; sudut awal robot serta garis finish">Set Posisi Start</button>
         <div class="sim-zoom-group" title="Perbesar / perkecil kanvas (atau Ctrl + Scroll)">
           <button class="btn btn-secondary sim-zoom-btn" id="btnSimZoomOut">-</button>
@@ -3394,7 +3429,7 @@
   <script src="simulator/pin_bridge.js"></script>
   <script src="simulator/pick_place.js"></script>
   <script src="simulator/robot_designer.js"></script>
-  <script src="simulator/sim_ui.js?v=6.9"></script>
+  <script src="simulator/sim_ui.js?v=7.0"></script>
 
   <!-- Application Logic -->
   <script>
