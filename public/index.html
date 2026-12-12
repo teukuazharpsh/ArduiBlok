@@ -7,7 +7,36 @@
     content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="description"
     content="ArduiBlok — Platform pemrograman visual blok dan teks C++ untuk berbagai board mikrokontroler (Arduino, ESP, dan lainnya).">
+  <meta name="theme-color" id="themeColorMeta" content="#ffffff">
   <title>ArduiBlok — Microcontroller Visual &amp; Text Studio</title>
+
+  <!-- Terapkan tema tersimpan SEBELUM stylesheet & paint pertama.
+       Mencegah loading overlay tampil terang lalu berubah gelap. -->
+  <script>
+    (function () {
+      var theme = 'light';
+      try {
+        var saved = localStorage.getItem('arduiblok_theme');
+        if (saved === 'dark' || saved === 'light') {
+          theme = saved;
+        } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          theme = 'dark';
+        }
+      } catch (e) { }
+      document.documentElement.setAttribute('data-theme', theme);
+      document.documentElement.style.colorScheme = theme;
+      var meta = document.getElementById('themeColorMeta');
+      if (meta) meta.setAttribute('content', theme === 'dark' ? '#0f172a' : '#ffffff');
+      if (window.ArduiBlokAndroidUI && typeof window.ArduiBlokAndroidUI.setThemeMode === 'function') {
+        try { window.ArduiBlokAndroidUI.setThemeMode(theme === 'dark'); } catch (e) { }
+      }
+    })();
+  </script>
+  <!-- Warna latar dasar sebelum stylesheet utama selesai diproses. -->
+  <style>
+    html { background-color: #ffffff; }
+    html[data-theme="dark"] { background-color: #0f172a; }
+  </style>
 
   <!-- Favicon & Touch Icon -->
   <link rel="icon" type="image/jpeg" href="logo.jpeg">
@@ -3544,7 +3573,11 @@
       const resizeHandle = document.getElementById('resizeHandle');
       let workspace = null;
       let lastCompiledHex = null;
-      let currentTheme = localStorage.getItem('arduiblok_theme') || 'light';
+      // Samakan dengan tema yang sudah dipasang inline di <head> agar tidak berubah lagi.
+      let storedTheme = localStorage.getItem('arduiblok_theme');
+      let currentTheme = (storedTheme === 'dark' || storedTheme === 'light')
+        ? storedTheme
+        : (document.documentElement.getAttribute('data-theme') || 'light');
       let currentAppMode = localStorage.getItem('arduiblok_app_mode') || 'block'; // 'block' | 'text'
       let codePanelVisible = false;
 
@@ -5453,6 +5486,11 @@
       function applyTheme(theme) {
         currentTheme = theme;
         document.documentElement.setAttribute('data-theme', theme);
+        document.documentElement.style.colorScheme = theme;
+        var themeColorMeta = document.getElementById('themeColorMeta');
+        if (themeColorMeta) {
+          themeColorMeta.setAttribute('content', theme === 'dark' ? '#0f172a' : '#ffffff');
+        }
         localStorage.setItem('arduiblok_theme', theme);
         if (window.ArduiBlokAndroidUI && typeof window.ArduiBlokAndroidUI.setThemeMode === 'function') {
           try { window.ArduiBlokAndroidUI.setThemeMode(theme === 'dark'); } catch (e) { }
