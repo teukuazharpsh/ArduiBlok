@@ -8452,3 +8452,468 @@ body.sim-pseudo-fs-lock {
   }
 }
 
+/* ═══════════════════════════════════════════════════════════════
+   Admin Panel — project table parity + mobile layout
+   ═══════════════════════════════════════════════════════════════ */
+
+/* Tabel program cloud sebelumnya tanpa styling sama sekali. */
+.admin-table-wrapper {
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  overflow: auto;
+  max-height: 380px;
+  background: #141824;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+  margin-top: 10px;
+}
+
+.admin-users-table {
+  width: 100%;
+  min-width: 820px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  text-align: left;
+}
+
+.admin-users-table th {
+  background: #1c2232 !important;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: 13px 16px;
+  font-weight: 700;
+  font-size: 11px;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  white-space: nowrap;
+}
+
+.admin-users-table td {
+  padding: 13px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  color: #f1f5f9;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.admin-users-table tr:last-child td {
+  border-bottom: none;
+}
+
+.admin-users-table tr:hover td {
+  background: rgba(245, 158, 11, 0.04);
+}
+
+/* ── Mobile (≤768px): panel admin jadi satu kolom, tabel berbentuk kartu ── */
+@media (max-width: 768px) {
+  #modalAdminServer.modal-overlay {
+    padding: 6px;
+    padding-top: max(6px, env(safe-area-inset-top, 6px));
+    padding-bottom: max(6px, env(safe-area-inset-bottom, 6px));
+  }
+
+  #modalAdminServer .admin-modal-container,
+  #modalAdminServer .admin-modal-container.is-maximized {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: calc(100vh - 12px) !important;
+    height: calc(100dvh - 12px) !important;
+    max-height: calc(100vh - 12px) !important;
+    max-height: calc(100dvh - 12px) !important;
+    border-radius: 14px;
+  }
+
+  /* Header ringkas: judul boleh menyusut, tombol tetap terlihat. */
+  #modalAdminServer .admin-modal-header {
+    padding: 10px 12px;
+    gap: 8px;
+    align-items: flex-start;
+  }
+
+  #modalAdminServer .modal-title-group {
+    flex: 1 1 auto;
+    min-width: 0;
+    align-items: flex-start;
+  }
+
+  #modalAdminServer .modal-title-group > div:last-child {
+    min-width: 0;
+  }
+
+  #modalAdminServer .admin-header-icon {
+    width: 34px;
+    height: 34px;
+    font-size: 18px;
+    border-radius: 9px;
+    flex: 0 0 auto;
+  }
+
+  #modalAdminServer .admin-title {
+    font-size: 15px;
+    line-height: 1.2;
+  }
+
+  #modalAdminServer .admin-subtitle {
+    font-size: 10.5px;
+    line-height: 1.3;
+    margin-top: 1px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  #modalAdminServer .admin-header-actions {
+    flex: 0 0 auto;
+    gap: 4px;
+  }
+
+  /* Di layar yang sudah hampir penuh, tombol maximize hanya menambah sesak. */
+  #modalAdminServer .admin-maximize-btn {
+    display: none;
+  }
+
+  #modalAdminServer .admin-header-actions .modal-close-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  #modalAdminServer .admin-modal-body {
+    padding: 12px;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #modalAdminServer .admin-alert {
+    padding: 10px 12px;
+    font-size: 12px;
+    margin-bottom: 12px;
+  }
+
+  /* Banner absensi: teks di atas, tombol full-width. */
+  #modalAdminServer .admin-attendance-banner {
+    flex-direction: column;
+    align-items: stretch !important;
+    margin: 10px 0 !important;
+    padding: 10px 12px !important;
+    gap: 8px !important;
+  }
+
+  #modalAdminServer .admin-attendance-banner > div:last-child {
+    width: 100%;
+  }
+
+  #modalAdminServer .admin-attendance-banner .btn {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+
+  /* Judul seksi + pencarian. */
+  #modalAdminServer .admin-section-title {
+    margin-top: 18px !important;
+    margin-bottom: 10px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  #modalAdminServer .admin-section-title h3 {
+    font-size: 12px;
+    letter-spacing: 0.3px;
+  }
+
+  #modalAdminServer .admin-section-tools {
+    width: 100%;
+    margin-left: 0 !important;
+  }
+
+  #modalAdminServer .admin-search-wrapper,
+  #modalAdminServer .admin-search-input,
+  #modalAdminServer .admin-section-tools .admin-search-input {
+    width: 100%;
+  }
+
+  #modalAdminServer .admin-search-input:focus {
+    width: 100%;
+  }
+
+  #modalAdminServer .admin-section-tools .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  /* Statistik: 2 kolom, kartu terakhir melebar. */
+  #modalAdminServer .admin-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  #modalAdminServer .admin-stat-card {
+    padding: 10px 12px;
+    border-radius: 10px;
+  }
+
+  #modalAdminServer .admin-stat-card:hover {
+    transform: none;
+  }
+
+  #modalAdminServer .admin-stat-card:nth-child(5) {
+    grid-column: 1 / -1;
+  }
+
+  #modalAdminServer .admin-stat-label {
+    font-size: 10.5px;
+  }
+
+  #modalAdminServer .admin-stat-value {
+    font-size: 20px;
+    margin: 3px 0 1px;
+  }
+
+  #modalAdminServer .admin-stat-sub {
+    font-size: 10px;
+  }
+
+  /* Kartu alat & updater jadi satu kolom penuh. */
+  #modalAdminServer .admin-tools-grid {
+    grid-template-columns: 1fr !important;
+    gap: 10px;
+  }
+
+  #modalAdminServer .admin-tool-card {
+    padding: 12px;
+    gap: 10px;
+    border-radius: 10px;
+    flex-direction: column;
+  }
+
+  #modalAdminServer .tool-card-icon {
+    font-size: 20px;
+    padding: 7px;
+    border-radius: 8px;
+  }
+
+  #modalAdminServer .tool-card-content h4 {
+    font-size: 13px;
+  }
+
+  #modalAdminServer .tool-card-content p {
+    font-size: 11.5px;
+    margin-bottom: 10px;
+  }
+
+  #modalAdminServer .admin-tool-card .admin-action-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  #modalAdminServer #inputGdriveFolder {
+    min-width: 0 !important;
+    width: 100%;
+  }
+
+  #modalAdminServer .updater-info-grid {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  #modalAdminServer .updater-info-item {
+    min-width: 0 !important;
+    width: 100%;
+  }
+
+  #modalAdminServer .updater-msg-row {
+    flex-wrap: wrap;
+  }
+
+  #modalAdminServer .updater-commit-msg {
+    white-space: normal;
+  }
+
+  #modalAdminServer .updater-actions-bar .admin-action-btn {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+
+  /* Tabel: hilangkan scroll ganda, ubah baris jadi kartu berlabel. */
+  #modalAdminServer .admin-table-container,
+  #modalAdminServer .admin-table-wrapper {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    margin-top: 8px;
+  }
+
+  #modalAdminServer .admin-table,
+  #modalAdminServer .admin-users-table {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    font-size: 12px;
+  }
+
+  #modalAdminServer .admin-table thead,
+  #modalAdminServer .admin-users-table thead {
+    display: none;
+  }
+
+  #modalAdminServer .admin-table tbody,
+  #modalAdminServer .admin-users-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  #modalAdminServer .admin-table tr,
+  #modalAdminServer .admin-users-table tr {
+    display: block;
+    width: 100%;
+    margin: 0 0 8px;
+    padding: 8px 10px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    box-sizing: border-box;
+  }
+
+  #modalAdminServer .admin-table td,
+  #modalAdminServer .admin-users-table td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 4px 0 !important;
+    border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
+    white-space: normal !important;
+    text-align: left !important;
+    box-sizing: border-box;
+  }
+
+  #modalAdminServer .admin-table td:last-child,
+  #modalAdminServer .admin-users-table td:last-child {
+    border-bottom: none;
+    padding-top: 8px !important;
+  }
+
+  #modalAdminServer .admin-table td > span,
+  #modalAdminServer .admin-table td > div,
+  #modalAdminServer .admin-users-table td > span,
+  #modalAdminServer .admin-users-table td > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  /* Sel dengan isi beberapa baris ditampilkan bertumpuk, bukan menyamping. */
+  #modalAdminServer .admin-table td[data-label="Pemilik"],
+  #modalAdminServer .admin-table td[data-label="Mode / Board"],
+  #modalAdminServer .admin-users-table td[data-label="Pemilik"],
+  #modalAdminServer .admin-users-table td[data-label="Mode / Board"] {
+    display: block;
+  }
+
+  #modalAdminServer .admin-table td[data-label="Pemilik"]::before,
+  #modalAdminServer .admin-table td[data-label="Mode / Board"]::before,
+  #modalAdminServer .admin-users-table td[data-label="Pemilik"]::before,
+  #modalAdminServer .admin-users-table td[data-label="Mode / Board"]::before {
+    display: block;
+    margin-bottom: 3px;
+  }
+
+  #modalAdminServer .admin-table td::before,
+  #modalAdminServer .admin-users-table td::before {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #94a3b8;
+  }
+
+  /* Nomor baris tidak perlu di kartu. */
+  #modalAdminServer .admin-table td[data-label="No"],
+  #modalAdminServer .admin-users-table td[data-label="No"] {
+    display: none;
+  }
+
+  #modalAdminServer .admin-table td[colspan],
+  #modalAdminServer .admin-users-table td[colspan] {
+    display: block;
+    text-align: center !important;
+    border-bottom: none;
+  }
+
+  #modalAdminServer .admin-table td[colspan]::before,
+  #modalAdminServer .admin-users-table td[colspan]::before {
+    content: none;
+  }
+
+  #modalAdminServer .admin-table td[data-label="Aksi"],
+  #modalAdminServer .admin-users-table td[data-label="Aksi"] {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  #modalAdminServer .admin-table td[data-label="Aksi"]::before,
+  #modalAdminServer .admin-users-table td[data-label="Aksi"]::before {
+    flex: 1 1 100%;
+  }
+
+  /* Footer menumpuk rapi + aman dari gesture bar. */
+  #modalAdminServer .admin-modal-footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  #modalAdminServer .admin-footer-security {
+    font-size: 10px;
+    text-align: center;
+    line-height: 1.4;
+  }
+
+  #modalAdminServer #btnCancelAdminModal {
+    width: 100%;
+  }
+
+  /* Preview kode jangan mendominasi layar. */
+  #modalAdminServer #adminCodeViewerPre {
+    max-height: 220px !important;
+    font-size: 0.72rem !important;
+  }
+}
+
+@media (max-width: 420px) {
+  #modalAdminServer .admin-modal-header {
+    padding: 8px 10px;
+  }
+
+  #modalAdminServer .admin-header-icon {
+    display: none;
+  }
+
+  #modalAdminServer .admin-title {
+    font-size: 14px;
+  }
+
+  #modalAdminServer .admin-subtitle {
+    -webkit-line-clamp: 1;
+  }
+
+  #modalAdminServer .admin-modal-body {
+    padding: 10px;
+  }
+
+  #modalAdminServer .admin-stat-value {
+    font-size: 18px;
+  }
+}
+

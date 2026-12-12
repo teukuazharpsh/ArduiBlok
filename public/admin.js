@@ -394,13 +394,13 @@
 
       return `
         <tr>
-          <td style="text-align: center; color: #64748b; font-weight: 600;">${i + 1}</td>
-          <td><span style="font-weight: 600; color: #ffffff;">${escapeHtml(u.username || '-')}</span></td>
-          <td><span style="font-family: 'JetBrains Mono', Consolas, monospace; font-size: 12px; color: #93c5fd;">${escapeHtml(u.email || '-')}</span></td>
-          <td style="text-align: center;">${onlineBadge}</td>
-          <td style="text-align: center;">${statusBadge}</td>
-          <td>${lastActiveFormatted}</td>
-          <td style="text-align: center;">${actionBtn}</td>
+          <td data-label="No" style="text-align: center; color: #64748b; font-weight: 600;">${i + 1}</td>
+          <td data-label="Username"><span style="font-weight: 600; color: #ffffff;">${escapeHtml(u.username || '-')}</span></td>
+          <td data-label="Email"><span style="font-family: 'JetBrains Mono', Consolas, monospace; font-size: 12px; color: #93c5fd;">${escapeHtml(u.email || '-')}</span></td>
+          <td data-label="Keaktifan" style="text-align: center;">${onlineBadge}</td>
+          <td data-label="Status OTP" style="text-align: center;">${statusBadge}</td>
+          <td data-label="Aktivitas">${lastActiveFormatted}</td>
+          <td data-label="Aksi" style="text-align: center;">${actionBtn}</td>
         </tr>
       `;
     }).join('');
@@ -982,15 +982,15 @@
       const boardText = (p.board || 'arduino_uno').replace(/_/g, ' ');
       const updatedText = formatRelativeTime(p.updatedAt);
       return `<tr>
-        <td>${idx + 1}</td>
-        <td>
+        <td data-label="No">${idx + 1}</td>
+        <td data-label="Pemilik">
           <div><strong>${escapeHtml(p.ownerUsername)}</strong></div>
           <div style="font-size:0.74rem;opacity:0.75;">${escapeHtml(p.ownerEmail)}</div>
         </td>
-        <td><strong>${escapeHtml(p.name)}</strong></td>
-        <td><span style="font-size:0.78rem;">${modeText}</span><br><span style="font-size:0.72rem;opacity:0.75;">${escapeHtml(boardText)}</span></td>
-        <td style="font-size:0.78rem;">${escapeHtml(updatedText)}</td>
-        <td style="text-align:center;">
+        <td data-label="Program"><strong>${escapeHtml(p.name)}</strong></td>
+        <td data-label="Mode / Board"><span style="font-size:0.78rem;">${modeText}</span><br><span style="font-size:0.72rem;opacity:0.75;">${escapeHtml(boardText)}</span></td>
+        <td data-label="Diperbarui" style="font-size:0.78rem;">${escapeHtml(updatedText)}</td>
+        <td data-label="Aksi" style="text-align:center;">
           <div style="display:inline-flex;gap:4px;flex-wrap:wrap;justify-content:center;">
             <button type="button" class="btn btn-secondary btn-sm btn-admin-proj-view" data-id="${escapeHtml(p.id)}" title="Baca kode program">👁️ Baca</button>
             <button type="button" class="btn btn-secondary btn-sm btn-admin-proj-copy" data-id="${escapeHtml(p.id)}" title="Salin kode C++">📋 Salin</button>
