@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "268224723515",
+    "project_id": "arduiblok-4a634",
+    "storage_bucket": "arduiblok-4a634.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:268224723515:android:8f00330e16117ad770ba1e",
+        "android_client_info": {
+          "package_name": "com.arduiblok.nesklar"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyANY9RmvVJxuIXnPN_6KXbm2QtrKvutiH0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

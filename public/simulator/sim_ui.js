@@ -648,6 +648,39 @@
     }
   }
 
+  // ── Status tombol "🎯 Ikuti Robot" (mode normal & HUD Fullscreen) ─────────
+  // Catatan: kedua tombol (#btnSimFollowRobot dan #btnSimFsFollow) memakai satu
+  // sumber kebenaran, yaitu variabel followRobotMode, supaya tidak pernah
+  // desinkron saat masuk/keluar mode Fullscreen.
+  function isSimFullscreenActive() {
+    if (typeof document === 'undefined') return false;
+    var wrap = document.getElementById('simCanvasWrap');
+    if (!wrap) return false;
+    var fsEl = document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
+    return fsEl === wrap;
+  }
+
+  function updateFollowButtons() {
+    var titleActive = '🎯 Ikuti Robot AKTIF — kamera mengunci posisi robot. Klik untuk melepas.';
+    var titleIdle = 'Kamera mengikuti posisi robot secara real-time (mode Jog / Follow)';
+
+    var b1 = document.getElementById('btnSimFollowRobot');
+    if (b1) {
+      b1.classList.toggle('active', followRobotMode);
+      b1.setAttribute('aria-pressed', followRobotMode ? 'true' : 'false');
+      b1.title = followRobotMode ? titleActive : titleIdle;
+    }
+
+    var b2 = document.getElementById('btnSimFsFollow');
+    if (b2) {
+      b2.classList.toggle('active', followRobotMode);
+      b2.setAttribute('aria-pressed', followRobotMode ? 'true' : 'false');
+      b2.title = followRobotMode ? titleActive : titleIdle;
+    }
+
+    return followRobotMode;
+  }
+
   function renderCanvasFrame() {
     if (!isSimModalOpen) return;
     renderRafId = requestAnimationFrame(renderCanvasFrame);
@@ -659,7 +692,10 @@
     if (!parent) return;
 
     var targetW, targetH, vw, vh;
-    var isFs = (typeof document !== 'undefined' && document.fullscreenElement === parent);
+    var fsElNow = (typeof document !== 'undefined')
+      ? (document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null)
+      : null;
+    var isFs = (fsElNow === parent);
     if (followRobotMode || canvasZoom <= 1.0 || isFs) {
       if (parent.style.overflow !== 'hidden') parent.style.overflow = 'hidden';
       vw = Math.max(100, Math.floor(parent.clientWidth));
@@ -1099,6 +1135,8 @@
     var modal = document.getElementById('simulatorModal');
     if (modal) modal.classList.remove('hidden');
     isSimModalOpen = true;
+    // Pastikan status 🎯 Ikuti Robot (normal + HUD Fullscreen) selalu sinkron saat modal dibuka
+    updateFollowButtons();
     updateControlButtons(simEngine ? simEngine.getStats() : null);
     updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0, speedFactor: 1, actualSpeedFactor: 0 });
     renderCanvasFrame();
@@ -2022,23 +2060,25 @@
     if (btnZoomIn) btnZoomIn.addEventListener('click', function() { setCanvasZoom(canvasZoom + 0.25); });
     if (btnZoomOut) btnZoomOut.addEventListener('click', function() { setCanvasZoom(canvasZoom - 0.25); });
     if (btnZoomFit) btnZoomFit.addEventListener('click', function() {
-      followRobotMode = false;
-      updateFollowButtons();
+      toggleFollowRobot(false);
       setCanvasZoom(1.0);
     });
 
-    function updateFollowButtons() {
-      var b1 = document.getElementById('btnSimFollowRobot');
-      var b2 = document.getElementById('btnSimFsFollow');
-      if (b1) b1.classList.toggle('active', followRobotMode);
-      if (b2) b2.classList.toggle('active', followRobotMode);
-    }
-    function toggleFollowRobot() {
-      followRobotMode = !followRobotMode;
+    function toggleFollowRobot(forceState) {
+      var next = (typeof forceState === 'boolean') ? forceState : !followRobotMode;
+      if (next === followRobotMode) {
+        // Sudah sesuai target: cukup sinkronkan tampilan tombol (anti-desync)
+        updateFollowButtons();
+        return followRobotMode;
+      }
+      followRobotMode = next;
       if (followRobotMode && canvasZoom <= 1.25) {
         setCanvasZoom(2.5);
       }
+      // Paksa frame berikutnya menghitung ulang skala & titik pusat kamera
+      lastFitBox = null;
       updateFollowButtons();
+      return followRobotMode;
     }
 
     var btnFollow = document.getElementById('btnSimFollowRobot');
@@ -2116,15 +2156,43 @@
     function setFsLayoutActive(enabled) {
       fsLayoutActive = Boolean(enabled);
       if (fsLayoutActive && followRobotMode) {
-        followRobotMode = false;
-        updateFollowButtons();
+        // Mode Tata Letak butuh tampilan penuh track (tidak mengikuti robot)
+        toggleFollowRobot(false);
         setCanvasZoom(1.0);
       }
       if (fsLayoutBarEl) fsLayoutBarEl.classList.toggle('hidden', !fsLayoutActive);
       if (btnFsToggleLayout) btnFsToggleLayout.classList.toggle('active', fsLayoutActive);
-      if (btnFsLayout) btnFsLayout.classList.toggle('active', fsLayoutActive && document.fullscreenElement === canvasWrapEl);
+      if (btnFsLayout) btnFsLayout.classList.toggle('active', fsLayoutActive && isSimFullscreenActive());
       var btnFsFollowEl = document.getElementById('btnSimFsFollow');
       if (btnFsFollowEl) btnFsFollowEl.classList.toggle('hidden', fsLayoutActive);
+      // Selalu sinkronkan status tombol Follow (normal + HUD) setelah layout berubah
+      updateFollowButtons();
+    }
+
+    // Satu titik sinkronisasi untuk seluruh elemen HUD Fullscreen.
+    // Dipanggil saat masuk/keluar fullscreen, setelah requestFullscreen() resolve,
+    // dan saat modal simulator dibuka.
+    function syncFullscreenHud() {
+      var isFsNow = isSimFullscreenActive();
+
+      if (fsHudEl) fsHudEl.classList.toggle('hidden', !isFsNow);
+      if (btnFullscreen) btnFullscreen.classList.toggle('active', isFsNow && !fsLayoutActive);
+      if (btnFsLayout) btnFsLayout.classList.toggle('active', isFsNow && fsLayoutActive);
+
+      var btnFsFollowEl = document.getElementById('btnSimFsFollow');
+      if (btnFsFollowEl) btnFsFollowEl.classList.toggle('hidden', Boolean(fsLayoutActive));
+
+      // Status 🎯 Ikuti Robot dipertahankan lintas mode dan langsung dipantulkan ke HUD
+      updateFollowButtons();
+
+      // Mode Follow selalu tampil zoom-in (sama seperti saat tombol di-toggle manual),
+      // sehingga saat masuk Fullscreen kamera benar-benar mengunci robot di tengah layar.
+      if (isFsNow && followRobotMode && canvasZoom <= 1.25) {
+        setCanvasZoom(2.5);
+      }
+
+      // Paksa render berikutnya menghitung ulang skala/offset untuk ukuran layar baru
+      lastFitBox = null;
     }
 
     if (btnFollow) btnFollow.addEventListener('click', toggleFollowRobot);
@@ -2134,10 +2202,27 @@
         if (placementMode !== 'calibrate_a' && placementMode !== 'calibrate_b') {
           setPlacementMode('start');
         }
-        if (!document.fullscreenElement) {
-          canvasWrapEl.requestFullscreen && canvasWrapEl.requestFullscreen();
+        // followRobotMode TIDAK di-reset: status Follow dipertahankan saat masuk/keluar Fullscreen
+        updateFollowButtons();
+        if (!isSimFullscreenActive()) {
+          if (canvasWrapEl.requestFullscreen) {
+            var reqPromise = canvasWrapEl.requestFullscreen();
+            if (reqPromise && typeof reqPromise.then === 'function') {
+              reqPromise.then(syncFullscreenHud).catch(function() { syncFullscreenHud(); });
+            } else {
+              syncFullscreenHud();
+            }
+          }
         } else {
-          document.exitFullscreen && document.exitFullscreen();
+          var exitPromise = (document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen);
+          if (exitPromise) {
+            var exitRes = exitPromise.call(document);
+            if (exitRes && typeof exitRes.then === 'function') {
+              exitRes.then(syncFullscreenHud).catch(function() { syncFullscreenHud(); });
+            } else {
+              syncFullscreenHud();
+            }
+          }
         }
       });
     }
@@ -2145,8 +2230,17 @@
       btnFsLayout.addEventListener('click', function() {
         if (simEngine && simEngine.running) simEngine.pause();
         setFsLayoutActive(true);
-        if (!document.fullscreenElement) {
-          canvasWrapEl.requestFullscreen && canvasWrapEl.requestFullscreen();
+        if (!isSimFullscreenActive()) {
+          if (canvasWrapEl.requestFullscreen) {
+            var layoutFsPromise = canvasWrapEl.requestFullscreen();
+            if (layoutFsPromise && typeof layoutFsPromise.then === 'function') {
+              layoutFsPromise.then(syncFullscreenHud).catch(function() { syncFullscreenHud(); });
+            } else {
+              syncFullscreenHud();
+            }
+          }
+        } else {
+          syncFullscreenHud();
         }
       });
     }
@@ -2165,17 +2259,21 @@
     }
 
     document.addEventListener('fullscreenchange', function() {
-      var isFsNow = (document.fullscreenElement === canvasWrapEl);
-      if (fsHudEl) fsHudEl.classList.toggle('hidden', !isFsNow);
+      var isFsNow = isSimFullscreenActive();
+
+      // Tutup panel serial floating bila keluar dari fullscreen
       var fsSerialPanelEl = document.getElementById('simFsSerialPanel');
       var btnFsSerialEl = document.getElementById('btnSimFsSerial');
       if (!isFsNow && fsSerialPanelEl) {
         fsSerialPanelEl.classList.add('hidden');
         if (btnFsSerialEl) btnFsSerialEl.classList.remove('active');
       }
-      if (btnFullscreen) btnFullscreen.classList.toggle('active', isFsNow && !fsLayoutActive);
-      if (btnFsLayout) btnFsLayout.classList.toggle('active', isFsNow && fsLayoutActive);
-      lastFitBox = null;
+
+      // Sinkronkan HUD + tombol 🎯 Ikuti Robot (normal & fullscreen) sekaligus.
+      // followRobotMode tetap dipertahankan sehingga #btnSimFsFollow langsung
+      // tampil .active ketika masuk fullscreen, dan #btnSimFollowRobot aktif lagi
+      // ketika kembali ke tampilan normal.
+      syncFullscreenHud();
     });
 
     // Floating Serial Monitor Simulasi di Fullscreen
@@ -2300,11 +2398,26 @@
     if (btnFsRun) btnFsRun.addEventListener('click', function() { if (simEngine && simEngine.lastFlashBytes) simEngine.start(); else compileAndLoad(true); });
     if (btnFsPause) btnFsPause.addEventListener('click', function() { if (simEngine) simEngine.pause(); });
     if (btnFsReset) btnFsReset.addEventListener('click', function() { if (simEngine) { simEngine.reset(); resetSimulationWorld(); updateTelemetryUI(simEngine.getStats()); } });
-    if (btnFsFollow) btnFsFollow.addEventListener('click', toggleFollowRobot);
+    if (btnFsFollow) {
+      btnFsFollow.addEventListener('click', function(ev) {
+        if (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+        toggleFollowRobot();
+        // Kamera di dalam #simCanvasWrap wajib langsung mengunci robot pada frame berikutnya
+        lastFitBox = null;
+        updateFollowButtons();
+      });
+    }
     if (btnFsZoomIn) btnFsZoomIn.addEventListener('click', function() { setCanvasZoom(canvasZoom + 0.25); });
     if (btnFsZoomOut) btnFsZoomOut.addEventListener('click', function() { setCanvasZoom(canvasZoom - 0.25); });
-    if (btnFsZoomFit) btnFsZoomFit.addEventListener('click', function() { followRobotMode = false; updateFollowButtons(); setCanvasZoom(1.0); });
-    if (btnFsExit) btnFsExit.addEventListener('click', function() { if (document.fullscreenElement) document.exitFullscreen(); });
+    if (btnFsZoomFit) btnFsZoomFit.addEventListener('click', function() { toggleFollowRobot(false); setCanvasZoom(1.0); });
+    if (btnFsExit) btnFsExit.addEventListener('click', function() {
+      if (document.exitFullscreen) document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      else if (document.msExitFullscreen) document.msExitFullscreen();
+    });
 
     if (liveBroadcastChannel) {
       liveBroadcastChannel.onmessage = function(ev) {

@@ -18,5 +18,6 @@ android-app/local.properties
 android-app/*.iml
 android-app/.idea/
 
-
+.kilo
 .roo/skills/fullstackdevclaude/SKILL.md
+android-app/app/arduiblok-4a634-firebase-adminsdk-fbsvc-98949d152f.json

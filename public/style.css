@@ -7649,6 +7649,34 @@ body.android-app #btnSimPopout {
   display: none;
 }
 
+/* ── Status AKTIF tombol di HUD Fullscreen Simulator ──────────────────────
+   Sebelumnya hanya .sim-marker-btn.active yang punya tampilan aktif, sehingga
+   tombol HUD seperti #btnSimFsFollow (🎯 Ikuti Robot) tidak pernah terlihat
+   aktif walau class .active sudah dipasang oleh JS. Aturan berikut memberi
+   indikator aksen teal yang konsisten untuk seluruh tombol HUD. */
+.sim-fs-hud .btn.active,
+.sim-fs-hud .btn.btn-secondary.active,
+.sim-fs-hud #btnSimFsFollow.active {
+  background: var(--accent-primary);
+  color: #ffffff;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px rgba(0, 151, 157, 0.28), 0 0 10px rgba(0, 151, 157, 0.35);
+}
+
+.sim-fs-hud .btn.active:hover,
+.sim-fs-hud .btn.btn-secondary.active:hover,
+.sim-fs-hud #btnSimFsFollow.active:hover {
+  background: var(--accent-primary);
+  color: #ffffff;
+  border-color: var(--accent-primary);
+  filter: brightness(1.08);
+}
+
+.sim-fs-hud #btnSimFsFollow.active,
+.sim-fs-hud #btnSimFsFollow[aria-pressed="true"] {
+  font-weight: 600;
+}
+
 .sim-fs-time {
   font-family: 'JetBrains Mono', monospace;
   font-size: 0.78rem;
