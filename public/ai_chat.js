@@ -427,13 +427,6 @@
     setSendState();
   }
 
-  function updateModelBadge(model) {
-    if (!els.modelBadge) return;
-    var name = model ? String(model) : 'AI';
-    els.modelBadge.textContent = name;
-    els.modelBadge.title = model ? 'Model: ' + name : 'Model AI';
-  }
-
   function ensureStatus() {
     if (state.statusChecked) return;
     var token = getToken();
@@ -467,7 +460,6 @@
         if (data.limits.contextMessages) limits.contextMessages = data.limits.contextMessages;
         if (data.limits.pageSize) limits.pageSize = data.limits.pageSize;
       }
-      updateModelBadge(data.model);
       if (!state.enabled) {
         setInputEnabled(false);
         showSystem('Asisten AI belum diaktifkan oleh admin.');
@@ -479,7 +471,6 @@
       }
     }).catch(function () {
       state.statusChecked = false;
-      updateModelBadge(null);
       showSystem('Koneksi ke server gagal. Coba lagi.');
     });
   }
@@ -851,7 +842,6 @@
     els.bubbleDot = document.getElementById('aiChatBubbleDot');
     els.panel = document.getElementById('aiChatPanel');
     els.title = document.getElementById('aiChatTitle');
-    els.modelBadge = document.getElementById('aiChatModelBadge');
     els.newBtn = document.getElementById('btnAiChatNew');
     els.historyBtn = document.getElementById('btnAiChatHistory');
     els.closeBtn = document.getElementById('btnAiChatClose');
@@ -913,7 +903,6 @@
     setupViewport();
     updateAuthVisibility();
     updateSuppression();
-    updateModelBadge(null);
     showWelcome();
   }
 
