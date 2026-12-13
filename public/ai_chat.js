@@ -26,7 +26,8 @@
     typingEl: null,
     rafId: null,
     suppressTimer: null,
-    anchorRaf: null
+    anchorRaf: null,
+    includeEditorCode: false
   };
 
   var limits = { maxChars: 4000, contextMessages: 10, pageSize: 50 };
@@ -343,6 +344,78 @@
     return buffer;
   }
 
+  var CONTEXT_LIMITS = { code: 20000, compileOutput: 4000 };
+  var TRUNCATED_MARKER = '... (dipotong)';
+
+  function truncateContext(value, max) {
+    var text = String(value == null ? '' : value);
+    if (text.length <= max) return text;
+    return text.slice(0, max - TRUNCATED_MARKER.length) + TRUNCATED_MARKER;
+  }
+
+  function collectEditorContext() {
+    var mode = document.body && document.body.classList.contains('mode-text') ? 'text' : 'block';
+    var code = '';
+    try {
+      if (mode === 'text') {
+        if (window.ArduiBlokEditor && typeof window.ArduiBlokEditor.getValue === 'function') {
+          code = window.ArduiBlokEditor.getValue() || '';
+        }
+      } else if (typeof arduinoGenerator !== 'undefined' && window.workspace) {
+        code = arduinoGenerator.workspaceToCode(window.workspace) || '';
+      }
+    } catch (e) {
+      code = '';
+    }
+    code = String(code).trim();
+    if (!code) return null;
+
+    var boardConfig = window.currentBoardConfig || null;
+    var board = boardConfig ? String(boardConfig.displayName || boardConfig.shortLabel || '') : '';
+    var fqbn = boardConfig ? String(boardConfig.fqbn || '') : '';
+
+    var compileOutput = '';
+    try {
+      var outputEl = document.getElementById('outputContent');
+      var rawOutput = outputEl ? String(outputEl.innerText || outputEl.textContent || '').trim() : '';
+      if (rawOutput && rawOutput.indexOf('Klik tombol "Compile"') !== 0) {
+        compileOutput = rawOutput;
+      }
+    } catch (e) {
+      compileOutput = '';
+    }
+
+    return {
+      code: truncateContext(code, CONTEXT_LIMITS.code),
+      board: board,
+      fqbn: fqbn,
+      mode: mode,
+      compileOutput: truncateContext(compileOutput, CONTEXT_LIMITS.compileOutput)
+    };
+  }
+
+  function updateAttachButton() {
+    var active = !!state.includeEditorCode;
+    if (els.attachCodeBtn) {
+      els.attachCodeBtn.classList.toggle('is-active', active);
+      els.attachCodeBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    if (els.attachLabel) {
+      els.attachLabel.textContent = active ? 'Kode editor disertakan' : 'Sertakan kode editor';
+    }
+    if (els.attachHint) els.attachHint.hidden = !active;
+  }
+
+  function appendAttachedNote(userNode) {
+    if (!userNode) return;
+    var body = userNode.querySelector('.ai-chat-msg-body');
+    if (!body) return;
+    var note = document.createElement('span');
+    note.className = 'ai-chat-attached-note';
+    note.textContent = '📎 kode editor disertakan';
+    body.appendChild(note);
+  }
+
   function sendMessage() {
     if (!els.input || state.streaming || !state.inputEnabled) return;
     var text = els.input.value.trim();
@@ -351,7 +424,15 @@
       showError('Pesan terlalu panjang (maksimal ' + limits.maxChars + ' karakter).');
       return;
     }
-    appendMessageSmart('user', text);
+    var context = null;
+    if (state.includeEditorCode) {
+      context = collectEditorContext();
+      if (!context) {
+        showSystem('Editor masih kosong. Tulis atau buka program terlebih dahulu.');
+      }
+    }
+    var userNode = appendMessageSmart('user', text);
+    if (context) appendAttachedNote(userNode);
     state.loadedCount += 1;
     els.input.value = '';
     autoGrow();
@@ -368,6 +449,7 @@
     if (token) headers.Authorization = 'Bearer ' + token;
     var body = { message: text };
     if (state.sessionId) body.sessionId = state.sessionId;
+    if (context) body.context = context;
 
     fetch('/api/ai/chat', {
       method: 'POST',
@@ -757,6 +839,8 @@
   function newConversation() {
     abortStream();
     state.sessionId = null;
+    state.includeEditorCode = false;
+    updateAttachButton();
     resetPagination();
     setHistoryOpen(false);
     showWelcome();
@@ -962,6 +1046,9 @@
     els.input = document.getElementById('aiChatInput');
     els.sendBtn = document.getElementById('aiChatSendBtn');
     els.hint = document.getElementById('aiChatHint');
+    els.attachCodeBtn = document.getElementById('btnAiChatAttachCode');
+    els.attachLabel = document.getElementById('aiChatAttachLabel');
+    els.attachHint = document.getElementById('aiChatAttachHint');
     els.backdrop = document.getElementById('aiChatBackdrop');
   }
 
@@ -982,6 +1069,16 @@
       setHistoryOpen(false);
     });
     if (els.deleteAllBtn) els.deleteAllBtn.addEventListener('click', deleteAllHistory);
+    if (els.attachCodeBtn) els.attachCodeBtn.addEventListener('click', function () {
+      if (!state.includeEditorCode && !collectEditorContext()) {
+        state.includeEditorCode = false;
+        updateAttachButton();
+        showSystem('Editor masih kosong. Tulis atau buka program terlebih dahulu.');
+        return;
+      }
+      state.includeEditorCode = !state.includeEditorCode;
+      updateAttachButton();
+    });
     if (els.form) els.form.addEventListener('submit', function (event) {
       event.preventDefault();
       sendMessage();
@@ -1007,6 +1104,7 @@
     if (!els.bubble || !els.panel || !els.messages) return;
     state.initialised = true;
     bindEvents();
+    updateAttachButton();
     setupObserver();
     setupViewport();
     syncChatAnchor();

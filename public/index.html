@@ -58,7 +58,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/ext-language_tools.min.js"></script>
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="style.css?v=7.8">
+  <link rel="stylesheet" href="style.css?v=7.9">
 </head>
 
 <body>
@@ -2664,6 +2664,13 @@
     <div class="ai-chat-messages" id="aiChatMessages" role="log" aria-live="polite" aria-relevant="additions text"></div>
 
     <form class="ai-chat-footer" id="aiChatForm">
+      <div class="ai-chat-context-bar">
+        <button type="button" class="ai-chat-context-btn" id="btnAiChatAttachCode" aria-pressed="false" title="Sertakan kode editor, board, dan output kompilasi terakhir ke pesan berikutnya">
+          <span class="ai-chat-context-icon">📎</span>
+          <span id="aiChatAttachLabel">Sertakan kode editor</span>
+        </button>
+        <span class="ai-chat-context-hint" id="aiChatAttachHint" hidden>Kode tidak disimpan di riwayat</span>
+      </div>
       <div class="ai-chat-input-row">
         <textarea id="aiChatInput" rows="1" maxlength="4000" placeholder="Tanya apa saja tentang Arduino..." aria-label="Pesan untuk asisten AI"></textarea>
         <button type="submit" id="aiChatSendBtn" aria-label="Kirim" title="Kirim">➤</button>
@@ -2944,7 +2951,7 @@
   </div>
 
   <script src="admin.js?v=1.8"></script>
-  <script src="ai_chat.js?v=1.4"></script>
+  <script src="ai_chat.js?v=1.5"></script>
   <script src="ai_guide.js?v=1.1"></script>
   <script src="attendance.js?v=1.0"></script>
   <script src="tour.js?v=1.0"></script>
