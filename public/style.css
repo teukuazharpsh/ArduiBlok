@@ -8344,6 +8344,9 @@ body.sim-pseudo-fs-lock {
     transform: translateY(0);
     visibility: visible;
     pointer-events: auto;
+    /* Siapkan layer compositor agar slide-down saat ditutup mulus. */
+    will-change: transform;
+    backface-visibility: hidden;
   }
 
   .sim-sheet-backdrop {
@@ -8920,6 +8923,24 @@ body.sim-pseudo-fs-lock {
 /* ── Panel Manager: elemen yang sedang dianimasikan tutup tidak menerima input ── */
 .pm-closing {
   pointer-events: none !important;
+  box-shadow: none !important;
+}
+
+/* Permukaan yang dianimasikan dipromosikan ke layer compositor sendiri.
+   Efek berat (shadow, blur) dimatikan selama animasi agar Android WebView
+   tidak memaksa repaint besar setiap frame. */
+.pm-animating-surface {
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.pm-animating .modal-overlay,
+html.pm-animating .sim-sheet-backdrop {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -8945,6 +8966,13 @@ body.sim-pseudo-fs-lock {
     overflow: hidden;
     border-radius: 14px;
     box-sizing: border-box;
+  }
+
+  /* Siapkan layer compositor sejak drawer dibuka supaya animasi tutup
+     tidak perlu membuat layer besar di tengah jalan (menyebabkan jeda). */
+  #simCfgPanel.sim-cfg-col.sim-cfg-open {
+    will-change: transform, opacity;
+    backface-visibility: hidden;
   }
 
   #simCfgPanel .sim-cfg-drawer-header {

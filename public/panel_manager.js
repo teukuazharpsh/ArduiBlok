@@ -26,9 +26,11 @@
   var historyOk = true;
   var suppressUntil = 0;
   var reduceMotion = false;
+  var mobileMq = null;
 
   try {
     reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    mobileMq = window.matchMedia ? window.matchMedia('(max-width: 1024px)') : null;
   } catch (e) { }
 
   function byId(id) {
@@ -36,11 +38,7 @@
   }
 
   function isMobileViewport() {
-    try {
-      return !window.matchMedia || window.matchMedia('(max-width: 1024px)').matches;
-    } catch (e) {
-      return true;
-    }
+    return !mobileMq || mobileMq.matches;
   }
 
   function simulatorVisible() {
@@ -80,6 +78,36 @@
   function alertVisible() {
     var alertEl = byId('arduiblokAlertModal');
     return !!(alertEl && !alertEl.classList.contains('hidden'));
+  }
+
+  // ── Pemberitahuan animasi (dipakai simulator untuk menghentikan render) ──
+
+  var animDepth = 0;
+  var pendingPops = 0;
+
+  function notifyAnim(active) {
+    if (active) {
+      animDepth++;
+    } else if (animDepth > 0) {
+      animDepth--;
+    }
+
+    var root = document.documentElement;
+    if (root) {
+      if (animDepth > 0) root.classList.add('pm-animating');
+      else root.classList.remove('pm-animating');
+    }
+
+    try {
+      var evt;
+      if (typeof window.CustomEvent === 'function') {
+        evt = new window.CustomEvent('arduiblok:panel-animating', { detail: { active: !!active } });
+      } else {
+        evt = document.createEvent('CustomEvent');
+        evt.initCustomEvent('arduiblok:panel-animating', false, false, { active: !!active });
+      }
+      window.dispatchEvent(evt);
+    } catch (e) { }
   }
 
   // ── Registrasi & pemantauan panel ────────────────────────────────────────
@@ -137,6 +165,17 @@
     try {
       window.history.go(-Math.min(count, 20));
     } catch (e) { }
+  }
+
+  function queuePendingPop(count) {
+    if (count > 0) pendingPops += count;
+  }
+
+  function flushPendingPop() {
+    if (pendingPops <= 0) return;
+    var count = pendingPops;
+    pendingPops = 0;
+    popHistory(count);
   }
 
   function reconcile() {
@@ -234,14 +273,80 @@
         var sy = Math.max(0.04, Math.min(1, target.height / first.height));
         var dx = (target.left + target.width / 2) - (first.left + first.width / 2);
         var dy = (target.top + target.height / 2) - (first.top + first.height / 2);
-        transform = 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')';
+        transform = 'translate3d(' + dx + 'px,' + dy + 'px,0) scale(' + sx + ',' + sy + ')';
       } else {
-        transform = 'scale(0.06)';
+        transform = 'scale3d(0.06,0.06,1)';
       }
     } else {
-      transform = 'scale(0.94)';
+      transform = 'scale3d(0.94,0.94,1)';
     }
 
+    var duration = 220;
+    var easing = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+    var marked = false;
+    function markClosing() {
+      if (marked) return;
+      marked = true;
+      entry.el.classList.add('pm-closing');
+      if (entry.el !== surface) entry.el.classList.add('pm-closing');
+      surface.classList.add('pm-animating-surface');
+      notifyAnim(true);
+    }
+
+    function clearClosing() {
+      entry.el.classList.remove('pm-closing');
+      if (entry.el !== surface) entry.el.classList.remove('pm-closing');
+      surface.classList.remove('pm-animating-surface');
+      notifyAnim(false);
+    }
+
+    // Siapkan layer compositor & matikan efek berat SEBELUM animasi dibuat.
+    // Chromium memilih jalur compositor saat animasi dimulai; jika blur/shadow
+    // masih aktif pada saat itu, animasi bisa jatuh ke main thread (tersendat).
+    markClosing();
+
+    // Jalur utama: Web Animations API. Transform + opacity dianimasikan di
+    // compositor, tanpa memicu layout/paint di main thread setiap frame.
+    if (typeof surface.animate === 'function') {
+      var anim = null;
+      try {
+        anim = surface.animate(
+          [
+            { transform: 'translate3d(0,0,0) scale(1)', opacity: 1 },
+            { transform: transform, opacity: 0 }
+          ],
+          { duration: duration, easing: easing, fill: 'forwards' }
+        );
+      } catch (e) {
+        anim = null;
+      }
+
+      if (anim) {
+        var animDone = false;
+        var finish = function () {
+          if (animDone) return;
+          animDone = true;
+          try {
+            anim.onfinish = null;
+            anim.oncancel = null;
+            anim.cancel();
+          } catch (e) { }
+          try {
+            done();
+          } finally {
+            clearClosing();
+          }
+        };
+        anim.onfinish = finish;
+        anim.oncancel = finish;
+        // Jaring pengaman bila event animasi tidak pernah datang.
+        window.setTimeout(finish, duration + 150);
+        return;
+      }
+    }
+
+    // Fallback: transisi CSS (browser lama tanpa WAAPI).
     var prev = {
       transition: surface.style.transition,
       transform: surface.style.transform,
@@ -254,33 +359,37 @@
     function restore() {
       if (finished) return;
       finished = true;
-      surface.classList.remove('pm-closing');
-      if (entry.el !== surface) entry.el.classList.remove('pm-closing');
       surface.style.transition = prev.transition;
       surface.style.transform = prev.transform;
       surface.style.transformOrigin = prev.transformOrigin;
       surface.style.opacity = prev.opacity;
       surface.style.willChange = prev.willChange;
-      done();
+      try {
+        done();
+      } finally {
+        clearClosing();
+      }
     }
 
-    surface.classList.add('pm-closing');
-    if (entry.el !== surface) entry.el.classList.add('pm-closing');
-    surface.style.transformOrigin = 'center center';
-    surface.style.willChange = 'transform, opacity';
-    surface.style.transition = 'transform 260ms cubic-bezier(0.32, 0, 0.67, 0), opacity 220ms ease';
-    void surface.offsetWidth;
-    surface.style.transform = transform;
-    surface.style.opacity = '0';
+    window.setTimeout(restore, duration + 150);
 
-    surface.addEventListener('transitionend', function onEnd(ev) {
-      if (ev.target !== surface) return;
-      if (ev.propertyName && ev.propertyName !== 'transform') return;
-      surface.removeEventListener('transitionend', onEnd);
+    try {
+      surface.style.transformOrigin = 'center center';
+      surface.style.willChange = 'transform, opacity';
+      surface.style.transition = 'transform ' + duration + 'ms ' + easing + ', opacity ' + duration + 'ms ease';
+      void surface.offsetWidth;
+      surface.style.transform = transform;
+      surface.style.opacity = '0';
+
+      surface.addEventListener('transitionend', function onEnd(ev) {
+        if (ev.target !== surface) return;
+        if (ev.propertyName && ev.propertyName !== 'transform') return;
+        surface.removeEventListener('transitionend', onEnd);
+        restore();
+      });
+    } catch (e) {
       restore();
-    });
-
-    window.setTimeout(restore, 380);
+    }
   }
 
   // ── Eksekusi tutup ───────────────────────────────────────────────────────
@@ -313,18 +422,38 @@
     }
   }
 
-  function closeEntry(entry) {
+  function closeEntry(entry, afterClose) {
     if (closing[entry.id]) return;
     closing[entry.id] = true;
 
     function finish() {
       delete closing[entry.id];
       focusTrigger(entry);
+      if (typeof afterClose === 'function') {
+        try { afterClose(); } catch (e) { }
+      }
     }
 
-    if (entry.kind === 'sheet' || reduceMotion) {
+    if (reduceMotion) {
       runClose(entry);
       finish();
+      return;
+    }
+
+    if (entry.kind === 'sheet') {
+      // Bottom sheet memakai transisi CSS sendiri (slide down). Hentikan
+      // render loop simulator selama transisi agar tidak berebut frame.
+      notifyAnim(true);
+      entry.el.classList.add('pm-closing');
+      runClose(entry);
+      window.setTimeout(function () {
+        entry.el.classList.remove('pm-closing');
+        try {
+          finish();
+        } finally {
+          notifyAnim(false);
+        }
+      }, 240);
       return;
     }
 
@@ -363,12 +492,18 @@
 
     var entry = registry[id];
     if (!entry) return false;
+    // Panel ini sudah dalam proses ditutup; jangan antre pop history kedua.
+    if (closing[id]) return false;
 
+    var owedPops = 0;
     if (!opts.fromPop && wasInStack && window.history && window.history.state && window.history.state.pm) {
-      popHistory(1 + stalePops);
+      owedPops = 1 + stalePops;
+      queuePendingPop(owedPops);
     }
 
-    closeEntry(entry);
+    // Animasi dimulai lebih dulu; history baru diselaraskan setelah panel
+    // benar-benar tertutup agar traversal history tidak memotong animasi.
+    closeEntry(entry, owedPops > 0 ? flushPendingPop : null);
     return true;
   }
 
@@ -411,6 +546,13 @@
   window.addEventListener('popstate', function () {
     if (Date.now() < suppressUntil) {
       suppressUntil = 0;
+      return;
+    }
+
+    // Panel sedang dianimasikan tutup: Back ini mengonsumsi entri history
+    // milik panel tersebut. Jangan ikut menutup panel di bawahnya.
+    if (pendingPops > 0) {
+      pendingPops--;
       return;
     }
 

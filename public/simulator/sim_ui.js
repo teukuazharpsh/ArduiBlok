@@ -213,6 +213,12 @@
   var MAX_TRAIL_POINTS = 1500;
   var isSimModalOpen = false;
   var renderRafId = null;
+  var panelAnimSuspend = false;
+  var panelAnimDepth = 0;
+  var mobileViewportMq = null;
+  try {
+    mobileViewportMq = window.matchMedia ? window.matchMedia('(max-width: 1024px)') : null;
+  } catch (e) { }
   var lastUiUpdateMs = 0;
   var lastRenderTransform = { scale: 1, offsetX: 0, offsetY: 0 };
   var isDraggingRobot = false;
@@ -721,8 +727,53 @@
     return followRobotMode;
   }
 
+  function isCfgDrawerCovering() {
+    if (!mobileViewportMq || !mobileViewportMq.matches) return false;
+    var cfgEl = document.getElementById('simCfgPanel');
+    return !!(cfgEl &&
+      cfgEl.classList.contains('sim-cfg-open') &&
+      !cfgEl.classList.contains('sim-cfg-collapsed'));
+  }
+
+  function suspendCanvasRender() {
+    if (renderRafId !== null) {
+      cancelAnimationFrame(renderRafId);
+      renderRafId = null;
+    }
+  }
+
+  function resumeCanvasRender() {
+    if (!isSimModalOpen || panelAnimSuspend || isCfgDrawerCovering()) return;
+    if (renderRafId === null) renderCanvasFrame();
+  }
+
+  // Panel Manager memberi tahu saat panel ditutup dengan animasi. Hentikan
+  // render loop kanvas selama animasi agar tidak berebut frame (penyebab
+  // utama animasi terasa tersendat di Android).
+  window.addEventListener('arduiblok:panel-animating', function(ev) {
+    var active = !!(ev && ev.detail && ev.detail.active);
+    if (active) {
+      panelAnimDepth++;
+      panelAnimSuspend = true;
+      suspendCanvasRender();
+      if (simEngine && typeof simEngine.suspendLoop === 'function') {
+        simEngine.suspendLoop();
+      }
+    } else {
+      if (panelAnimDepth > 0) panelAnimDepth--;
+      if (panelAnimDepth === 0) {
+        panelAnimSuspend = false;
+        resumeCanvasRender();
+        if (simEngine && typeof simEngine.resumeLoop === 'function') {
+          simEngine.resumeLoop();
+        }
+      }
+    }
+  });
+
   function renderCanvasFrame() {
-    if (!isSimModalOpen) return;
+    renderRafId = null;
+    if (!isSimModalOpen || panelAnimSuspend || isCfgDrawerCovering()) return;
     renderRafId = requestAnimationFrame(renderCanvasFrame);
 
     var canvas = document.getElementById('simTrackCanvas');
@@ -1176,13 +1227,16 @@
     var modal = document.getElementById('simulatorModal');
     if (modal) modal.classList.remove('hidden');
     isSimModalOpen = true;
+    // Jangan biarkan status suspend dari sesi sebelumnya ikut terbawa.
+    panelAnimDepth = 0;
+    panelAnimSuspend = false;
     // Panel mobile selalu dibuka dengan sheet tertutup (Tier 1 terlihat penuh).
     if (simSheetController) simSheetController();
     // Pastikan status 🎯 Ikuti Robot (normal + HUD Fullscreen) selalu sinkron saat modal dibuka
     updateFollowButtons();
     updateControlButtons(simEngine ? simEngine.getStats() : null);
     updateTelemetryUI(simEngine ? simEngine.getStats() : { simTimeMs: 0, speedFactor: 1, actualSpeedFactor: 0 });
-    renderCanvasFrame();
+    resumeCanvasRender();
   }
 
   function closeSimulatorModal() {
@@ -1203,7 +1257,7 @@
     // Drawer konfigurasi mobile tidak boleh tertinggal terbuka saat modal
     // ditutup; kalau tidak, ia akan muncul lagi begitu simulator dibuka.
     try {
-      if (window.matchMedia && window.matchMedia('(max-width: 1024px)').matches) {
+      if (mobileViewportMq && mobileViewportMq.matches) {
         var cfgPanelEl = document.getElementById('simCfgPanel');
         if (cfgPanelEl) {
           cfgPanelEl.classList.remove('sim-cfg-open');
@@ -1215,6 +1269,8 @@
       cancelAnimationFrame(renderRafId);
       renderRafId = null;
     }
+    panelAnimDepth = 0;
+    panelAnimSuspend = false;
     var modal = document.getElementById('simulatorModal');
     if (modal) modal.classList.add('hidden');
   }
@@ -2734,12 +2790,14 @@
         cfgPanel.classList.toggle('sim-cfg-open');
         cfgPanel.classList.toggle('sim-cfg-collapsed');
         if (willOpen) closeSimSheets();
+        else resumeCanvasRender();
       });
     }
     if (btnCloseCfg && cfgPanel) {
       btnCloseCfg.addEventListener('click', function() {
         cfgPanel.classList.remove('sim-cfg-open');
         cfgPanel.classList.add('sim-cfg-collapsed');
+        resumeCanvasRender();
       });
     }
     if (selPreset) {

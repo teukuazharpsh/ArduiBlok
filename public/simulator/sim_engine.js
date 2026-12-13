@@ -164,6 +164,7 @@
     this.usart = null;
 
     this.running = false;
+    this._loopSuspended = false;
     this.speedFactor = 1;
     this.actualSpeedFactor = 0;
 
@@ -331,6 +332,7 @@
   SimEngine.prototype.pause = function() {
     if (!this.running) return;
     this.running = false;
+    this._loopSuspended = false;
     if (this._rafId !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this._rafId);
       this._rafId = null;
@@ -340,6 +342,36 @@
       this._timerId = null;
     }
     this._notifyStatus('paused');
+  };
+
+  /**
+   * Hentikan sementara loop emulasi tanpa mengubah status running/paused.
+   * Dipakai saat panel ditutup dengan animasi agar main thread tidak dipakai
+   * emulasi AVR dan animasi tetap mulus di Android.
+   */
+  SimEngine.prototype.suspendLoop = function() {
+    if (this._loopSuspended) return;
+    this._loopSuspended = true;
+    if (this._rafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = null;
+    }
+    if (this._timerId !== null) {
+      clearTimeout(this._timerId);
+      this._timerId = null;
+    }
+  };
+
+  SimEngine.prototype.resumeLoop = function() {
+    if (!this._loopSuspended) return;
+    this._loopSuspended = false;
+    if (!this.running) return;
+    // Jangan mengejar waktu yang hilang selama animasi panel.
+    this._lastFrameTime = (typeof performance !== 'undefined' && performance.now)
+      ? performance.now()
+      : Date.now();
+    this._simDebtMs = 0;
+    this._scheduleLoop();
   };
 
   SimEngine.prototype.reset = function() {
@@ -378,10 +410,10 @@
 
   SimEngine.prototype._scheduleLoop = function() {
     var self = this;
-    if (!this.running) return;
+    if (!this.running || this._loopSuspended) return;
 
     var tickFrame = function() {
-      if (!self.running) return;
+      if (!self.running || self._loopSuspended) return;
       var now = (typeof performance !== 'undefined' && performance.now)
         ? performance.now()
         : Date.now();
