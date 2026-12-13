@@ -16,6 +16,7 @@
   let adminAiEnabled, adminAiProtocol, adminAiBaseUrl, adminAiApiKey, btnAdminAiClearKey, adminAiModel;
   let btnAdminAiLoadModels, adminAiSystemPrompt, adminAiTemperature, adminAiMaxTokens, adminAiConfigStatus;
   let btnAdminAiSave, btnAdminAiTest, adminAiKeyHint, cachedAiConfig = null;
+  let adminAiLogBox, btnAdminAiRefreshLog;
   let cachedUpdateInfo = null;
   let adminRefreshInterval = null;
 
@@ -160,6 +161,8 @@
     btnAdminAiSave = document.getElementById('btnAdminAiSave');
     btnAdminAiTest = document.getElementById('btnAdminAiTest');
     adminAiKeyHint = document.getElementById('adminAiKeyHint');
+    adminAiLogBox = document.getElementById('adminAiLogBox');
+    btnAdminAiRefreshLog = document.getElementById('btnAdminAiRefreshLog');
 
     if (adminAiProtocol) {
       adminAiProtocol.addEventListener('change', () => {
@@ -170,6 +173,7 @@
     if (btnAdminAiSave) btnAdminAiSave.addEventListener('click', saveAiConfig);
     if (btnAdminAiTest) btnAdminAiTest.addEventListener('click', testAiConfig);
     if (btnAdminAiClearKey) btnAdminAiClearKey.addEventListener('click', clearAiApiKey);
+    if (btnAdminAiRefreshLog) btnAdminAiRefreshLog.addEventListener('click', loadAiLogs);
 
     // Event: Pembaca Program Cloud Seluruh User
     const inpProjSearch = document.getElementById('adminProjectSearchInput');
@@ -307,6 +311,7 @@
     await loadUsersList();
     await loadBranchesList();
     await loadAiConfig();
+    loadAiLogs().catch(() => {});
     if (cachedAiConfig && cachedAiConfig.baseUrl && cachedAiConfig.model) {
       loadAiModels(true);
     }
@@ -319,6 +324,7 @@
       if (modalAdminServer && !modalAdminServer.classList.contains('hidden')) {
         await loadServerStats();
         await loadUsersList(true);
+        loadAiLogs().catch(() => {});
       }
     }, 20000);
   }
@@ -1255,6 +1261,44 @@
     }
   }
 
+  async function loadAiLogs() {
+    if (!adminAiLogBox) return;
+    try {
+      const res = await fetch('/api/admin/ai/logs', { headers: getAuthHeader() });
+      if (!res.ok) {
+        throw new Error('Gagal memuat log (Status ' + res.status + ')');
+      }
+      const data = await res.json();
+      if (!data.success) {
+        throw new Error((data && data.error) || 'Gagal memuat log');
+      }
+      const logs = Array.isArray(data.logs) ? data.logs.slice(-10) : [];
+      if (!logs.length) {
+        adminAiLogBox.textContent = 'Belum ada log.';
+        return;
+      }
+      adminAiLogBox.textContent = logs.map((entry) => {
+        let time = '';
+        try {
+          time = entry.t
+            ? new Date(entry.t).toLocaleTimeString('id-ID', { hour12: false })
+            : '';
+        } catch (e) {
+          time = '';
+        }
+        const level = String(entry.level || 'info').toUpperCase();
+        const source = entry.source || '-';
+        const message = entry.message || '';
+        let line = '[' + time + '] ' + level + ' ' + source + ': ' + message;
+        if (entry.status !== undefined && entry.status !== null) line += ' (HTTP ' + entry.status + ')';
+        if (entry.code) line += ' [' + entry.code + ']';
+        return line;
+      }).join('\n');
+    } catch (err) {
+      adminAiLogBox.textContent = 'Gagal memuat log: ' + err.message;
+    }
+  }
+
   async function loadAiModels(isSilent = false) {
     if (btnAdminAiLoadModels) btnAdminAiLoadModels.disabled = true;
     if (!isSilent) setAiStatus('Memuat daftar model...');
@@ -1289,6 +1333,7 @@
       if (!isSilent) setAiStatus(err.message);
     } finally {
       if (btnAdminAiLoadModels) btnAdminAiLoadModels.disabled = false;
+      loadAiLogs().catch(() => {});
     }
   }
 
@@ -1345,6 +1390,7 @@
       showAlert(err.message, 'error');
     } finally {
       if (btnAdminAiSave) btnAdminAiSave.disabled = false;
+      loadAiLogs().catch(() => {});
     }
   }
 
@@ -1383,6 +1429,7 @@
         btnAdminAiTest.disabled = false;
         btnAdminAiTest.textContent = originalLabel;
       }
+      loadAiLogs().catch(() => {});
     }
   }
 
@@ -1408,6 +1455,7 @@
     } catch (err) {
       setAiStatus(err.message);
     }
+    loadAiLogs().catch(() => {});
   }
 
   function escapeHtml(str) {

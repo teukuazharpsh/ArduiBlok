@@ -58,7 +58,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/ext-language_tools.min.js"></script>
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="style.css?v=7.6">
+  <link rel="stylesheet" href="style.css?v=7.7">
 </head>
 
 <body>
@@ -1019,6 +1019,11 @@
               <button type="button" class="btn btn-secondary admin-action-btn" id="btnAdminAiTest">Uji
                 Koneksi</button>
             </div>
+            <div class="admin-ai-log-header">
+              <span>Log AI (10 terbaru)</span>
+              <button type="button" class="btn btn-secondary admin-action-btn" id="btnAdminAiRefreshLog">Muat Ulang Log</button>
+            </div>
+            <pre class="admin-ai-log" id="adminAiLogBox" aria-live="polite">Belum ada log.</pre>
           </div>
         </div>
 
@@ -2938,7 +2943,7 @@
     </div>
   </div>
 
-  <script src="admin.js?v=1.7"></script>
+  <script src="admin.js?v=1.8"></script>
   <script src="ai_chat.js?v=1.3"></script>
   <script src="attendance.js?v=1.0"></script>
   <script src="tour.js?v=1.0"></script>

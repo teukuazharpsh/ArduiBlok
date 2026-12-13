@@ -11,6 +11,7 @@ const { execSync, spawn } = require('child_process');
 const db = require('./db');
 const aiProvider = require('./ai_provider');
 const aiHistory = require('./ai_history');
+const aiLog = require('./ai_log');
 const gdriveBackup = require('./gdrive_backup');
 const { createAdminAttendanceRouter } = require('./attendance');
 
@@ -678,6 +679,13 @@ router.put('/ai/config', async (req, res) => {
       updatedBy: req.adminUser.username || req.adminUser.email
     });
 
+    aiLog.add({
+      level: 'info',
+      source: 'config',
+      message: `Konfigurasi AI diperbarui (protocol=${candidate.protocol}, model=${candidate.model}, enabled=${candidate.enabled})`,
+      user: req.adminUser && req.adminUser.username
+    });
+
     return res.json({ success: true, config: publicAiConfig(db.getAiSettings()) });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Gagal menyimpan konfigurasi AI: ' + err.message });
@@ -692,12 +700,34 @@ router.post('/ai/models', async (req, res) => {
     try {
       await aiProvider.validateBaseUrl(settings.baseUrl, { allowPrivate: aiAllowPrivateHosts() });
     } catch (err) {
+      aiLog.add({
+        level: 'error',
+        source: 'models',
+        message: err && err.message,
+        code: err && err.code,
+        status: err && err.status,
+        user: req.adminUser && req.adminUser.username
+      });
       return res.status(400).json({ success: false, error: 'Base URL tidak valid atau tidak diizinkan: ' + err.message });
     }
 
     const models = await aiProvider.listModels(settings);
+    aiLog.add({
+      level: 'info',
+      source: 'models',
+      message: `Daftar model dimuat (${models.length} model, protocol=${settings.protocol})`,
+      user: req.adminUser && req.adminUser.username
+    });
     return res.json({ success: true, models });
   } catch (err) {
+    aiLog.add({
+      level: 'error',
+      source: 'models',
+      message: err && err.message,
+      code: err && err.code,
+      status: err && err.status,
+      user: req.adminUser && req.adminUser.username
+    });
     return sendAiProviderError(res, err, false);
   }
 });
@@ -710,6 +740,14 @@ router.post('/ai/test', async (req, res) => {
     try {
       await aiProvider.validateBaseUrl(settings.baseUrl, { allowPrivate: aiAllowPrivateHosts() });
     } catch (err) {
+      aiLog.add({
+        level: 'error',
+        source: 'test',
+        message: err && err.message,
+        code: err && err.code,
+        status: err && err.status,
+        user: req.adminUser && req.adminUser.username
+      });
       return res.status(400).json({ success: false, error: 'Base URL tidak valid atau tidak diizinkan: ' + err.message });
     }
 
@@ -720,13 +758,29 @@ router.post('/ai/test', async (req, res) => {
       { timeoutMs: 30000 }
     );
 
+    const latencyMs = Date.now() - started;
+    aiLog.add({
+      level: 'info',
+      source: 'test',
+      message: `Tes koneksi berhasil (${latencyMs} ms, model=${settings.model})`,
+      user: req.adminUser && req.adminUser.username
+    });
+
     return res.json({
       success: true,
       reply: String((result && result.text) || '').slice(0, 500),
-      latencyMs: Date.now() - started,
+      latencyMs,
       model: settings.model
     });
   } catch (err) {
+    aiLog.add({
+      level: 'error',
+      source: 'test',
+      message: err && err.message,
+      code: err && err.code,
+      status: err && err.status,
+      user: req.adminUser && req.adminUser.username
+    });
     return sendAiProviderError(res, err, true);
   }
 });
@@ -738,6 +792,12 @@ router.delete('/ai/config/key', (req, res) => {
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Gagal menghapus API key AI: ' + err.message });
   }
+});
+
+// Log error AI terbaru (in-memory, maksimal 10 entri terbaru, tanpa rahasia).
+router.get('/ai/logs', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ success: true, logs: aiLog.recent(10) });
 });
 
 router.use('/attendance', requireSuperAdmin, createAdminAttendanceRouter());

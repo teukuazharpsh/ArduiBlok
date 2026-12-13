@@ -16,6 +16,7 @@ const express = require('express');
 const db = require('./db');
 const aiHistory = require('./ai_history');
 const aiProvider = require('./ai_provider');
+const aiLog = require('./ai_log');
 const { requireAuth } = require('./auth');
 
 const router = express.Router();
@@ -88,15 +89,6 @@ function sseWrite(res, event, data) {
   } catch (err) {
     return false;
   }
-}
-
-// Bersihkan pesan error provider: buang API key dan potong maksimal 300 karakter.
-function sanitizeProviderMessage(err, apiKey) {
-  let text = err && err.message ? String(err.message) : 'Kesalahan tidak diketahui.';
-  const key = String(apiKey == null ? '' : apiKey).trim();
-  if (key) text = text.split(key).join('***');
-  if (text.length > 300) text = text.slice(0, 300);
-  return text;
 }
 
 function historyError(res, err) {
@@ -272,7 +264,17 @@ router.post('/chat', async (req, res) => {
       if (isAbort) {
         aborted = true;
       } else {
-        providerError = 'Gagal menghubungi provider AI: ' + sanitizeProviderMessage(err, settings.apiKey);
+        // Detail provider hanya masuk log in-memory (tersanitasi); pengguna
+        // selalu menerima pesan generik tanpa kode/HTTP/request ID/API key.
+        aiLog.add({
+          level: 'error',
+          source: 'chat',
+          message: err && err.message,
+          code: err && err.code,
+          status: err && err.status,
+          user: req.user && req.user.username
+        });
+        providerError = true;
       }
     }
 
@@ -293,7 +295,7 @@ router.post('/chat', async (req, res) => {
     }
 
     if (providerError) {
-      sseWrite(res, 'error', { message: providerError });
+      sseWrite(res, 'error', { message: 'Model AI tidak tersedia untuk sekarang.' });
     } else if (!aborted) {
       sseWrite(res, 'done', { sessionId: replySessionId, text: fullText });
     }
