@@ -35,9 +35,17 @@
     return window.ArduiBlokAuth || null;
   }
 
-  function isLoggedIn() {
+  function hasAuthToken() {
     var auth = authApi();
-    return !!(auth && typeof auth.isLoggedIn === 'function' && auth.isLoggedIn());
+    if (auth && typeof auth.isLoggedIn === 'function' && auth.isLoggedIn()) return true;
+    // Token di localStorage sudah cukup untuk menampilkan bubble segera,
+    // selagi /api/auth/me masih memvalidasi sesi di latar belakang;
+    // server tetap menegakkan autentikasi pada setiap permintaan.
+    try {
+      return !!window.localStorage.getItem('arduiblok_token');
+    } catch (e) {
+      return false;
+    }
   }
 
   function getToken() {
@@ -867,7 +875,7 @@
   }
 
   function updateAuthVisibility() {
-    var loggedIn = isLoggedIn();
+    var loggedIn = hasAuthToken();
     if (!loggedIn) state.statusChecked = false;
     if (els.bubble) els.bubble.classList.toggle('hidden', !loggedIn);
     if (!loggedIn && state.panelOpen) closePanel();
@@ -990,7 +998,7 @@
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('focus', refreshState);
     window.addEventListener('storage', refreshState);
-    window.setInterval(refreshState, 30000);
+    window.setInterval(refreshState, 10000);
   }
 
   function init() {
@@ -1009,7 +1017,9 @@
 
   window.ArduiBlokAIChat = { init: init };
 
-  if (document.readyState === 'loading') {
+  if (document.getElementById('aiChatBubble')) {
+    init();
+  } else if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);
   } else {
     init();

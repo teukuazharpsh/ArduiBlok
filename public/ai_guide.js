@@ -26,13 +26,27 @@
 
   function getToken() {
     var auth = authApi();
-    return auth && typeof auth.getToken === 'function' ? auth.getToken() : null;
+    var token = auth && typeof auth.getToken === 'function' ? auth.getToken() : null;
+    if (token) return token;
+    // Selagi /api/auth/me berjalan, pakai token tersimpan agar status AI bisa dimuat.
+    try {
+      return window.localStorage.getItem('arduiblok_token') || null;
+    } catch (e) {
+      return null;
+    }
   }
 
-  function isLoggedIn() {
+  function hasAuthToken() {
     var auth = authApi();
-    if (!auth || typeof auth.isLoggedIn !== 'function' || !auth.isLoggedIn()) return false;
-    return !!getToken();
+    if (auth && typeof auth.isLoggedIn === 'function' && auth.isLoggedIn()) return true;
+    // Token di localStorage sudah cukup untuk mengevaluasi panduan segera,
+    // selagi /api/auth/me masih memvalidasi sesi di latar belakang;
+    // server tetap menegakkan autentikasi pada setiap permintaan.
+    try {
+      return !!window.localStorage.getItem('arduiblok_token');
+    } catch (e) {
+      return false;
+    }
   }
 
   function currentUserId() {
@@ -214,7 +228,7 @@
 
   function showCard() {
     if (sessionDone || cardEl) return;
-    if (!isLoggedIn() || isBlockingOverlayOpen()) return;
+    if (!hasAuthToken() || isBlockingOverlayOpen()) return;
     if (!lastStatus || !guideIsDue(lastStatus)) return;
 
     buildCard();
@@ -224,7 +238,7 @@
 
   function evaluate() {
     if (sessionDone || showTimer || cardEl) return;
-    if (!isLoggedIn() || isDoneOnDevice()) return;
+    if (!hasAuthToken() || isDoneOnDevice()) return;
     if (!lastStatus || !guideIsDue(lastStatus)) return;
     if (isBlockingOverlayOpen()) return;
 
@@ -268,7 +282,7 @@
 
   function tick() {
     if (sessionDone) return;
-    if (!isLoggedIn()) return;
+    if (!hasAuthToken()) return;
     if (isDoneOnDevice()) {
       stopChecking();
       return;
@@ -291,7 +305,9 @@
     intervalId = setInterval(tick, CHECK_INTERVAL_MS);
   }
 
-  if (document.readyState === 'loading') {
+  if (document.body) {
+    start();
+  } else if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', start);
   } else {
     start();
