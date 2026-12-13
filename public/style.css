@@ -9024,10 +9024,14 @@ html.pm-animating .sim-sheet-backdrop {
 }
 
 /* ── AI Chat Assistant (bubble + panel) ─────────────── */
+/* Anchor vars (--ai-chat-anchor-top/right, --ai-chat-panel-top) are measured and
+   set by ai_chat.js from the floating workspace menu position, so the bubble sits
+   directly below that menu on both desktop and mobile. */
 .ai-chat-bubble {
   position: fixed;
-  right: 18px;
-  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  top: var(--ai-chat-anchor-top, 64px);
+  right: var(--ai-chat-anchor-right, 18px);
+  bottom: auto;
   width: 54px;
   height: 54px;
   border: none;
@@ -9063,7 +9067,7 @@ html.pm-animating .sim-sheet-backdrop {
 .ai-chat-bubble.ai-chat-suppressed {
   opacity: 0;
   pointer-events: none;
-  transform: translateY(10px);
+  transform: translateY(-6px);
 }
 
 .ai-chat-bubble-icon {
@@ -9087,10 +9091,12 @@ html.pm-animating .sim-sheet-backdrop {
 
 .ai-chat-panel {
   position: fixed;
-  right: 18px;
-  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  top: var(--ai-chat-panel-top, 128px);
+  right: var(--ai-chat-anchor-right, 18px);
+  bottom: auto;
   width: min(380px, calc(100vw - 24px));
   height: min(560px, 72vh);
+  height: min(560px, calc(100dvh - var(--ai-chat-panel-top, 128px) - 16px));
   display: flex;
   flex-direction: column;
   z-index: 9500;
@@ -9579,8 +9585,7 @@ html.pm-animating .sim-sheet-backdrop {
 
 @media (max-width: 640px) {
   .ai-chat-bubble {
-    right: 14px;
-    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    right: var(--ai-chat-anchor-right, 14px);
     width: 50px;
     height: 50px;
     font-size: 22px;

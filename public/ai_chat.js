@@ -24,7 +24,8 @@
     assistantTextEl: null,
     typingEl: null,
     rafId: null,
-    suppressTimer: null
+    suppressTimer: null,
+    anchorRaf: null
   };
 
   var limits = { maxChars: 4000, contextMessages: 10, pageSize: 50 };
@@ -715,6 +716,7 @@
 
   function openPanel() {
     if (!els.panel || state.panelOpen) return;
+    syncChatAnchor();
     state.panelOpen = true;
     els.panel.classList.remove('hidden');
     els.panel.classList.remove('ai-chat-closing');
@@ -779,7 +781,9 @@
 
   function updateSuppression() {
     if (!els.bubble) return;
-    els.bubble.classList.toggle('ai-chat-suppressed', shouldSuppressBubble());
+    var suppressed = shouldSuppressBubble() ||
+      !!document.querySelector('.workspace-floating-toolbar.mobile-menu-open');
+    els.bubble.classList.toggle('ai-chat-suppressed', suppressed);
   }
 
   function scheduleSuppressionCheck() {
@@ -799,6 +803,10 @@
         subtree: true
       });
     }
+    if (window.MutationObserver && els.toolbar) {
+      var toolbarObserver = new MutationObserver(scheduleChatAnchor);
+      toolbarObserver.observe(els.toolbar, { attributes: true, attributeFilter: ['class'] });
+    }
     document.addEventListener('fullscreenchange', updateSuppression);
     document.addEventListener('webkitfullscreenchange', updateSuppression);
   }
@@ -809,6 +817,36 @@
     if (els.bubble) els.bubble.classList.toggle('hidden', !loggedIn);
     if (!loggedIn && state.panelOpen) closePanel();
     return loggedIn;
+  }
+
+  function syncChatAnchor() {
+    if (!els.bubble) return;
+    var anchorTop = 64;
+    var anchorRight = 18;
+    var rect = els.toolbar && els.toolbar.getBoundingClientRect ? els.toolbar.getBoundingClientRect() : null;
+    if (rect && rect.width > 0) {
+      anchorTop = rect.bottom + 10;
+      anchorRight = Math.max(10, window.innerWidth - rect.right);
+    }
+    var bubbleHeight = els.bubble.offsetHeight || 54;
+    var maxTop = window.innerHeight - bubbleHeight - 10;
+    anchorTop = Math.min(Math.max(8, anchorTop), Math.max(8, maxTop));
+    var root = document.documentElement;
+    root.style.setProperty('--ai-chat-anchor-top', anchorTop + 'px');
+    root.style.setProperty('--ai-chat-anchor-right', anchorRight + 'px');
+    if (els.panel) {
+      var bubbleRect = els.bubble.getBoundingClientRect();
+      var bubbleBottom = bubbleRect.height ? bubbleRect.bottom : anchorTop + bubbleHeight;
+      root.style.setProperty('--ai-chat-panel-top', (bubbleBottom + 10) + 'px');
+    }
+  }
+
+  function scheduleChatAnchor() {
+    if (state.anchorRaf !== null) return;
+    state.anchorRaf = window.requestAnimationFrame(function () {
+      state.anchorRaf = null;
+      syncChatAnchor();
+    });
   }
 
   function setupViewport() {
@@ -823,12 +861,17 @@
     if (viewport) {
       viewport.addEventListener('resize', apply);
       viewport.addEventListener('scroll', apply);
+      viewport.addEventListener('resize', scheduleChatAnchor);
     }
     window.addEventListener('resize', function () {
       syncBackdrop();
       apply();
+      scheduleChatAnchor();
     });
-    window.addEventListener('orientationchange', apply);
+    window.addEventListener('orientationchange', function () {
+      apply();
+      scheduleChatAnchor();
+    });
     apply();
   }
 
@@ -841,6 +884,7 @@
     els.bubble = document.getElementById('aiChatBubble');
     els.bubbleDot = document.getElementById('aiChatBubbleDot');
     els.panel = document.getElementById('aiChatPanel');
+    els.toolbar = document.getElementById('workspaceFloatingToolbar');
     els.title = document.getElementById('aiChatTitle');
     els.newBtn = document.getElementById('btnAiChatNew');
     els.historyBtn = document.getElementById('btnAiChatHistory');
@@ -901,6 +945,7 @@
     bindEvents();
     setupObserver();
     setupViewport();
+    syncChatAnchor();
     updateAuthVisibility();
     updateSuppression();
     showWelcome();
