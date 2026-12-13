@@ -58,7 +58,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/ext-language_tools.min.js"></script>
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="style.css?v=7.3">
+  <link rel="stylesheet" href="style.css?v=7.4">
 </head>
 
 <body>
@@ -942,6 +942,82 @@
                 <button type="button" class="btn-copy-log" id="btnCloseUpdaterLog">Tutup Log</button>
               </div>
               <pre class="updater-log-content" id="updaterLogContent"></pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3b. Konfigurasi AI Provider (Asisten AI) -->
+        <div class="admin-section-title" style="margin-top: 24px;"><span>🤖</span><h3>Asisten AI ArduiBlok</h3></div>
+        <div class="admin-tool-card" id="adminAiCard" style="flex-direction: column;">
+          <div class="tool-card-content">
+            <h4>Konfigurasi Provider AI</h4>
+            <p>AI ini dipakai oleh widget chat "Asisten ArduiBlok" untuk semua pengguna yang login; admin hanya
+              mengatur provider, bukan membaca isi chat.</p>
+            <label style="display:inline-flex;align-items:center;gap:6px;margin-bottom:12px;font-size:0.85rem;">
+              <input type="checkbox" id="adminAiEnabled">
+              <span>Aktifkan Asisten AI untuk semua pengguna</span>
+            </label>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+              <div style="flex:1;min-width:200px;">
+                <span style="display:block;font-size:0.78rem;margin-bottom:4px;opacity:0.85;">Protocol Provider</span>
+                <select id="adminAiProtocol" class="auth-input" style="padding:0 12px;">
+                  <option value="openai">OpenAI Compatible</option>
+                  <option value="anthropic">Anthropic Claude</option>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="ollama">Ollama (Lokal)</option>
+                </select>
+              </div>
+              <div style="flex:2;min-width:240px;">
+                <span style="display:block;font-size:0.78rem;margin-bottom:4px;opacity:0.85;">Base URL API</span>
+                <input type="text" id="adminAiBaseUrl" class="auth-input" style="padding:0 12px;"
+                  placeholder="https://api.openai.com/v1">
+              </div>
+            </div>
+            <div style="margin-bottom:10px;">
+              <span style="display:block;font-size:0.78rem;margin-bottom:4px;opacity:0.85;">API Key</span>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                <input type="password" id="adminAiApiKey" class="auth-input" style="flex:1;min-width:220px;padding:0 12px;"
+                  autocomplete="new-password" placeholder="Biarkan kosong untuk mempertahankan kunci tersimpan">
+                <button type="button" class="btn btn-secondary admin-action-btn" id="btnAdminAiClearKey">Hapus
+                  Kunci</button>
+              </div>
+              <span id="adminAiKeyHint" style="display:block;font-size:0.76rem;opacity:0.8;margin-top:4px;"></span>
+            </div>
+            <div style="margin-bottom:10px;">
+              <span style="display:block;font-size:0.78rem;margin-bottom:4px;opacity:0.85;">Model</span>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                <select id="adminAiModel" class="auth-input" style="flex:1;min-width:220px;padding:0 12px;">
+                  <option value="">Pilih model...</option>
+                </select>
+                <button type="button" class="btn btn-secondary admin-action-btn" id="btnAdminAiLoadModels">Muat
+                  Model</button>
+              </div>
+            </div>
+            <div style="margin-bottom:10px;">
+              <span style="display:block;font-size:0.78rem;margin-bottom:4px;opacity:0.85;">System Prompt (Persona
+                Asisten)</span>
+              <textarea id="adminAiSystemPrompt" class="auth-input" rows="3" maxlength="4000"
+                style="height:auto;min-height:70px;padding:10px 12px;resize:vertical;"
+                placeholder="Contoh: Kamu adalah Asisten ArduiBlok, pembantu ramah untuk pengguna platform pemrograman Arduino berbasis blok. Jawab singkat, jelas, dan dalam Bahasa Indonesia..."></textarea>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+              <div style="flex:1;min-width:140px;">
+                <span style="display:block;font-size:0.78rem;margin-bottom:4px;opacity:0.85;">Temperature</span>
+                <input type="number" id="adminAiTemperature" class="auth-input" style="padding:0 12px;" min="0" max="2"
+                  step="0.1" value="0.7">
+              </div>
+              <div style="flex:1;min-width:140px;">
+                <span style="display:block;font-size:0.78rem;margin-bottom:4px;opacity:0.85;">Max Tokens</span>
+                <input type="number" id="adminAiMaxTokens" class="auth-input" style="padding:0 12px;" min="64" max="8192"
+                  step="64" value="1024">
+              </div>
+            </div>
+            <div id="adminAiConfigStatus" style="font-size:0.8rem;margin-bottom:10px;opacity:0.9;"></div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;">
+              <button type="button" class="btn btn-compile admin-action-btn" id="btnAdminAiSave">Simpan
+                Konfigurasi</button>
+              <button type="button" class="btn btn-secondary admin-action-btn" id="btnAdminAiTest">Uji
+                Koneksi</button>
             </div>
           </div>
         </div>
@@ -2547,6 +2623,52 @@
     </div>
   </div>
 
+  <button type="button" class="ai-chat-bubble" id="aiChatBubble" aria-label="Buka Asisten AI ArduiBlok" title="Asisten AI ArduiBlok" aria-expanded="false" aria-controls="aiChatPanel">
+    <span class="ai-chat-bubble-icon">🤖</span>
+    <span class="ai-chat-bubble-dot" id="aiChatBubbleDot" hidden></span>
+  </button>
+
+  <section class="ai-chat-panel hidden" id="aiChatPanel" role="dialog" aria-modal="false" aria-labelledby="aiChatTitle">
+    <header class="ai-chat-header">
+      <h2 class="ai-chat-title" id="aiChatTitle">🤖 Asisten ArduiBlok</h2>
+      <span class="ai-chat-model" id="aiChatModelBadge">AI</span>
+      <div class="ai-chat-header-actions">
+        <button type="button" class="ai-chat-icon-btn" id="btnAiChatNew" title="Percakapan baru" aria-label="Percakapan baru">
+          <svg class="svg-icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+        </button>
+        <button type="button" class="ai-chat-icon-btn" id="btnAiChatHistory" title="Riwayat percakapan" aria-label="Riwayat percakapan" aria-expanded="false" aria-controls="aiChatHistoryDrawer">
+          <svg class="svg-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>
+        </button>
+        <button type="button" class="ai-chat-icon-btn" id="btnAiChatClose" title="Tutup" aria-label="Tutup asisten AI">
+          <svg class="svg-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="ai-chat-history hidden" id="aiChatHistoryDrawer">
+      <div class="ai-chat-history-header">
+        <span>Riwayat percakapan</span>
+        <button type="button" class="ai-chat-icon-btn" id="btnAiChatHistoryClose" title="Tutup riwayat" aria-label="Tutup riwayat">
+          <svg class="svg-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="ai-chat-history-list" id="aiChatHistoryList"></div>
+      <button type="button" class="ai-chat-delete-all" id="btnAiChatDeleteAll">Hapus semua riwayat</button>
+    </div>
+
+    <div class="ai-chat-messages" id="aiChatMessages" role="log" aria-live="polite" aria-relevant="additions text"></div>
+
+    <form class="ai-chat-footer" id="aiChatForm">
+      <div class="ai-chat-input-row">
+        <textarea id="aiChatInput" rows="1" maxlength="4000" placeholder="Tanya apa saja tentang Arduino..." aria-label="Pesan untuk asisten AI"></textarea>
+        <button type="submit" id="aiChatSendBtn" aria-label="Kirim" title="Kirim">➤</button>
+      </div>
+      <div class="ai-chat-hint" id="aiChatHint">Enter kirim · Shift+Enter baris baru</div>
+    </form>
+  </section>
+
+  <div class="ai-chat-backdrop hidden" id="aiChatBackdrop"></div>
+
   <!-- Custom Block Definitions -->
   <script src="dialog.js?v=1.0"></script>
   <!-- Panel Manager: Esc / tombol Back Android + animasi tutup panel -->
@@ -2816,7 +2938,8 @@
     </div>
   </div>
 
-  <script src="admin.js?v=1.6"></script>
+  <script src="admin.js?v=1.7"></script>
+  <script src="ai_chat.js?v=1.0"></script>
   <script src="attendance.js?v=1.0"></script>
   <script src="tour.js?v=1.0"></script>
 

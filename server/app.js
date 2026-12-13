@@ -19,6 +19,7 @@ const { router: adminRouter } = require('./admin');
 const { router: projectsRouter } = require('./projects');
 const { router: arenaRouter } = require('./arena');
 const { createUserAttendanceRouter } = require('./attendance');
+const { router: aiRouter } = require('./ai');
 const gdriveBackup = require('./gdrive_backup');
 const libraryCatalog = require('./library_catalog');
 
@@ -27,6 +28,8 @@ const PORT = process.env.PORT || 3000;
 
 // ── Middleware ──────────────────────────────────────────────
 app.use(cors());                        // Izinkan request dari origin manapun (WebView Android)
+// Rute AI memakai parser JSON kecil (64kb) agar batas 50MB hanya berlaku untuk rute lain.
+app.use('/api/ai', express.json({ limit: '64kb' }), aiRouter);
 app.use(express.json({ limit: '50mb' })); // Parse JSON body, max 50MB (mendukung upload file .ZIP library)
 
 // ── Auth, Admin & Cloud Projects API Routers ─────────────────

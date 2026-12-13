@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const jwt = require('jsonwebtoken');
 const db = require('./db');
+const aiProvider = require('./ai_provider');
 
 const CONFIG_PATH = path.join(__dirname, 'gdrive_config.json');
 const JWT_SECRET = process.env.JWT_SECRET || 'arduiblok_jwt_secret_key_2026';
@@ -232,6 +233,11 @@ async function uploadBackupToDrive(triggerSource) {
 
     const accessToken = await refreshAccessToken(cfg.refreshToken);
     const rawData = db.getRawDatabaseData();
+    // Salin dalam-dalam lalu mask API key AI agar tidak ikut terunggah ke Google Drive.
+    const exportData = JSON.parse(JSON.stringify(rawData));
+    if (exportData.settings && exportData.settings.ai && exportData.settings.ai.apiKey) {
+      exportData.settings.ai.apiKey = aiProvider.maskApiKey(exportData.settings.ai.apiKey);
+    }
     const fileName = `arduiblok_db_backup_${nowParts.dateStr}.json`;
 
     const exportPayload = {
@@ -240,9 +246,9 @@ async function uploadBackupToDrive(triggerSource) {
         version: '2.0.0',
         exportedAt: now.toISOString(),
         exportedBy: triggerSource || 'auto_scheduler',
-        totalUsers: (rawData.users || []).length
+        totalUsers: (exportData.users || []).length
       },
-      database: rawData
+      database: exportData
     };
     const jsonContent = JSON.stringify(exportPayload, null, 2);
 

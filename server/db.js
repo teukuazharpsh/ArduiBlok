@@ -14,7 +14,8 @@ const DB_FILE = path.join(DATA_DIR, 'db.json');
 let dbData = {
   users: [],
   otps: [],
-  projects: []
+  projects: [],
+  settings: {}
 };
 
 // Ensure data directory exists
@@ -31,12 +32,15 @@ function loadDatabase() {
       dbData.users = Array.isArray(parsed.users) ? parsed.users : [];
       dbData.otps = Array.isArray(parsed.otps) ? parsed.otps : [];
       dbData.projects = Array.isArray(parsed.projects) ? parsed.projects : [];
+      dbData.settings = (parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings))
+        ? parsed.settings
+        : {};
     } else {
       saveDatabaseSync();
     }
   } catch (err) {
     console.error('[DB] Gagal memuat db.json, menginisialisasi ulang:', err.message);
-    dbData = { users: [], otps: [], projects: [] };
+    dbData = { users: [], otps: [], projects: [], settings: {} };
     saveDatabaseSync();
   }
 }
@@ -415,10 +419,18 @@ function restoreDatabase(incomingData) {
     throw new Error('Format data backup tidak memiliki array "users" yang valid.');
   }
 
+  // Konfigurasi server (mis. settings.ai) TIDAK ikut dipulihkan dari file backup.
+  // Backup sengaja tidak memuat API key, sehingga menimpanya akan menghapus
+  // konfigurasi AI yang sedang aktif di server ini.
+  const preservedSettings = (dbData && dbData.settings && typeof dbData.settings === 'object')
+    ? dbData.settings
+    : {};
+
   dbData = {
     users: incomingData.users,
     otps: Array.isArray(incomingData.otps) ? incomingData.otps : [],
-    projects: Array.isArray(incomingData.projects) ? incomingData.projects : []
+    projects: Array.isArray(incomingData.projects) ? incomingData.projects : [],
+    settings: preservedSettings
   };
 
   saveDatabaseSync();
@@ -460,6 +472,50 @@ function getDbStats() {
   };
 }
 
+// ── Application Settings (Konfigurasi Provider AI) ───────────
+// Disimpan di dbData.settings.ai agar dapat diubah dari Panel Admin
+// tanpa restart server. File db.json berada di server/data/ (gitignored).
+const AI_SETTINGS_DEFAULTS = {
+  enabled: false,
+  protocol: 'openai',
+  baseUrl: '',
+  apiKey: '',
+  model: '',
+  systemPrompt: '',
+  temperature: 0.7,
+  maxTokens: 1024,
+  updatedAt: null,
+  updatedBy: null
+};
+
+function getAiSettings() {
+  const stored = (dbData.settings && dbData.settings.ai && typeof dbData.settings.ai === 'object')
+    ? dbData.settings.ai
+    : {};
+  return JSON.parse(JSON.stringify(Object.assign({}, AI_SETTINGS_DEFAULTS, stored)));
+}
+
+function setAiSettings(patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return getAiSettings();
+  }
+  if (!dbData.settings || typeof dbData.settings !== 'object') dbData.settings = {};
+  const current = (dbData.settings.ai && typeof dbData.settings.ai === 'object')
+    ? dbData.settings.ai
+    : {};
+  dbData.settings.ai = Object.assign({}, current, patch);
+  saveDatabaseSync();
+  return getAiSettings();
+}
+
+function clearAiApiKey() {
+  if (!dbData.settings || !dbData.settings.ai) return false;
+  delete dbData.settings.ai.apiKey;
+  dbData.settings.ai.updatedAt = new Date().toISOString();
+  saveDatabaseSync();
+  return true;
+}
+
 module.exports = {
   getUserById,
   getUserByEmail,
@@ -488,5 +544,9 @@ module.exports = {
   getAllProjectsWithOwners,
   getAnyProjectById,
   saveProject,
-  deleteProject
+  deleteProject,
+  getAiSettings,
+  setAiSettings,
+  clearAiApiKey,
+  AI_SETTINGS_DEFAULTS
 };

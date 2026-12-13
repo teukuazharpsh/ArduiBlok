@@ -1,0 +1,927 @@
+(function (window, document) {
+  'use strict';
+
+  if (window.__arduiblokAIChatLoaded) return;
+  window.__arduiblokAIChatLoaded = true;
+
+  var els = {};
+  var state = {
+    initialised: false,
+    panelOpen: false,
+    historyOpen: false,
+    streaming: false,
+    abortController: null,
+    sessionId: null,
+    loadedCount: 0,
+    hasMore: false,
+    loadingOlder: false,
+    statusChecked: false,
+    enabled: true,
+    ready: true,
+    inputEnabled: true,
+    assistantText: '',
+    assistantBubble: null,
+    assistantTextEl: null,
+    typingEl: null,
+    rafId: null,
+    suppressTimer: null
+  };
+
+  var limits = { maxChars: 4000, contextMessages: 10, pageSize: 50 };
+
+  function authApi() {
+    return window.ArduiBlokAuth || null;
+  }
+
+  function isLoggedIn() {
+    var auth = authApi();
+    return !!(auth && typeof auth.isLoggedIn === 'function' && auth.isLoggedIn());
+  }
+
+  function getToken() {
+    var auth = authApi();
+    return auth && typeof auth.getToken === 'function' ? auth.getToken() : null;
+  }
+
+  function showAuthModal() {
+    var auth = authApi();
+    if (auth && typeof auth.showAuthModal === 'function') auth.showAuthModal();
+  }
+
+  function isMobileLayout() {
+    return !!(window.matchMedia && window.matchMedia('(max-width: 640px)').matches);
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function escapeAttr(value) {
+    return escapeHtml(value).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function renderInline(text) {
+    return escapeHtml(text).replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  }
+
+  function renderRichText(text) {
+    var source = String(text == null ? '' : text);
+    var fence = /```([^\n`]*)\n?([\s\S]*?)```/g;
+    var output = '';
+    var lastIndex = 0;
+    var match;
+    while ((match = fence.exec(source)) !== null) {
+      output += renderInline(source.slice(lastIndex, match.index));
+      var lang = (match[1] || '').trim();
+      var code = match[2].replace(/\n$/, '');
+      output += '<pre><code' + (lang ? ' data-lang="' + escapeAttr(lang) + '"' : '') + '>' + escapeHtml(code) + '</code></pre>';
+      lastIndex = fence.lastIndex;
+    }
+    output += renderInline(source.slice(lastIndex));
+    return output;
+  }
+
+  function buildMessageNode(role, content) {
+    var wrap = document.createElement('div');
+    wrap.className = 'ai-chat-msg ai-chat-msg-' + role;
+    if (role === 'assistant') {
+      var avatar = document.createElement('span');
+      avatar.className = 'ai-chat-msg-avatar';
+      avatar.setAttribute('aria-hidden', 'true');
+      avatar.textContent = '🤖';
+      wrap.appendChild(avatar);
+    }
+    var body = document.createElement('div');
+    body.className = 'ai-chat-msg-body';
+    var text = document.createElement('div');
+    text.className = 'ai-chat-msg-text';
+    text.innerHTML = renderRichText(content);
+    body.appendChild(text);
+    wrap.appendChild(body);
+    return wrap;
+  }
+
+  function appendMessage(role, content) {
+    if (!els.messages) return null;
+    var node = buildMessageNode(role, content);
+    els.messages.appendChild(node);
+    return node;
+  }
+
+  function isNearBottom() {
+    var el = els.messages;
+    if (!el) return true;
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  }
+
+  function scrollToBottom() {
+    if (!els.messages) return;
+    els.messages.scrollTop = els.messages.scrollHeight;
+  }
+
+  function appendMessageSmart(role, content) {
+    var nearBottom = isNearBottom();
+    var node = appendMessage(role, content);
+    if (nearBottom) scrollToBottom();
+    return node;
+  }
+
+  function showSystem(message) {
+    appendMessageSmart('system', message);
+  }
+
+  function showError(message) {
+    appendMessageSmart('error', message || 'Terjadi kesalahan.');
+  }
+
+  function showWelcome() {
+    if (!els.messages) return;
+    els.messages.innerHTML = '';
+    appendMessage('assistant', 'Halo! Saya Asisten AI ArduiBlok. Tanya apa saja tentang Arduino, blok, kode, atau perangkat Anda.');
+  }
+
+  function showTyping() {
+    removeTyping();
+    if (!els.messages) return null;
+    var wrap = document.createElement('div');
+    wrap.className = 'ai-chat-msg ai-chat-msg-assistant ai-chat-msg-typing';
+    var avatar = document.createElement('span');
+    avatar.className = 'ai-chat-msg-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    avatar.textContent = '🤖';
+    var body = document.createElement('div');
+    body.className = 'ai-chat-msg-body';
+    var typing = document.createElement('div');
+    typing.className = 'ai-chat-typing';
+    typing.setAttribute('aria-label', 'Asisten sedang mengetik');
+    typing.innerHTML = '<span></span><span></span><span></span>';
+    body.appendChild(typing);
+    wrap.appendChild(avatar);
+    wrap.appendChild(body);
+    var nearBottom = isNearBottom();
+    els.messages.appendChild(wrap);
+    state.typingEl = wrap;
+    if (nearBottom) scrollToBottom();
+    return wrap;
+  }
+
+  function removeTyping() {
+    if (state.typingEl && state.typingEl.parentNode) {
+      state.typingEl.parentNode.removeChild(state.typingEl);
+    }
+    state.typingEl = null;
+  }
+
+  function ensureAssistantBubble() {
+    if (state.assistantBubble && state.assistantBubble.parentNode) return;
+    removeTyping();
+    if (!els.messages) return;
+    var wrap = document.createElement('div');
+    wrap.className = 'ai-chat-msg ai-chat-msg-assistant';
+    var avatar = document.createElement('span');
+    avatar.className = 'ai-chat-msg-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    avatar.textContent = '🤖';
+    var body = document.createElement('div');
+    body.className = 'ai-chat-msg-body';
+    var text = document.createElement('div');
+    text.className = 'ai-chat-msg-text';
+    body.appendChild(text);
+    wrap.appendChild(avatar);
+    wrap.appendChild(body);
+    els.messages.appendChild(wrap);
+    state.assistantBubble = wrap;
+    state.assistantTextEl = text;
+    state.loadedCount += 1;
+  }
+
+  function flushAssistant() {
+    if (!state.assistantBubble || !state.assistantTextEl) return;
+    var nearBottom = isNearBottom();
+    state.assistantTextEl.innerHTML = renderRichText(state.assistantText);
+    if (nearBottom) scrollToBottom();
+  }
+
+  function queueAssistantText(chunk) {
+    if (!chunk) return;
+    state.assistantText += chunk;
+    if (state.rafId !== null) return;
+    state.rafId = window.requestAnimationFrame(function () {
+      state.rafId = null;
+      flushAssistant();
+    });
+  }
+
+  function flushNow() {
+    if (state.rafId !== null) {
+      window.cancelAnimationFrame(state.rafId);
+      state.rafId = null;
+    }
+    flushAssistant();
+  }
+
+  function setSendState() {
+    if (!els.sendBtn) return;
+    els.sendBtn.disabled = state.streaming || !state.inputEnabled;
+  }
+
+  function setStreaming(value) {
+    state.streaming = !!value;
+    if (els.messages) els.messages.setAttribute('aria-busy', value ? 'true' : 'false');
+    setSendState();
+  }
+
+  function finishStream() {
+    if (!state.streaming) return;
+    state.streaming = false;
+    flushNow();
+    removeTyping();
+    if (state.assistantBubble && !state.assistantText && state.assistantBubble.parentNode) {
+      state.assistantBubble.parentNode.removeChild(state.assistantBubble);
+      state.loadedCount = Math.max(0, state.loadedCount - 1);
+    }
+    state.assistantBubble = null;
+    state.assistantTextEl = null;
+    state.assistantText = '';
+    state.abortController = null;
+    setSendState();
+    if (els.messages) els.messages.setAttribute('aria-busy', 'false');
+    if (els.input && state.inputEnabled && state.panelOpen) {
+      try { els.input.focus(); } catch (e) {}
+    }
+  }
+
+  function abortStream() {
+    if (state.abortController) {
+      try { state.abortController.abort(); } catch (e) {}
+      state.abortController = null;
+    }
+    finishStream();
+  }
+
+  function resetPagination() {
+    state.loadedCount = 0;
+    state.hasMore = false;
+    updateLoadMoreButton();
+  }
+
+  function applyEffectiveSessionId(id) {
+    if (!id) return;
+    var next = String(id);
+    if (state.sessionId === next) return;
+    state.sessionId = next;
+    resetPagination();
+  }
+
+  function handleSSEBlock(block) {
+    var eventName = 'message';
+    var dataLines = [];
+    block.split(/\r?\n/).forEach(function (line) {
+      if (!line || line.charAt(0) === ':') return;
+      var index = line.indexOf(':');
+      var field = index === -1 ? line : line.slice(0, index);
+      var value = index === -1 ? '' : line.slice(index + 1);
+      if (value.charAt(0) === ' ') value = value.slice(1);
+      if (field === 'event') eventName = value;
+      else if (field === 'data') dataLines.push(value);
+    });
+    if (!dataLines.length) return;
+    var payload;
+    try { payload = JSON.parse(dataLines.join('\n')); } catch (e) { return; }
+    if (!payload || typeof payload !== 'object') return;
+
+    if (eventName === 'meta') {
+      applyEffectiveSessionId(payload.sessionId);
+      return;
+    }
+    if (eventName === 'done') {
+      applyEffectiveSessionId(payload.sessionId);
+      if (payload.text && !state.assistantText) {
+        ensureAssistantBubble();
+        state.assistantText = String(payload.text);
+        flushNow();
+      }
+      finishStream();
+      return;
+    }
+    if (eventName === 'error') {
+      showError(payload.message || 'Terjadi kesalahan pada asisten AI.');
+      finishStream();
+      return;
+    }
+    if (eventName === 'delta') {
+      if (!state.streaming) return;
+      var chunk = payload.text == null ? '' : String(payload.text);
+      if (!chunk) return;
+      ensureAssistantBubble();
+      queueAssistantText(chunk);
+    }
+  }
+
+  function drainSSE(buffer) {
+    var match;
+    while ((match = buffer.match(/\r?\n\r?\n/)) !== null) {
+      var block = buffer.slice(0, match.index);
+      buffer = buffer.slice(match.index + match[0].length);
+      if (block.trim()) handleSSEBlock(block);
+    }
+    return buffer;
+  }
+
+  function sendMessage() {
+    if (!els.input || state.streaming || !state.inputEnabled) return;
+    var text = els.input.value.trim();
+    if (!text) return;
+    if (text.length > limits.maxChars) {
+      showError('Pesan terlalu panjang (maksimal ' + limits.maxChars + ' karakter).');
+      return;
+    }
+    appendMessageSmart('user', text);
+    state.loadedCount += 1;
+    els.input.value = '';
+    autoGrow();
+    state.assistantText = '';
+    state.assistantBubble = null;
+    state.assistantTextEl = null;
+    setStreaming(true);
+    showTyping();
+
+    var controller = window.AbortController ? new window.AbortController() : null;
+    state.abortController = controller;
+    var headers = { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' };
+    var token = getToken();
+    if (token) headers.Authorization = 'Bearer ' + token;
+    var body = { message: text };
+    if (state.sessionId) body.sessionId = state.sessionId;
+
+    fetch('/api/ai/chat', {
+      method: 'POST',
+      headers: headers,
+      body: JSON.stringify(body),
+      signal: controller ? controller.signal : undefined
+    }).then(function (response) {
+      if (response.status === 401) {
+        showAuthModal();
+        closePanel();
+        return;
+      }
+      var contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (contentType.indexOf('application/json') !== -1) {
+        return response.json().then(function (data) {
+          var message = data && (data.error || data.message);
+          showError(message || 'Permintaan gagal (' + response.status + ').');
+        }, function () {
+          showError('Permintaan gagal (' + response.status + ').');
+        });
+      }
+      if (!response.ok || !response.body || !response.body.getReader) {
+        showError('Koneksi ke server gagal. Coba lagi.');
+        return;
+      }
+      var reader = response.body.getReader();
+      var decoder = new TextDecoder('utf-8');
+      var buffer = '';
+      function pump() {
+        return reader.read().then(function (result) {
+          if (result.done) {
+            if (buffer.trim()) handleSSEBlock(buffer);
+            return;
+          }
+          if (!state.streaming) {
+            try { reader.cancel(); } catch (e) {}
+            return;
+          }
+          buffer += decoder.decode(result.value, { stream: true });
+          buffer = drainSSE(buffer);
+          return pump();
+        });
+      }
+      return pump();
+    }).catch(function (error) {
+      if (error && error.name === 'AbortError') return;
+      if (!state.streaming) return;
+      showError('Koneksi ke server gagal. Coba lagi.');
+    }).then(function () {
+      finishStream();
+    });
+  }
+
+  function autoGrow() {
+    var input = els.input;
+    if (!input) return;
+    input.style.height = 'auto';
+    var maxHeight = 104;
+    input.style.height = Math.min(input.scrollHeight, maxHeight) + 'px';
+    input.style.overflowY = input.scrollHeight > maxHeight ? 'auto' : 'hidden';
+  }
+
+  function setInputEnabled(enabled) {
+    state.inputEnabled = !!enabled;
+    if (els.input) els.input.disabled = !enabled;
+    if (els.hint) {
+      els.hint.textContent = enabled ? 'Enter kirim · Shift+Enter baris baru' : 'Asisten AI tidak tersedia.';
+    }
+    setSendState();
+  }
+
+  function updateModelBadge(model) {
+    if (!els.modelBadge) return;
+    var name = model ? String(model) : 'AI';
+    els.modelBadge.textContent = name;
+    els.modelBadge.title = model ? 'Model: ' + name : 'Model AI';
+  }
+
+  function ensureStatus() {
+    if (state.statusChecked) return;
+    var token = getToken();
+    if (!token) {
+      showAuthModal();
+      return;
+    }
+    state.statusChecked = true;
+    fetch('/api/ai/status', { headers: { Authorization: 'Bearer ' + token } }).then(function (response) {
+      if (response.status === 401) {
+        state.statusChecked = false;
+        showAuthModal();
+        closePanel();
+        return null;
+      }
+      return response.json().catch(function () { return {}; }).then(function (data) {
+        if (!response.ok) {
+          throw new Error((data && (data.error || data.message)) || 'Gagal memuat status AI.');
+        }
+        return data;
+      });
+    }).then(function (data) {
+      if (!data) return;
+      state.enabled = data.enabled !== false;
+      state.ready = data.ready !== false;
+      if (data.limits) {
+        if (data.limits.maxChars) {
+          limits.maxChars = data.limits.maxChars;
+          if (els.input) els.input.setAttribute('maxlength', String(limits.maxChars));
+        }
+        if (data.limits.contextMessages) limits.contextMessages = data.limits.contextMessages;
+        if (data.limits.pageSize) limits.pageSize = data.limits.pageSize;
+      }
+      updateModelBadge(data.model);
+      if (!state.enabled) {
+        setInputEnabled(false);
+        showSystem('Asisten AI belum diaktifkan oleh admin.');
+      } else if (!state.ready) {
+        setInputEnabled(false);
+        showSystem('Konfigurasi AI belum lengkap.');
+      } else {
+        setInputEnabled(true);
+      }
+    }).catch(function () {
+      state.statusChecked = false;
+      updateModelBadge(null);
+      showSystem('Koneksi ke server gagal. Coba lagi.');
+    });
+  }
+
+  function apiRequest(path, options) {
+    options = options || {};
+    var headers = options.headers || {};
+    var token = getToken();
+    if (token) headers.Authorization = 'Bearer ' + token;
+    if (options.body) headers['Content-Type'] = 'application/json';
+    return fetch(path, {
+      method: options.method || 'GET',
+      headers: headers,
+      body: options.body ? JSON.stringify(options.body) : undefined
+    }).then(function (response) {
+      if (response.status === 401) {
+        showAuthModal();
+        closePanel();
+        var unauthorized = new Error('unauthorized');
+        unauthorized.unauthorized = true;
+        throw unauthorized;
+      }
+      return response.json().catch(function () { return {}; }).then(function (data) {
+        if (!response.ok) {
+          var error = new Error((data && (data.error || data.message)) || 'Permintaan gagal (' + response.status + ').');
+          error.status = response.status;
+          throw error;
+        }
+        return data;
+      });
+    });
+  }
+
+  function relativeDate(value) {
+    if (!value) return '';
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return '';
+    var diff = Math.max(0, Date.now() - date.getTime()) / 1000;
+    if (diff < 60) return 'Baru saja';
+    if (diff < 3600) return Math.floor(diff / 60) + ' menit lalu';
+    if (diff < 86400) return Math.floor(diff / 3600) + ' jam lalu';
+    if (diff < 604800) return Math.floor(diff / 86400) + ' hari lalu';
+    try {
+      return date.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+    } catch (e) {
+      return date.toISOString().slice(0, 10);
+    }
+  }
+
+  function setHistoryOpen(open) {
+    state.historyOpen = !!open;
+    if (els.historyDrawer) els.historyDrawer.classList.toggle('hidden', !open);
+    if (els.historyBtn) els.historyBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) loadHistoryList();
+  }
+
+  function loadHistoryList() {
+    if (!els.historyList) return;
+    els.historyList.innerHTML = '<div class="ai-chat-history-empty">Memuat riwayat...</div>';
+    apiRequest('/api/ai/history').then(function (data) {
+      renderHistoryList((data && data.sessions) || []);
+    }).catch(function (error) {
+      if (error && error.unauthorized) return;
+      els.historyList.innerHTML = '<div class="ai-chat-history-empty">Gagal memuat riwayat.</div>';
+    });
+  }
+
+  function renderHistoryList(sessions) {
+    if (!els.historyList) return;
+    els.historyList.innerHTML = '';
+    if (!sessions.length) {
+      els.historyList.innerHTML = '<div class="ai-chat-history-empty">Belum ada riwayat.</div>';
+      return;
+    }
+    sessions.slice(0, 30).forEach(function (session) {
+      var item = document.createElement('div');
+      item.className = 'ai-chat-history-item';
+      item.setAttribute('role', 'button');
+      item.setAttribute('tabindex', '0');
+      item.setAttribute('data-session-id', session.id);
+
+      var meta = document.createElement('div');
+      meta.className = 'ai-chat-history-meta';
+      var title = document.createElement('div');
+      title.className = 'ai-chat-history-title';
+      title.textContent = session.title || 'Percakapan';
+      var sub = document.createElement('div');
+      sub.className = 'ai-chat-history-sub';
+      sub.textContent = relativeDate(session.updatedAt || session.createdAt) + ' · ' + (session.messageCount || 0) + ' pesan';
+      meta.appendChild(title);
+      meta.appendChild(sub);
+
+      var remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'ai-chat-history-del';
+      remove.title = 'Hapus percakapan';
+      remove.setAttribute('aria-label', 'Hapus percakapan');
+      remove.innerHTML = '<svg class="svg-icon" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>';
+      remove.addEventListener('click', function (event) {
+        event.stopPropagation();
+        deleteSession(session.id, item);
+      });
+
+      item.appendChild(meta);
+      item.appendChild(remove);
+      item.addEventListener('click', function () { loadSession(session.id); });
+      item.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          loadSession(session.id);
+        }
+      });
+      els.historyList.appendChild(item);
+    });
+  }
+
+  function loadSession(id) {
+    if (!id) return;
+    apiRequest('/api/ai/history/' + encodeURIComponent(id) + '?limit=' + limits.pageSize + '&offset=0').then(function (data) {
+      var session = data && data.session;
+      if (!session) return;
+      abortStream();
+      state.sessionId = session.id || id;
+      state.loadedCount = (session.messages || []).length;
+      state.hasMore = !!session.hasMore;
+      els.messages.innerHTML = '';
+      (session.messages || []).forEach(function (message) {
+        appendMessage(message.role === 'user' ? 'user' : 'assistant', message.content || '');
+      });
+      updateLoadMoreButton();
+      setHistoryOpen(false);
+      scrollToBottom();
+      if (els.input && state.inputEnabled) {
+        try { els.input.focus(); } catch (e) {}
+      }
+    }).catch(function (error) {
+      if (error && error.unauthorized) return;
+      showSystem('Gagal memuat percakapan. Coba lagi.');
+    });
+  }
+
+  function updateLoadMoreButton() {
+    if (!els.messages) return;
+    var existing = els.messages.querySelector('.ai-chat-load-more');
+    if (!state.hasMore) {
+      if (existing) existing.parentNode.removeChild(existing);
+      return;
+    }
+    if (existing) return;
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ai-chat-load-more';
+    button.textContent = 'Muat pesan lama';
+    button.addEventListener('click', loadOlder);
+    els.messages.insertBefore(button, els.messages.firstChild);
+  }
+
+  function loadOlder() {
+    if (!state.sessionId || !state.hasMore || state.loadingOlder) return;
+    state.loadingOlder = true;
+    var button = els.messages ? els.messages.querySelector('.ai-chat-load-more') : null;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Memuat...';
+    }
+    var previousHeight = els.messages ? els.messages.scrollHeight : 0;
+    var previousTop = els.messages ? els.messages.scrollTop : 0;
+    apiRequest('/api/ai/history/' + encodeURIComponent(state.sessionId) + '?limit=' + limits.pageSize + '&offset=' + state.loadedCount).then(function (data) {
+      var session = data && data.session;
+      if (!session) return;
+      state.loadedCount += (session.messages || []).length;
+      state.hasMore = !!session.hasMore;
+      if (button && button.parentNode) button.parentNode.removeChild(button);
+      var fragment = document.createDocumentFragment();
+      (session.messages || []).forEach(function (message) {
+        fragment.appendChild(buildMessageNode(message.role === 'user' ? 'user' : 'assistant', message.content || ''));
+      });
+      els.messages.insertBefore(fragment, els.messages.firstChild);
+      updateLoadMoreButton();
+      els.messages.scrollTop = previousTop + (els.messages.scrollHeight - previousHeight);
+    }).catch(function (error) {
+      if (error && error.unauthorized) return;
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'Muat pesan lama';
+      }
+      showSystem('Gagal memuat pesan lama. Coba lagi.');
+    }).then(function () {
+      state.loadingOlder = false;
+    });
+  }
+
+  function deleteSession(id, item) {
+    if (!id) return;
+    if (!window.confirm('Hapus percakapan ini? Tindakan ini tidak bisa dibatalkan.')) return;
+    apiRequest('/api/ai/history/' + encodeURIComponent(id), { method: 'DELETE' }).then(function () {
+      if (item && item.parentNode) item.parentNode.removeChild(item);
+      if (state.sessionId === id) {
+        state.sessionId = null;
+        resetPagination();
+        showWelcome();
+      }
+      if (els.historyList && !els.historyList.querySelector('.ai-chat-history-item')) {
+        els.historyList.innerHTML = '<div class="ai-chat-history-empty">Belum ada riwayat.</div>';
+      }
+    }).catch(function (error) {
+      if (error && error.unauthorized) return;
+      showError('Gagal menghapus percakapan. Coba lagi.');
+    });
+  }
+
+  function deleteAllHistory() {
+    if (!window.confirm('Hapus SEMUA riwayat percakapan? Tindakan ini tidak bisa dibatalkan.')) return;
+    apiRequest('/api/ai/history', { method: 'DELETE' }).then(function () {
+      newConversation();
+    }).catch(function (error) {
+      if (error && error.unauthorized) return;
+      showError('Gagal menghapus riwayat. Coba lagi.');
+    });
+  }
+
+  function newConversation() {
+    abortStream();
+    state.sessionId = null;
+    resetPagination();
+    setHistoryOpen(false);
+    showWelcome();
+    if (els.input) {
+      els.input.value = '';
+      autoGrow();
+      if (state.inputEnabled) {
+        try { els.input.focus(); } catch (e) {}
+      }
+    }
+  }
+
+  function syncBackdrop() {
+    if (!els.backdrop) return;
+    if (state.panelOpen && isMobileLayout()) els.backdrop.classList.remove('hidden');
+    else els.backdrop.classList.add('hidden');
+  }
+
+  function openPanel() {
+    if (!els.panel || state.panelOpen) return;
+    state.panelOpen = true;
+    els.panel.classList.remove('hidden');
+    els.panel.classList.remove('ai-chat-closing');
+    void els.panel.offsetWidth;
+    els.panel.classList.add('ai-chat-open');
+    if (els.bubble) els.bubble.setAttribute('aria-expanded', 'true');
+    syncBackdrop();
+    ensureStatus();
+    window.setTimeout(function () {
+      if (state.panelOpen && els.input && !els.input.disabled) {
+        try { els.input.focus(); } catch (e) {}
+      }
+    }, 60);
+  }
+
+  function closePanel() {
+    if (!els.panel || !state.panelOpen) return;
+    state.panelOpen = false;
+    els.panel.classList.remove('ai-chat-open');
+    els.panel.classList.add('ai-chat-closing');
+    if (els.bubble) els.bubble.setAttribute('aria-expanded', 'false');
+    if (els.backdrop) els.backdrop.classList.add('hidden');
+    setHistoryOpen(false);
+    abortStream();
+    window.setTimeout(function () {
+      if (!state.panelOpen && els.panel) {
+        els.panel.classList.add('hidden');
+        els.panel.classList.remove('ai-chat-closing');
+      }
+    }, 180);
+    if (els.bubble && !els.bubble.classList.contains('hidden')) {
+      try { els.bubble.focus(); } catch (e) {}
+    }
+  }
+
+  function onKeyDown(event) {
+    if (event.key !== 'Escape' && event.key !== 'Esc' && event.keyCode !== 27) return;
+    if (event.repeat || !state.panelOpen) return;
+    if (document.querySelector('.modal-overlay:not(.hidden)')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (state.historyOpen) {
+      setHistoryOpen(false);
+      if (els.historyBtn) {
+        try { els.historyBtn.focus(); } catch (e) {}
+      }
+      return;
+    }
+    closePanel();
+  }
+
+  function shouldSuppressBubble() {
+    if (document.fullscreenElement) return true;
+    var canvasWrap = document.getElementById('simCanvasWrap');
+    if (canvasWrap && canvasWrap.classList.contains('sim-pseudo-fs')) return true;
+    var overlays = document.querySelectorAll('.modal-overlay:not(.hidden)');
+    for (var i = 0; i < overlays.length; i++) {
+      if (overlays[i].getClientRects && overlays[i].getClientRects().length) return true;
+    }
+    return false;
+  }
+
+  function updateSuppression() {
+    if (!els.bubble) return;
+    els.bubble.classList.toggle('ai-chat-suppressed', shouldSuppressBubble());
+  }
+
+  function scheduleSuppressionCheck() {
+    if (state.suppressTimer !== null) return;
+    state.suppressTimer = window.setTimeout(function () {
+      state.suppressTimer = null;
+      updateSuppression();
+    }, 200);
+  }
+
+  function setupObserver() {
+    if (window.MutationObserver && document.body) {
+      var observer = new MutationObserver(scheduleSuppressionCheck);
+      observer.observe(document.body, {
+        attributes: true,
+        attributeFilter: ['class', 'hidden'],
+        subtree: true
+      });
+    }
+    document.addEventListener('fullscreenchange', updateSuppression);
+    document.addEventListener('webkitfullscreenchange', updateSuppression);
+  }
+
+  function updateAuthVisibility() {
+    var loggedIn = isLoggedIn();
+    if (!loggedIn) state.statusChecked = false;
+    if (els.bubble) els.bubble.classList.toggle('hidden', !loggedIn);
+    if (!loggedIn && state.panelOpen) closePanel();
+    return loggedIn;
+  }
+
+  function setupViewport() {
+    var viewport = window.visualViewport;
+    function apply() {
+      var height = viewport ? viewport.height : window.innerHeight;
+      document.documentElement.style.setProperty('--ai-chat-vvh', height + 'px');
+      if (!els.panel) return;
+      if (state.panelOpen && isMobileLayout()) els.panel.style.height = height + 'px';
+      else els.panel.style.height = '';
+    }
+    if (viewport) {
+      viewport.addEventListener('resize', apply);
+      viewport.addEventListener('scroll', apply);
+    }
+    window.addEventListener('resize', function () {
+      syncBackdrop();
+      apply();
+    });
+    window.addEventListener('orientationchange', apply);
+    apply();
+  }
+
+  function refreshState() {
+    updateAuthVisibility();
+    updateSuppression();
+  }
+
+  function cacheEls() {
+    els.bubble = document.getElementById('aiChatBubble');
+    els.bubbleDot = document.getElementById('aiChatBubbleDot');
+    els.panel = document.getElementById('aiChatPanel');
+    els.title = document.getElementById('aiChatTitle');
+    els.modelBadge = document.getElementById('aiChatModelBadge');
+    els.newBtn = document.getElementById('btnAiChatNew');
+    els.historyBtn = document.getElementById('btnAiChatHistory');
+    els.closeBtn = document.getElementById('btnAiChatClose');
+    els.historyDrawer = document.getElementById('aiChatHistoryDrawer');
+    els.historyList = document.getElementById('aiChatHistoryList');
+    els.historyCloseBtn = document.getElementById('btnAiChatHistoryClose');
+    els.deleteAllBtn = document.getElementById('btnAiChatDeleteAll');
+    els.messages = document.getElementById('aiChatMessages');
+    els.form = document.getElementById('aiChatForm');
+    els.input = document.getElementById('aiChatInput');
+    els.sendBtn = document.getElementById('aiChatSendBtn');
+    els.hint = document.getElementById('aiChatHint');
+    els.backdrop = document.getElementById('aiChatBackdrop');
+  }
+
+  function bindEvents() {
+    els.bubble.addEventListener('click', function () {
+      if (state.panelOpen) closePanel();
+      else openPanel();
+    });
+    if (els.closeBtn) els.closeBtn.addEventListener('click', closePanel);
+    if (els.backdrop) els.backdrop.addEventListener('click', function () {
+      if (state.panelOpen) closePanel();
+    });
+    if (els.newBtn) els.newBtn.addEventListener('click', newConversation);
+    if (els.historyBtn) els.historyBtn.addEventListener('click', function () {
+      setHistoryOpen(!state.historyOpen);
+    });
+    if (els.historyCloseBtn) els.historyCloseBtn.addEventListener('click', function () {
+      setHistoryOpen(false);
+    });
+    if (els.deleteAllBtn) els.deleteAllBtn.addEventListener('click', deleteAllHistory);
+    if (els.form) els.form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      sendMessage();
+    });
+    if (els.input) {
+      els.input.addEventListener('input', autoGrow);
+      els.input.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          sendMessage();
+        }
+      });
+    }
+    document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('focus', refreshState);
+    window.addEventListener('storage', refreshState);
+    window.setInterval(refreshState, 30000);
+  }
+
+  function init() {
+    if (state.initialised) return;
+    cacheEls();
+    if (!els.bubble || !els.panel || !els.messages) return;
+    state.initialised = true;
+    bindEvents();
+    setupObserver();
+    setupViewport();
+    updateAuthVisibility();
+    updateSuppression();
+    updateModelBadge(null);
+    showWelcome();
+  }
+
+  window.ArduiBlokAIChat = { init: init };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})(window, document);

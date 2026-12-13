@@ -9,6 +9,8 @@ const jwt = require('jsonwebtoken');
 const path = require('path');
 const { execSync, spawn } = require('child_process');
 const db = require('./db');
+const aiProvider = require('./ai_provider');
+const aiHistory = require('./ai_history');
 const gdriveBackup = require('./gdrive_backup');
 const { createAdminAttendanceRouter } = require('./attendance');
 
@@ -164,6 +166,13 @@ router.delete('/users/:id', (req, res) => {
       return res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan.' });
     }
 
+    // Bersihkan arsip riwayat chat AI milik pengguna yang dihapus.
+    try {
+      aiHistory.deleteUserHistory(userId);
+    } catch (e) {
+      console.warn('[admin] Gagal menghapus riwayat AI pengguna:', e.message);
+    }
+
     return res.json({ success: true, message: 'Pengguna berhasil dihapus.' });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Gagal menghapus pengguna: ' + err.message });
@@ -174,6 +183,13 @@ router.delete('/users/:id', (req, res) => {
 router.get('/backup', (req, res) => {
   try {
     const rawData = db.getRawDatabaseData();
+    // Salin dalam-dalam lalu mask API key AI agar tidak ikut terekspor ke file backup.
+    const exportData = JSON.parse(JSON.stringify(rawData));
+    if (exportData.settings && exportData.settings.ai && exportData.settings.ai.apiKey) {
+      const maskedKey = aiProvider.maskApiKey(exportData.settings.ai.apiKey);
+      if (maskedKey) exportData.settings.ai.apiKey = maskedKey;
+      else delete exportData.settings.ai.apiKey;
+    }
     const now = new Date();
     const dateStr = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const fileName = `arduiblok_db_backup_${dateStr}.json`;
@@ -186,7 +202,7 @@ router.get('/backup', (req, res) => {
         exportedBy: req.adminUser.username,
         totalUsers: (rawData.users || []).length
       },
-      database: rawData
+      database: exportData
     };
 
     res.setHeader('Content-Type', 'application/json');
@@ -547,6 +563,180 @@ router.get('/projects/:id', (req, res) => {
     return res.json({ success: true, project: proj });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Gagal memuat detail proyek: ' + err.message });
+  }
+});
+
+// ── 9. Konfigurasi & Uji Provider Asisten AI ─────────────────
+// Seluruh rute di bawah ini sudah dilindungi requireSuperAdmin di atas.
+// API key tidak pernah dikembalikan ke klien maupun ditulis ke log.
+
+// Bentuk konfigurasi AI yang aman dikirim ke klien (tanpa apiKey).
+function publicAiConfig(rawSettings) {
+  const s = rawSettings && typeof rawSettings === 'object' ? rawSettings : {};
+  return {
+    enabled: Boolean(s.enabled),
+    protocol: s.protocol || 'openai',
+    baseUrl: s.baseUrl || '',
+    model: s.model || '',
+    systemPrompt: s.systemPrompt || '',
+    temperature: s.temperature,
+    maxTokens: s.maxTokens,
+    hasApiKey: Boolean(s.apiKey),
+    apiKeyMasked: aiProvider.maskApiKey(s.apiKey || ''),
+    updatedAt: s.updatedAt || null,
+    updatedBy: s.updatedBy || null
+  };
+}
+
+// Apakah Base URL privat/LAN diizinkan (mis. Ollama di jaringan lokal).
+function aiAllowPrivateHosts() {
+  return process.env.AI_ALLOW_PRIVATE_HOSTS === 'true' || process.env.AI_ALLOW_PRIVATE_HOSTS === '1';
+}
+
+// Resolusi pengaturan untuk daftar model / uji koneksi: konfigurasi tersimpan
+// ditimpa hanya oleh field yang benar-benar dikirim dan tidak kosong.
+function resolveAiTestSettings(body) {
+  const current = db.getAiSettings();
+  const overrides = {};
+  if (body && typeof body.protocol === 'string' && body.protocol.trim()) overrides.protocol = body.protocol.trim();
+  if (body && typeof body.baseUrl === 'string' && body.baseUrl.trim()) overrides.baseUrl = body.baseUrl.trim();
+  if (body && typeof body.apiKey === 'string' && body.apiKey.trim()) overrides.apiKey = body.apiKey.trim();
+  if (body && typeof body.model === 'string' && body.model.trim()) overrides.model = body.model.trim();
+  return aiProvider.normalizeSettings({ ...current, ...overrides });
+}
+
+// Pemetaan error provider AI ke status HTTP yang sesuai.
+// generic=true menyembunyikan detail provider (dipakai rute uji koneksi).
+function sendAiProviderError(res, err, generic) {
+  const code = err && err.code;
+  const detail = err && err.message ? String(err.message) : '';
+  const message = generic ? '' : detail;
+
+  if (code === 'INVALID_URL' || code === 'UNSAFE_URL') {
+    return res.status(400).json({ success: false, error: message || 'Base URL tidak valid atau tidak diizinkan.' });
+  }
+  if (code === 'PROVIDER_TIMEOUT') {
+    return res.status(504).json({ success: false, error: message || 'Provider AI timeout saat dihubungi.' });
+  }
+  if (code === 'PROVIDER_HTTP') {
+    return res.status(502).json({ success: false, error: message || 'Provider AI menolak permintaan. Periksa model dan API key.' });
+  }
+  if (code === 'PROVIDER_NETWORK') {
+    return res.status(502).json({ success: false, error: message || 'Tidak dapat terhubung ke provider AI.' });
+  }
+  return res.status(500).json({ success: false, error: message || 'Gagal menghubungi provider AI.' });
+}
+
+router.get('/ai/config', (req, res) => {
+  try {
+    return res.json({ success: true, config: publicAiConfig(db.getAiSettings()) });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Gagal membaca konfigurasi AI: ' + err.message });
+  }
+});
+
+router.put('/ai/config', async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const current = db.getAiSettings();
+
+    // Tentukan API key baru: clearApiKey menang, lalu apiKey baru, jika tidak pertahankan yang lama.
+    let nextApiKey = current.apiKey || '';
+    let apiKeyChanged = false;
+    if (body.clearApiKey === true) {
+      nextApiKey = '';
+      apiKeyChanged = true;
+    } else if (typeof body.apiKey === 'string' && body.apiKey.trim()) {
+      nextApiKey = body.apiKey.trim();
+      apiKeyChanged = true;
+    }
+
+    const candidate = aiProvider.normalizeSettings({ ...current, ...body, apiKey: nextApiKey });
+
+    if (candidate.baseUrl) {
+      try {
+        await aiProvider.validateBaseUrl(candidate.baseUrl, { allowPrivate: aiAllowPrivateHosts() });
+      } catch (err) {
+        return res.status(400).json({ success: false, error: 'Base URL tidak valid atau tidak diizinkan: ' + err.message });
+      }
+    }
+
+    if (candidate.enabled && (!candidate.baseUrl || !candidate.model)) {
+      return res.status(400).json({ success: false, error: 'Aktifkan AI membutuhkan Base URL dan Model.' });
+    }
+
+    db.setAiSettings({
+      enabled: candidate.enabled,
+      protocol: candidate.protocol,
+      baseUrl: candidate.baseUrl,
+      model: candidate.model,
+      systemPrompt: candidate.systemPrompt,
+      temperature: candidate.temperature,
+      maxTokens: candidate.maxTokens,
+      ...(apiKeyChanged ? { apiKey: nextApiKey } : {}),
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.adminUser.username || req.adminUser.email
+    });
+
+    return res.json({ success: true, config: publicAiConfig(db.getAiSettings()) });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Gagal menyimpan konfigurasi AI: ' + err.message });
+  }
+});
+
+router.post('/ai/models', async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const settings = resolveAiTestSettings(body);
+
+    try {
+      await aiProvider.validateBaseUrl(settings.baseUrl, { allowPrivate: aiAllowPrivateHosts() });
+    } catch (err) {
+      return res.status(400).json({ success: false, error: 'Base URL tidak valid atau tidak diizinkan: ' + err.message });
+    }
+
+    const models = await aiProvider.listModels(settings);
+    return res.json({ success: true, models });
+  } catch (err) {
+    return sendAiProviderError(res, err, false);
+  }
+});
+
+router.post('/ai/test', async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const settings = resolveAiTestSettings(body);
+
+    try {
+      await aiProvider.validateBaseUrl(settings.baseUrl, { allowPrivate: aiAllowPrivateHosts() });
+    } catch (err) {
+      return res.status(400).json({ success: false, error: 'Base URL tidak valid atau tidak diizinkan: ' + err.message });
+    }
+
+    const started = Date.now();
+    const result = await aiProvider.completeChat(
+      settings,
+      [{ role: 'user', content: 'Balas dengan satu kata: OK' }],
+      { timeoutMs: 30000 }
+    );
+
+    return res.json({
+      success: true,
+      reply: String((result && result.text) || '').slice(0, 500),
+      latencyMs: Date.now() - started,
+      model: settings.model
+    });
+  } catch (err) {
+    return sendAiProviderError(res, err, true);
+  }
+});
+
+router.delete('/ai/config/key', (req, res) => {
+  try {
+    db.clearAiApiKey();
+    return res.json({ success: true, config: publicAiConfig(db.getAiSettings()) });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Gagal menghapus API key AI: ' + err.message });
   }
 });
 

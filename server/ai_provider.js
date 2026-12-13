@@ -1,0 +1,803 @@
+/**
+ * ArduiBlok — Adapter Provider AI (server/ai_provider.js)
+ *
+ * Modul daun (leaf module): TIDAK boleh me-require ./admin, ./auth, atau ./db
+ * agar tidak terjadi require cycle. Konfigurasi diterima sebagai argumen
+ * (bentuknya sama dengan db.getAiSettings()).
+ *
+ * Tanggung jawab:
+ * 1. Normalisasi & masking pengaturan provider.
+ * 2. Proteksi SSRF untuk Base URL yang diisi superadmin (cek DNS + rentang IP privat).
+ * 3. Penyusunan request chat / daftar model untuk OpenAI, Anthropic, Gemini, Ollama.
+ * 4. Streaming respons (SSE / NDJSON) dan pembacaan daftar model.
+ */
+
+'use strict';
+
+const dns = require('dns');
+
+/** Daftar protokol provider yang didukung. */
+const PROTOCOLS = ['openai', 'anthropic', 'gemini', 'ollama'];
+
+/** Preset Base URL bawaan untuk tiap protokol. */
+const PROVIDER_PRESETS = {
+  openai: { label: 'OpenAI Compatible', baseUrl: 'https://api.openai.com/v1' },
+  anthropic: { label: 'Anthropic Claude', baseUrl: 'https://api.anthropic.com' },
+  gemini: { label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com' },
+  ollama: { label: 'Ollama (Lokal)', baseUrl: 'http://localhost:11434' }
+};
+
+/**
+ * Error khusus provider AI. Rute admin bisa memeriksa .code dan .status.
+ */
+class ProviderError extends Error {
+  constructor(message, code, status) {
+    super(message);
+    this.name = 'ProviderError';
+    this.code = code || 'PROVIDER_ERROR';
+    this.status = status;
+  }
+}
+
+/** Buat Error biasa dengan properti .code (dipakai validasi URL). */
+function codedError(message, code) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+/** Potong teks panjang agar aman ditampilkan di pesan error. */
+function truncate(value, max = 300) {
+  const text = String(value == null ? '' : value);
+  if (text.length <= max) return text;
+  return text.slice(0, max) + '…';
+}
+
+/** Ganti kemunculan API key di teks agar tidak pernah bocor ke error/log. */
+function redactKey(value, apiKey) {
+  const text = String(value == null ? '' : value);
+  const key = String(apiKey == null ? '' : apiKey).trim();
+  if (!key) return text;
+  return text.split(key).join('••••');
+}
+
+/** Buat ProviderError untuk respons HTTP non-2xx tanpa membocorkan API key. */
+function httpError(status, bodyText, apiKey) {
+  const cleaned = redactKey(bodyText, apiKey).replace(/\s+/g, ' ').trim();
+  const message = 'Provider AI menolak permintaan (HTTP ' + status + ')' + (cleaned ? ': ' + truncate(cleaned, 300) : '.');
+  return new ProviderError(message, 'PROVIDER_HTTP', status);
+}
+
+/** Ubah error jaringan/AbortError fetch menjadi ProviderError yang informatif. */
+function wrapFetchError(err, apiKey) {
+  const isAbort = Boolean(err) && (err.name === 'AbortError' || err.name === 'TimeoutError');
+  const code = isAbort ? 'PROVIDER_TIMEOUT' : 'PROVIDER_NETWORK';
+  const base = isAbort ? 'Permintaan ke provider AI timeout.' : 'Tidak dapat terhubung ke provider AI.';
+  const cause = err && err.cause ? (err.cause.code || err.cause.message) : (err && err.message);
+  const detail = cause ? ' (' + truncate(redactKey(String(cause), apiKey), 200) + ')' : '';
+  return new ProviderError(base + detail, code);
+}
+
+/** Baca body respons (maks 4000 karakter) tanpa melempar error. */
+async function safeReadBody(response) {
+  try {
+    const text = await response.text();
+    return String(text == null ? '' : text).slice(0, 4000);
+  } catch (err) {
+    return '';
+  }
+}
+
+/** Deteksi respons redirect (status 3xx, opaqueredirect, atau header Location). */
+function isRedirectResponse(response) {
+  if (!response) return false;
+  if (response.type === 'opaqueredirect') return true;
+  if (response.status >= 300 && response.status < 400) return true;
+  try {
+    const location = response.headers && typeof response.headers.get === 'function'
+      ? response.headers.get('location')
+      : null;
+    if (location && !response.ok) return true;
+  } catch (err) {
+    // header tidak dapat dibaca: anggap bukan redirect
+  }
+  return false;
+}
+
+/** ProviderError untuk redirect yang tidak diizinkan (proteksi SSRF). */
+function redirectError(response) {
+  const status = response && response.status ? response.status : 302;
+  return new ProviderError(
+    'Redirect dari provider AI tidak diizinkan (HTTP ' + status + ').',
+    'PROVIDER_HTTP',
+    302
+  );
+}
+
+/**
+ * Normalisasi pengaturan AI menjadi objek polos yang aman dipakai.
+ * @param {object} raw
+ * @returns {{enabled: boolean, protocol: string, baseUrl: string, apiKey: string, model: string, systemPrompt: string, temperature: number, maxTokens: number}}
+ */
+function normalizeSettings(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+
+  const protocolRaw = String(src.protocol == null ? '' : src.protocol).trim().toLowerCase();
+  const protocol = PROTOCOLS.includes(protocolRaw) ? protocolRaw : 'openai';
+
+  const baseUrl = String(src.baseUrl == null ? '' : src.baseUrl).trim().replace(/\/+$/, '');
+  const apiKey = String(src.apiKey == null ? '' : src.apiKey).trim();
+  const model = String(src.model == null ? '' : src.model).trim();
+  const systemPrompt = String(src.systemPrompt == null ? '' : src.systemPrompt).slice(0, 4000);
+
+  const rawTemperature = src.temperature;
+  let temperature = rawTemperature === undefined || rawTemperature === null || rawTemperature === ''
+    ? 0.7
+    : Number(rawTemperature);
+  if (!Number.isFinite(temperature)) temperature = 0.7;
+  temperature = Math.min(2, Math.max(0, temperature));
+
+  const rawMaxTokens = src.maxTokens;
+  let maxTokens = rawMaxTokens === undefined || rawMaxTokens === null || rawMaxTokens === ''
+    ? 1024
+    : parseInt(rawMaxTokens, 10);
+  if (!Number.isFinite(maxTokens)) maxTokens = 1024;
+  maxTokens = Math.min(8192, Math.max(64, Math.trunc(maxTokens)));
+
+  return {
+    enabled: Boolean(src.enabled),
+    protocol,
+    baseUrl,
+    apiKey,
+    model,
+    systemPrompt,
+    temperature,
+    maxTokens
+  };
+}
+
+/**
+ * Masking API key. Tidak pernah mengembalikan key utuh.
+ * @param {string} key
+ * @returns {string}
+ */
+function maskApiKey(key) {
+  const value = String(key == null ? '' : key).trim();
+  if (!value) return '';
+  if (value.length <= 10) return '••••' + value.slice(-2);
+  return value.slice(0, 4) + '••••' + value.slice(-4);
+}
+
+/* ----------------------------------------------------------------------------
+ * Deteksi IP privat / terlarang
+ * ------------------------------------------------------------------------- */
+
+/** Parse IPv4 ketat menjadi array 4 oktet, atau null. */
+function parseIpv4(value) {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(value == null ? '' : value));
+  if (!match) return null;
+  const parts = match.slice(1).map(Number);
+  if (parts.some((part) => part > 255)) return null;
+  return parts;
+}
+
+/** Cek apakah IPv4 termasuk loopback/privat/link-local/CGNAT/0.0.0.0. */
+function isUnsafeIpv4(parts) {
+  const [a, b, c, d] = parts;
+  if (a === 0 && b === 0 && c === 0 && d === 0) return true; // 0.0.0.0
+  if (a === 127) return true; // loopback 127.0.0.0/8
+  if (a === 10) return true; // privat 10/8
+  if (a === 172 && b >= 16 && b <= 31) return true; // privat 172.16/12
+  if (a === 192 && b === 168) return true; // privat 192.168/16
+  if (a === 169 && b === 254) return true; // link-local 169.254/16
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64/10
+  return false;
+}
+
+/** Kembangkan IPv6 (termasuk bentuk :: dan IPv4 tertanam) menjadi 8 word 16-bit. */
+function expandIpv6(value) {
+  let str = String(value == null ? '' : value).trim().toLowerCase().split('%')[0];
+  if (!str.includes(':')) return null;
+
+  const v4match = /^(.*:)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(str);
+  if (v4match) {
+    const v4 = parseIpv4(v4match[2]);
+    if (!v4) return null;
+    str = v4match[1] + ((v4[0] << 8) | v4[1]).toString(16) + ':' + ((v4[2] << 8) | v4[3]).toString(16);
+  }
+
+  const halves = str.split('::');
+  if (halves.length > 2) return null;
+
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  if (halves.length === 1 && left.length !== 8) return null;
+
+  const fill = 8 - left.length - right.length;
+  if (fill < 0) return null;
+
+  const groups = left.concat(new Array(fill).fill('0'), right);
+  if (groups.length !== 8) return null;
+
+  const words = [];
+  for (const group of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(group)) return null;
+    words.push(parseInt(group, 16));
+  }
+  return words;
+}
+
+/** Cek apakah IPv6 termasuk loopback/unspecified/link-local/unique-local. */
+function isUnsafeIpv6(words) {
+  const w0 = words[0];
+  if ((w0 & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
+  if ((w0 & 0xfe00) === 0xfc00) return true; // unique-local fc00::/7
+  if (words.slice(0, 7).every((word) => word === 0)) return true; // :: dan ::1
+  if (words.slice(0, 6).every((word) => word === 0)) {
+    // IPv4-compatible (deprecated), mis. ::127.0.0.1
+    return isUnsafeIpv4([words[6] >> 8, words[6] & 0xff, words[7] >> 8, words[7] & 0xff]);
+  }
+  if (words.slice(0, 5).every((word) => word === 0) && words[5] === 0xffff) {
+    // IPv4-mapped, mis. ::ffff:127.0.0.1
+    return isUnsafeIpv4([words[6] >> 8, words[6] & 0xff, words[7] >> 8, words[7] & 0xff]);
+  }
+  return false;
+}
+
+/** Lepas kurung siku IPv6. */
+function stripBrackets(host) {
+  const value = String(host == null ? '' : host).trim().toLowerCase();
+  return value.startsWith('[') && value.endsWith(']') ? value.slice(1, -1) : value;
+}
+
+/**
+ * Cek literal IP. Return true (terlarang), false (aman), atau null (bukan literal IP).
+ */
+function checkIpLiteral(host) {
+  const v4 = parseIpv4(host);
+  if (v4) return isUnsafeIpv4(v4);
+  const v6 = expandIpv6(host);
+  if (v6) return isUnsafeIpv6(v6);
+  return null;
+}
+
+/* ----------------------------------------------------------------------------
+ * Validasi Base URL (proteksi SSRF)
+ * ------------------------------------------------------------------------- */
+
+/** Batas waktu pemeriksaan DNS saat validasi Base URL. */
+const DNS_LOOKUP_TIMEOUT_MS = 5000;
+
+/**
+ * dns.promises.lookup dengan batas waktu; lookup yang menggantung tidak boleh
+ * menahan validasi selamanya (fail-closed).
+ */
+async function lookupHost(host, timeoutMs = DNS_LOOKUP_TIMEOUT_MS) {
+  let timer = null;
+  try {
+    return await Promise.race([
+      dns.promises.lookup(host, { all: true }),
+      new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(codedError('Pemeriksaan DNS timeout.', 'UNSAFE_URL'));
+        }, timeoutMs);
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Validasi Base URL sebelum request keluar: harus http/https, host publik,
+ * kecuali AI_ALLOW_PRIVATE_HOSTS=true/1 (mis. Ollama di LAN).
+ * @param {string} urlString
+ * @param {{allowPrivate?: boolean}} [options]
+ * @returns {Promise<URL>}
+ */
+async function validateBaseUrl(urlString, options = {}) {
+  const allowPrivate = Boolean(options && options.allowPrivate);
+
+  let parsed;
+  try {
+    parsed = new URL(String(urlString == null ? '' : urlString).trim());
+  } catch (err) {
+    throw codedError('Base URL tidak valid. Gunakan URL lengkap http:// atau https://.', 'INVALID_URL');
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw codedError('Base URL harus menggunakan http:// atau https://.', 'INVALID_URL');
+  }
+
+  const envAllow = process.env.AI_ALLOW_PRIVATE_HOSTS;
+  const permitPrivate = allowPrivate || envAllow === 'true' || envAllow === '1';
+  if (permitPrivate) return parsed;
+
+  const host = stripBrackets(parsed.hostname);
+  if (!host) {
+    throw codedError('Base URL tidak memiliki host yang valid.', 'INVALID_URL');
+  }
+
+  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw codedError('Host lokal/privat tidak diizinkan untuk Base URL.', 'UNSAFE_URL');
+  }
+
+  const literalCheck = checkIpLiteral(host);
+  if (literalCheck === true) {
+    throw codedError('Alamat IP privat/loopback tidak diizinkan untuk Base URL.', 'UNSAFE_URL');
+  }
+
+  if (literalCheck === null) {
+    let records;
+    try {
+      records = await lookupHost(host);
+    } catch (err) {
+      if (err && err.code === 'UNSAFE_URL' && err.message === 'Pemeriksaan DNS timeout.') throw err;
+      throw codedError('Host Base URL tidak dapat diverifikasi (DNS gagal).', 'UNSAFE_URL');
+    }
+    for (const record of records || []) {
+      const address = stripBrackets(record && record.address);
+      if (checkIpLiteral(address)) {
+        throw codedError('Host Base URL mengarah ke alamat IP privat/loopback.', 'UNSAFE_URL');
+      }
+    }
+  }
+
+  return parsed;
+}
+
+/* ----------------------------------------------------------------------------
+ * Penyusunan URL & request
+ * ------------------------------------------------------------------------- */
+
+/** Gabungkan base (tanpa slash akhir) dengan path. */
+function joinUrl(base, path) {
+  return String(base == null ? '' : base).replace(/\/+$/, '') + path;
+}
+
+/** Gabungkan base dengan path versi API (/v1), tanpa menduplikasi bila base sudah berakhiran /v1. */
+function apiUrl(base, suffix) {
+  const clean = String(base == null ? '' : base).replace(/\/+$/, '');
+  if (/\/v1$/i.test(clean)) return clean + suffix;
+  return clean + '/v1' + suffix;
+}
+
+/** Ambil hanya pesan user/assistant dengan konten string. */
+function normalizeMessages(messages) {
+  if (!Array.isArray(messages)) return [];
+  return messages
+    .filter((message) => message && (message.role === 'user' || message.role === 'assistant') && message.content != null)
+    .map((message) => ({ role: message.role, content: String(message.content) }));
+}
+
+/**
+ * Anthropic: gabungkan peran berurutan yang sama dengan '\n\n',
+ * buang pesan assistant di awal.
+ */
+function mergeAnthropicMessages(messages) {
+  const merged = [];
+  for (const message of messages) {
+    if (!merged.length && message.role === 'assistant') continue;
+    const last = merged[merged.length - 1];
+    if (last && last.role === message.role) {
+      last.content += '\n\n' + message.content;
+    } else {
+      merged.push({ role: message.role, content: message.content });
+    }
+  }
+  return merged;
+}
+
+/**
+ * Gemini: ubah peran (assistant -> model), gabungkan turn berurutan yang sama,
+ * buang turn model di awal.
+ */
+function mergeGeminiContents(messages) {
+  const merged = [];
+  for (const message of messages) {
+    const role = message.role === 'assistant' ? 'model' : 'user';
+    if (!merged.length && role === 'model') continue;
+    const last = merged[merged.length - 1];
+    if (last && last.role === role) {
+      last.parts[0].text += '\n\n' + message.content;
+    } else {
+      merged.push({ role, parts: [{ text: message.content }] });
+    }
+  }
+  return merged;
+}
+
+/**
+ * Susun request chat sesuai protokol.
+ * @param {object} settings
+ * @param {Array<{role: string, content: string}>} messages
+ * @param {{stream?: boolean}} [options]
+ * @returns {{url: string, headers: object, body: object}}
+ */
+function buildChatRequest(settings, messages, { stream = true } = {}) {
+  const cfg = normalizeSettings(settings);
+  const normalized = normalizeMessages(messages);
+  const base = cfg.baseUrl;
+
+  if (cfg.protocol === 'anthropic') {
+    const body = {
+      model: cfg.model,
+      max_tokens: cfg.maxTokens,
+      temperature: cfg.temperature,
+      stream,
+      messages: mergeAnthropicMessages(normalized)
+    };
+    if (cfg.systemPrompt) body.system = cfg.systemPrompt;
+    return {
+      url: apiUrl(base, '/messages'),
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': cfg.apiKey,
+        'anthropic-version': '2023-06-01'
+      },
+      body
+    };
+  }
+
+  if (cfg.protocol === 'gemini') {
+    const action = stream ? ':streamGenerateContent?alt=sse&key=' : ':generateContent?key=';
+    const body = {
+      contents: mergeGeminiContents(normalized),
+      generationConfig: {
+        temperature: cfg.temperature,
+        maxOutputTokens: cfg.maxTokens
+      }
+    };
+    if (cfg.systemPrompt) {
+      body.systemInstruction = { parts: [{ text: cfg.systemPrompt }] };
+    }
+    return {
+      url: joinUrl(base, '/v1beta/models/' + encodeURIComponent(cfg.model) + action + encodeURIComponent(cfg.apiKey)),
+      headers: { 'content-type': 'application/json' },
+      body
+    };
+  }
+
+  if (cfg.protocol === 'ollama') {
+    const list = normalized.slice();
+    if (cfg.systemPrompt) list.unshift({ role: 'system', content: cfg.systemPrompt });
+    return {
+      url: joinUrl(base, '/api/chat'),
+      headers: { 'content-type': 'application/json' },
+      body: {
+        model: cfg.model,
+        messages: list,
+        stream,
+        options: {
+          temperature: cfg.temperature,
+          num_predict: cfg.maxTokens
+        }
+      }
+    };
+  }
+
+  // openai (default)
+  const list = normalized.slice();
+  if (cfg.systemPrompt) list.unshift({ role: 'system', content: cfg.systemPrompt });
+  const headers = { 'content-type': 'application/json' };
+  if (cfg.apiKey) headers.Authorization = 'Bearer ' + cfg.apiKey;
+  return {
+    url: joinUrl(base, '/chat/completions'),
+    headers,
+    body: {
+      model: cfg.model,
+      messages: list,
+      temperature: cfg.temperature,
+      max_tokens: cfg.maxTokens,
+      stream
+    }
+  };
+}
+
+/**
+ * Susun request daftar model sesuai protokol.
+ * @param {object} settings
+ * @returns {{url: string, headers: object, method: 'GET'}}
+ */
+function buildModelsRequest(settings) {
+  const cfg = normalizeSettings(settings);
+  const base = cfg.baseUrl;
+
+  if (cfg.protocol === 'anthropic') {
+    return {
+      url: apiUrl(base, '/models'),
+      headers: {
+        'x-api-key': cfg.apiKey,
+        'anthropic-version': '2023-06-01'
+      },
+      method: 'GET'
+    };
+  }
+
+  if (cfg.protocol === 'gemini') {
+    return {
+      url: joinUrl(base, '/v1beta/models?key=' + encodeURIComponent(cfg.apiKey)),
+      headers: {},
+      method: 'GET'
+    };
+  }
+
+  if (cfg.protocol === 'ollama') {
+    return {
+      url: joinUrl(base, '/api/tags'),
+      headers: {},
+      method: 'GET'
+    };
+  }
+
+  const headers = {};
+  if (cfg.apiKey) headers.Authorization = 'Bearer ' + cfg.apiKey;
+  return {
+    url: joinUrl(base, '/models'),
+    headers,
+    method: 'GET'
+  };
+}
+
+/**
+ * Parse payload daftar model menjadi array id unik, terurut, maks 200.
+ * @param {string} protocol
+ * @param {object} data
+ * @returns {string[]}
+ */
+function parseModelsResponse(protocol, data) {
+  const proto = PROTOCOLS.includes(protocol) ? protocol : 'openai';
+  const ids = [];
+  const push = (value) => {
+    if (typeof value === 'string' && value.trim()) ids.push(value.trim());
+  };
+
+  if (data && typeof data === 'object') {
+    if (proto === 'gemini') {
+      if (Array.isArray(data.models)) {
+        data.models.forEach((item) => {
+          if (item && item.name) push(String(item.name).replace(/^models\//, ''));
+        });
+      }
+    } else if (proto === 'ollama') {
+      if (Array.isArray(data.models)) {
+        data.models.forEach((item) => push(item && item.name));
+      }
+    } else if (Array.isArray(data.data)) {
+      data.data.forEach((item) => push(item && item.id));
+    }
+  }
+
+  return Array.from(new Set(ids)).sort().slice(0, 200);
+}
+
+/**
+ * Ambil daftar model dari provider.
+ * @param {object} settings
+ * @param {{timeoutMs?: number}} [options]
+ * @returns {Promise<string[]>}
+ */
+async function listModels(settings, { timeoutMs = 20000 } = {}) {
+  const cfg = normalizeSettings(settings);
+  const request = buildModelsRequest(cfg);
+
+  await validateBaseUrl(cfg.baseUrl);
+
+  let response;
+  try {
+    response = await fetch(request.url, {
+      method: request.method,
+      headers: request.headers,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+  } catch (err) {
+    throw wrapFetchError(err, cfg.apiKey);
+  }
+
+  if (isRedirectResponse(response)) {
+    throw redirectError(response);
+  }
+
+  if (!response.ok) {
+    const bodyText = await safeReadBody(response);
+    throw httpError(response.status, bodyText, cfg.apiKey);
+  }
+
+  let data;
+  try {
+    data = await response.json();
+  } catch (err) {
+    throw new ProviderError('Respons daftar model dari provider tidak dapat dibaca (bukan JSON valid).', 'PROVIDER_PARSE', response.status);
+  }
+
+  return parseModelsResponse(cfg.protocol, data);
+}
+
+/**
+ * Streaming chat. Mengembalikan teks lengkap dan status abort.
+ * @param {object} settings
+ * @param {Array<{role: string, content: string}>} messages
+ * @param {{signal?: AbortSignal, onDelta?: function(string): void, timeoutMs?: number}} [options]
+ * @returns {Promise<{text: string, aborted: boolean}>}
+ */
+async function streamChat(settings, messages, { signal, onDelta, timeoutMs = 120000 } = {}) {
+  const cfg = normalizeSettings(settings);
+  const request = buildChatRequest(cfg, messages, { stream: true });
+
+  await validateBaseUrl(cfg.baseUrl);
+
+  const controller = new AbortController();
+  const abort = () => {
+    if (!controller.signal.aborted) controller.abort();
+  };
+  if (signal) {
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+  }
+  const timer = setTimeout(abort, timeoutMs);
+
+  let text = '';
+  let reader = null;
+  let finished = false;
+
+  const emit = (piece) => {
+    if (!piece) return;
+    text += piece;
+    if (typeof onDelta === 'function') onDelta(piece);
+  };
+
+  const handleLine = (rawLine) => {
+    const line = String(rawLine == null ? '' : rawLine).replace(/\r$/, '');
+    if (!line.trim()) return false;
+
+    if (cfg.protocol === 'ollama') {
+      let payload;
+      try {
+        payload = JSON.parse(line);
+      } catch (err) {
+        return false;
+      }
+      if (payload && payload.error) {
+        throw new ProviderError(
+          'Provider Ollama: ' + truncate(redactKey(String(payload.error), cfg.apiKey), 300),
+          'PROVIDER_HTTP'
+        );
+      }
+      if (payload && payload.message && typeof payload.message.content === 'string') {
+        emit(payload.message.content);
+      }
+      return Boolean(payload && payload.done);
+    }
+
+    if (!line.startsWith('data:')) return false;
+    const dataStr = line.slice(5).trim();
+    if (!dataStr) return false;
+    if (dataStr === '[DONE]') return true;
+
+    let payload;
+    try {
+      payload = JSON.parse(dataStr);
+    } catch (err) {
+      return false;
+    }
+
+    let piece = '';
+    if (cfg.protocol === 'gemini') {
+      const candidate = payload && payload.candidates && payload.candidates[0];
+      const parts = candidate && candidate.content && Array.isArray(candidate.content.parts) ? candidate.content.parts : [];
+      piece = parts.map((part) => (part && typeof part.text === 'string' ? part.text : '')).join('');
+    } else if (cfg.protocol === 'anthropic') {
+      if (payload && payload.type === 'content_block_delta' && payload.delta && typeof payload.delta.text === 'string') {
+        piece = payload.delta.text;
+      }
+    } else {
+      const choice = payload && payload.choices && payload.choices[0];
+      if (choice) {
+        if (choice.delta && typeof choice.delta.content === 'string') piece = choice.delta.content;
+        else if (choice.message && typeof choice.message.content === 'string') piece = choice.message.content;
+      }
+    }
+
+    emit(piece);
+    return false;
+  };
+
+  try {
+    const response = await fetch(request.url, {
+      method: 'POST',
+      headers: request.headers,
+      body: JSON.stringify(request.body),
+      redirect: 'manual',
+      signal: controller.signal
+    });
+
+    if (isRedirectResponse(response)) {
+      throw redirectError(response);
+    }
+
+    if (!response.ok) {
+      const bodyText = await safeReadBody(response);
+      throw httpError(response.status, bodyText, cfg.apiKey);
+    }
+
+    if (!response.body) {
+      const raw = await response.text();
+      for (const line of String(raw).split('\n')) {
+        if (handleLine(line)) break;
+      }
+      finished = true;
+    } else {
+      reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let streamDone = false;
+
+      while (!streamDone) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let newlineIndex;
+        while ((newlineIndex = buffer.indexOf('\n')) !== -1) {
+          const line = buffer.slice(0, newlineIndex);
+          buffer = buffer.slice(newlineIndex + 1);
+          if (handleLine(line)) {
+            streamDone = true;
+            break;
+          }
+        }
+      }
+
+      if (!streamDone && buffer.trim()) handleLine(buffer);
+      finished = true;
+    }
+  } catch (err) {
+    if (controller.signal.aborted) {
+      return { text, aborted: true };
+    }
+    if (err instanceof ProviderError) throw err;
+    throw wrapFetchError(err, cfg.apiKey);
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', abort);
+    if (reader && !finished) {
+      try {
+        Promise.resolve(reader.cancel()).catch(() => {});
+      } catch (err) {
+        // abaikan
+      }
+    }
+  }
+
+  return { text, aborted: false };
+}
+
+/**
+ * Wrapper non-streaming untuk tombol "Test Koneksi" di panel admin.
+ * @param {object} settings
+ * @param {Array<{role: string, content: string}>} messages
+ * @param {object} [opts]
+ * @returns {Promise<{text: string}>}
+ */
+async function completeChat(settings, messages, opts = {}) {
+  const options = Object.assign({}, opts);
+  delete options.onDelta;
+  const result = await streamChat(settings, messages, options);
+  return { text: result.text };
+}
+
+module.exports = {
+  PROTOCOLS,
+  PROVIDER_PRESETS,
+  ProviderError,
+  normalizeSettings,
+  maskApiKey,
+  validateBaseUrl,
+  buildChatRequest,
+  buildModelsRequest,
+  parseModelsResponse,
+  listModels,
+  streamChat,
+  completeChat
+};

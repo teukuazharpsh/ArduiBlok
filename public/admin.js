@@ -13,6 +13,9 @@
   let updaterBranchSelect, updaterActiveBranch, updaterStatusBadge, updaterLocalCommit, updaterLocalDate;
   let updaterRemoteCol, updaterRemoteCommit, updaterBehindCount, updaterCommitMessage;
   let btnCheckUpdate, btnApplyUpdate, updaterLogBox, updaterLogContent, btnCloseUpdaterLog;
+  let adminAiEnabled, adminAiProtocol, adminAiBaseUrl, adminAiApiKey, btnAdminAiClearKey, adminAiModel;
+  let btnAdminAiLoadModels, adminAiSystemPrompt, adminAiTemperature, adminAiMaxTokens, adminAiConfigStatus;
+  let btnAdminAiSave, btnAdminAiTest, adminAiKeyHint, cachedAiConfig = null;
   let cachedUpdateInfo = null;
   let adminRefreshInterval = null;
 
@@ -141,6 +144,32 @@
         loadGdriveStatus();
       }
     });
+
+    // Event: Konfigurasi AI Provider
+    adminAiEnabled = document.getElementById('adminAiEnabled');
+    adminAiProtocol = document.getElementById('adminAiProtocol');
+    adminAiBaseUrl = document.getElementById('adminAiBaseUrl');
+    adminAiApiKey = document.getElementById('adminAiApiKey');
+    btnAdminAiClearKey = document.getElementById('btnAdminAiClearKey');
+    adminAiModel = document.getElementById('adminAiModel');
+    btnAdminAiLoadModels = document.getElementById('btnAdminAiLoadModels');
+    adminAiSystemPrompt = document.getElementById('adminAiSystemPrompt');
+    adminAiTemperature = document.getElementById('adminAiTemperature');
+    adminAiMaxTokens = document.getElementById('adminAiMaxTokens');
+    adminAiConfigStatus = document.getElementById('adminAiConfigStatus');
+    btnAdminAiSave = document.getElementById('btnAdminAiSave');
+    btnAdminAiTest = document.getElementById('btnAdminAiTest');
+    adminAiKeyHint = document.getElementById('adminAiKeyHint');
+
+    if (adminAiProtocol) {
+      adminAiProtocol.addEventListener('change', () => {
+        if (adminAiBaseUrl) adminAiBaseUrl.placeholder = AI_PROTOCOL_PRESETS[adminAiProtocol.value] || '';
+      });
+    }
+    if (btnAdminAiLoadModels) btnAdminAiLoadModels.addEventListener('click', () => loadAiModels());
+    if (btnAdminAiSave) btnAdminAiSave.addEventListener('click', saveAiConfig);
+    if (btnAdminAiTest) btnAdminAiTest.addEventListener('click', testAiConfig);
+    if (btnAdminAiClearKey) btnAdminAiClearKey.addEventListener('click', clearAiApiKey);
 
     // Event: Pembaca Program Cloud Seluruh User
     const inpProjSearch = document.getElementById('adminProjectSearchInput');
@@ -277,6 +306,10 @@
     await loadServerStats();
     await loadUsersList();
     await loadBranchesList();
+    await loadAiConfig();
+    if (cachedAiConfig && cachedAiConfig.baseUrl && cachedAiConfig.model) {
+      loadAiModels(true);
+    }
     await loadGdriveStatus();
     await loadAdminProjectsList();
 
@@ -1157,6 +1190,223 @@
         btn.disabled = false;
         btn.textContent = '🔄 Restart Node STB';
       }
+    }
+  }
+
+  // ── 8. Konfigurasi Provider AI (Asisten AI ArduiBlok) ────────
+  const AI_PROTOCOL_PRESETS = {
+    openai: 'https://api.openai.com/v1',
+    anthropic: 'https://api.anthropic.com',
+    gemini: 'https://generativelanguage.googleapis.com',
+    ollama: 'http://localhost:11434'
+  };
+
+  function setAiStatus(msg) {
+    if (adminAiConfigStatus) adminAiConfigStatus.textContent = msg || '';
+  }
+
+  function renderAiKeyHint(cfg) {
+    if (!adminAiKeyHint) return;
+    if (!cfg) {
+      adminAiKeyHint.textContent = 'Belum dikonfigurasi.';
+      return;
+    }
+    const parts = [];
+    if (cfg.hasApiKey) parts.push('Kunci tersimpan: ' + (cfg.apiKeyMasked || '(tersimpan)'));
+    if (cfg.updatedBy) parts.push('oleh ' + cfg.updatedBy);
+    if (cfg.updatedAt) parts.push('pada ' + formatRelativeTime(cfg.updatedAt));
+    adminAiKeyHint.textContent = parts.length ? parts.join(' · ') : 'Belum dikonfigurasi.';
+  }
+
+  async function loadAiConfig() {
+    try {
+      const res = await fetch('/api/admin/ai/config', { headers: getAuthHeader() });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.config) {
+        throw new Error((data && data.error) || 'Gagal memuat konfigurasi AI (Status ' + res.status + ')');
+      }
+      const cfg = data.config;
+      cachedAiConfig = cfg;
+      if (adminAiEnabled) adminAiEnabled.checked = !!cfg.enabled;
+      if (adminAiProtocol) adminAiProtocol.value = cfg.protocol || 'openai';
+      if (adminAiBaseUrl) {
+        adminAiBaseUrl.value = cfg.baseUrl || '';
+        adminAiBaseUrl.placeholder = AI_PROTOCOL_PRESETS[(adminAiProtocol && adminAiProtocol.value) || cfg.protocol] || '';
+      }
+      if (adminAiModel) {
+        const current = cfg.model || '';
+        adminAiModel.innerHTML = '<option value="">Pilih model...</option>' +
+          (current ? '<option value="' + escapeHtml(current) + '">' + escapeHtml(current) + '</option>' : '');
+        adminAiModel.value = current;
+      }
+      if (adminAiSystemPrompt) adminAiSystemPrompt.value = cfg.systemPrompt || '';
+      if (adminAiTemperature) adminAiTemperature.value = cfg.temperature !== undefined ? cfg.temperature : 0.7;
+      if (adminAiMaxTokens) adminAiMaxTokens.value = cfg.maxTokens !== undefined ? cfg.maxTokens : 1024;
+      if (adminAiApiKey) {
+        adminAiApiKey.value = '';
+        adminAiApiKey.placeholder = cfg.hasApiKey
+          ? 'Tersimpan: ' + (cfg.apiKeyMasked || 'kunci tersimpan')
+          : 'Belum ada kunci';
+      }
+      renderAiKeyHint(cfg);
+      setAiStatus('');
+    } catch (err) {
+      setAiStatus(err.message);
+    }
+  }
+
+  async function loadAiModels(isSilent = false) {
+    if (btnAdminAiLoadModels) btnAdminAiLoadModels.disabled = true;
+    if (!isSilent) setAiStatus('Memuat daftar model...');
+    try {
+      const body = {
+        protocol: adminAiProtocol ? adminAiProtocol.value : undefined,
+        baseUrl: adminAiBaseUrl ? adminAiBaseUrl.value.trim() : undefined
+      };
+      const keyVal = adminAiApiKey ? adminAiApiKey.value.trim() : '';
+      if (keyVal) body.apiKey = keyVal;
+
+      const res = await fetch('/api/admin/ai/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error((data && data.error) || 'Gagal memuat daftar model (Status ' + res.status + ')');
+      }
+      const models = Array.isArray(data.models) ? data.models : [];
+      if (adminAiModel) {
+        const current = adminAiModel.value;
+        adminAiModel.innerHTML = '<option value="">Pilih model...</option>' +
+          models.map(m => '<option value="' + escapeHtml(m) + '">' + escapeHtml(m) + '</option>').join('');
+        if (current && models.indexOf(current) !== -1) {
+          adminAiModel.value = current;
+        }
+      }
+      setAiStatus(models.length + ' model tersedia.');
+    } catch (err) {
+      if (!isSilent) setAiStatus(err.message);
+    } finally {
+      if (btnAdminAiLoadModels) btnAdminAiLoadModels.disabled = false;
+    }
+  }
+
+  async function saveAiConfig() {
+    const enabled = adminAiEnabled ? adminAiEnabled.checked : false;
+    const baseUrl = adminAiBaseUrl ? adminAiBaseUrl.value.trim() : '';
+    if (enabled && !baseUrl) {
+      setAiStatus('Base URL wajib diisi saat AI diaktifkan.');
+      return;
+    }
+    const keyVal = adminAiApiKey ? adminAiApiKey.value.trim() : '';
+    const body = {
+      enabled,
+      protocol: adminAiProtocol ? adminAiProtocol.value : 'openai',
+      baseUrl,
+      model: adminAiModel ? adminAiModel.value : '',
+      systemPrompt: adminAiSystemPrompt ? adminAiSystemPrompt.value : '',
+      temperature: adminAiTemperature ? parseFloat(adminAiTemperature.value) || 0 : 0.7,
+      maxTokens: adminAiMaxTokens ? parseInt(adminAiMaxTokens.value, 10) || 1024 : 1024
+    };
+    if (keyVal) {
+      body.apiKey = keyVal;
+    } else {
+      body.clearApiKey = false;
+    }
+
+    if (btnAdminAiSave) btnAdminAiSave.disabled = true;
+    setAiStatus('Menyimpan konfigurasi...');
+    try {
+      const res = await fetch('/api/admin/ai/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error((data && data.error) || 'Gagal menyimpan konfigurasi (Status ' + res.status + ')');
+      }
+      cachedAiConfig = data.config || cachedAiConfig;
+      renderAiKeyHint(cachedAiConfig);
+      if (adminAiApiKey) {
+        adminAiApiKey.value = '';
+        adminAiApiKey.placeholder = cachedAiConfig && cachedAiConfig.hasApiKey
+          ? 'Tersimpan: ' + (cachedAiConfig.apiKeyMasked || 'kunci tersimpan')
+          : 'Belum ada kunci';
+      }
+      setAiStatus('Konfigurasi tersimpan.');
+      showAlert('Konfigurasi AI berhasil disimpan.', 'success');
+      if (adminAiModel && !adminAiModel.value) {
+        loadAiModels(true);
+      }
+    } catch (err) {
+      setAiStatus(err.message);
+      showAlert(err.message, 'error');
+    } finally {
+      if (btnAdminAiSave) btnAdminAiSave.disabled = false;
+    }
+  }
+
+  async function testAiConfig() {
+    const originalLabel = btnAdminAiTest ? btnAdminAiTest.textContent : '';
+    if (btnAdminAiTest) {
+      btnAdminAiTest.disabled = true;
+      btnAdminAiTest.textContent = 'Menguji...';
+    }
+    setAiStatus('Menguji koneksi ke provider AI...');
+    try {
+      const body = {
+        protocol: adminAiProtocol ? adminAiProtocol.value : undefined,
+        baseUrl: adminAiBaseUrl ? adminAiBaseUrl.value.trim() : undefined,
+        model: adminAiModel ? adminAiModel.value : undefined
+      };
+      const keyVal = adminAiApiKey ? adminAiApiKey.value.trim() : '';
+      if (keyVal) body.apiKey = keyVal;
+
+      const res = await fetch('/api/admin/ai/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error((data && data.error) || 'Uji koneksi gagal (Status ' + res.status + ')');
+      }
+      const reply = String(data.reply || '').replace(/\s+/g, ' ').trim();
+      const preview = reply.length > 120 ? reply.slice(0, 120) + '…' : reply;
+      setAiStatus('Berhasil (' + (data.latencyMs || 0) + ' ms, model ' + (data.model || '-') + '): ' + preview);
+    } catch (err) {
+      setAiStatus(err.message);
+    } finally {
+      if (btnAdminAiTest) {
+        btnAdminAiTest.disabled = false;
+        btnAdminAiTest.textContent = originalLabel;
+      }
+    }
+  }
+
+  async function clearAiApiKey() {
+    if (!window.confirm('Hapus API key AI yang tersimpan?')) return;
+    try {
+      const res = await fetch('/api/admin/ai/config/key', {
+        method: 'DELETE',
+        headers: getAuthHeader()
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error((data && data.error) || 'Gagal menghapus API key (Status ' + res.status + ')');
+      }
+      cachedAiConfig = data.config || cachedAiConfig;
+      if (cachedAiConfig) cachedAiConfig.hasApiKey = false;
+      renderAiKeyHint(cachedAiConfig);
+      if (adminAiApiKey) {
+        adminAiApiKey.value = '';
+        adminAiApiKey.placeholder = 'Belum ada kunci';
+      }
+      setAiStatus('API key AI berhasil dihapus.');
+    } catch (err) {
+      setAiStatus(err.message);
     }
   }
 

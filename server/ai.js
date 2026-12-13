@@ -1,0 +1,385 @@
+/**
+ * ArduiBlok — Rute Asisten AI Pengguna (server/ai.js)
+ *
+ * Router ini dipasang oleh server/app.js pada '/api/ai' dengan parser JSON
+ * berukuran kecil (64kb) sebelum parser global. Seluruh rute wajib login.
+ *
+ * Penjaga in-memory (per proses server):
+ * - rateBuckets       : timestamp permintaan POST /chat per pengguna.
+ * - activeStreams     : satu stream aktif per pengguna (AbortController).
+ * - globalStreamCount : jumlah stream aktif seluruh pengguna.
+ */
+
+'use strict';
+
+const express = require('express');
+const db = require('./db');
+const aiHistory = require('./ai_history');
+const aiProvider = require('./ai_provider');
+const { requireAuth } = require('./auth');
+
+const router = express.Router();
+
+// ── Konstanta ────────────────────────────────────────────────
+const MAX_MESSAGE_CHARS = 4000;
+const CONTEXT_MESSAGES = 10;
+const PAGE_SIZE = 50;
+const PAGE_SIZE_MAX = 100;
+const RATE_WINDOW_MS = 10 * 60 * 1000;
+const RATE_MAX_REQUESTS = 20;
+const MAX_STREAMS_PER_USER = 1;
+const MAX_GLOBAL_STREAMS = 20;
+const STREAM_TIMEOUT_MS = 120000;
+const HEARTBEAT_MS = 15000;
+const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
+
+// ── Penjaga In-Memory ────────────────────────────────────────
+// Peta userId -> daftar timestamp POST /chat yang masih dalam jendela waktu.
+// Entri lama dipangkas setiap kali pengguna mengirim permintaan baru.
+const rateBuckets = new Map();
+// Peta userId -> AbortController stream yang sedang berjalan.
+// Maksimal MAX_STREAMS_PER_USER stream per pengguna.
+const activeStreams = new Map();
+// Jumlah stream aktif seluruh pengguna; dibatasi MAX_GLOBAL_STREAMS.
+let globalStreamCount = 0;
+
+// ── Helper ──────────────────────────────────────────────────
+function clampInt(value, min, max, fallback) {
+  const parsed = parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function isValidSessionId(value) {
+  return typeof value === 'string' && SESSION_ID_PATTERN.test(value);
+}
+
+function fail(res, status, error) {
+  return res.status(status).json({ success: false, error });
+}
+
+// Periksa kuota permintaan chat. Hanya POST /chat yang dihitung.
+function checkRateLimit(userId) {
+  const now = Date.now();
+  const cutoff = now - RATE_WINDOW_MS;
+  const recent = (rateBuckets.get(userId) || []).filter((ts) => ts > cutoff);
+  if (recent.length >= RATE_MAX_REQUESTS) {
+    rateBuckets.set(userId, recent);
+    return false;
+  }
+  recent.push(now);
+  rateBuckets.set(userId, recent);
+  return true;
+}
+
+// Lepaskan slot stream pengguna dan kurangi hitungan global.
+function cleanupStream(userId) {
+  if (activeStreams.delete(userId)) {
+    globalStreamCount = Math.max(0, globalStreamCount - 1);
+  }
+}
+
+// Tulis satu event SSE. Tidak melempar error bila koneksi sudah tertutup.
+function sseWrite(res, event, data) {
+  if (!res || res.writableEnded) return false;
+  try {
+    res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+// Bersihkan pesan error provider: buang API key dan potong maksimal 300 karakter.
+function sanitizeProviderMessage(err, apiKey) {
+  let text = err && err.message ? String(err.message) : 'Kesalahan tidak diketahui.';
+  const key = String(apiKey == null ? '' : apiKey).trim();
+  if (key) text = text.split(key).join('***');
+  if (text.length > 300) text = text.slice(0, 300);
+  return text;
+}
+
+function historyError(res, err) {
+  if (err && err.code === 'INVALID_ID') return fail(res, 400, 'ID sesi tidak valid.');
+  // Hanya kode error yang dicatat; isi percakapan tidak pernah masuk log.
+  console.error('[ai] Kesalahan riwayat chat:', (err && (err.code || err.name)) || 'UNKNOWN');
+  return fail(res, 500, 'Gagal memproses riwayat chat.');
+}
+
+// ── Semua rute wajib autentikasi ────────────────────────────
+router.use(requireAuth);
+
+// ── Status konfigurasi asisten ──────────────────────────────
+router.get('/status', (req, res) => {
+  let settings;
+  try {
+    settings = aiProvider.normalizeSettings(db.getAiSettings());
+  } catch (err) {
+    return fail(res, 500, 'Gagal membaca konfigurasi AI.');
+  }
+
+  const enabled = Boolean(settings.enabled);
+  const ready = Boolean(
+    enabled &&
+      settings.model &&
+      settings.baseUrl &&
+      (settings.apiKey || settings.protocol === 'ollama')
+  );
+
+  // baseUrl dan apiKey tidak pernah dikirim ke klien.
+  return res.json({
+    success: true,
+    enabled,
+    ready,
+    model: settings.model,
+    protocol: settings.protocol,
+    limits: {
+      maxChars: MAX_MESSAGE_CHARS,
+      contextMessages: CONTEXT_MESSAGES,
+      pageSize: PAGE_SIZE
+    }
+  });
+});
+
+// ── Kirim pesan & streaming balasan (SSE) ───────────────────
+router.post('/chat', async (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+
+  let settings;
+  try {
+    settings = aiProvider.normalizeSettings(db.getAiSettings());
+  } catch (err) {
+    return fail(res, 500, 'Gagal membaca konfigurasi AI.');
+  }
+  if (!settings.enabled) {
+    return fail(res, 403, 'Asisten AI belum diaktifkan oleh admin.');
+  }
+
+  const message = String(body.message || '').trim();
+  if (!message) {
+    return fail(res, 400, 'Pesan tidak boleh kosong.');
+  }
+  if (message.length > MAX_MESSAGE_CHARS) {
+    return fail(res, 400, 'Pesan terlalu panjang (maks 4000 karakter).');
+  }
+
+  // Slot stream diperiksa lebih dulu agar permintaan yang ditolak tidak
+  // menghabiskan kuota rate limit.
+  const currentUserStreams = activeStreams.has(req.user.id) ? 1 : 0;
+  if (currentUserStreams >= MAX_STREAMS_PER_USER) {
+    return fail(res, 429, 'Tunggu balasan sebelumnya selesai.');
+  }
+  if (globalStreamCount >= MAX_GLOBAL_STREAMS) {
+    return fail(res, 429, 'Server sedang sibuk. Coba lagi sebentar.');
+  }
+
+  let sessionId;
+  if (body.sessionId !== undefined && body.sessionId !== null && body.sessionId !== '') {
+    if (!isValidSessionId(body.sessionId)) {
+      return fail(res, 400, 'ID sesi tidak valid.');
+    }
+    sessionId = body.sessionId;
+  } else {
+    sessionId = aiHistory.createSessionId();
+  }
+
+  // Kuota rate limit baru dikonsumsi setelah semua validasi lolos, tepat
+  // sebelum pesan disimpan dan stream SSE dibuka.
+  if (!checkRateLimit(req.user.id)) {
+    return fail(res, 429, 'Terlalu banyak permintaan. Coba lagi dalam beberapa menit.');
+  }
+
+  // Simpan pesan pengguna SEBELUM memanggil provider.
+  let appended;
+  try {
+    appended = aiHistory.appendMessage(req.user.id, sessionId, 'user', message);
+  } catch (err) {
+    const code = err && err.code;
+    if (code === 'STORAGE_FULL') {
+      return fail(res, 507, 'Penyimpanan riwayat chat penuh. Hapus riwayat lama terlebih dahulu.');
+    }
+    if (code === 'INVALID_ID') {
+      return fail(res, 400, 'ID sesi tidak valid.');
+    }
+    console.error('[ai] Gagal menyimpan pesan pengguna:', code || 'UNKNOWN');
+    return fail(res, 500, 'Gagal menyimpan pesan. Coba lagi.');
+  }
+
+  const effectiveSessionId = appended.sessionId;
+  let replySessionId = effectiveSessionId;
+
+  let context;
+  try {
+    context = aiHistory.getRecentMessages(req.user.id, effectiveSessionId, CONTEXT_MESSAGES);
+  } catch (err) {
+    return fail(res, 500, 'Gagal membaca riwayat percakapan.');
+  }
+
+  // ── Mulai respons SSE (header hanya setelah semua pemeriksaan lolos) ──
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+  const socket = req.socket || res.socket;
+  if (socket && typeof socket.setNoDelay === 'function') socket.setNoDelay(true);
+
+  const controller = new AbortController();
+  activeStreams.set(req.user.id, controller);
+  globalStreamCount += 1;
+
+  let heartbeat = null;
+
+  // Pantau penutupan koneksi dari sisi respons. Pada POST, event 'close'
+  // milik req bisa terpicu begitu body selesai dibaca (bukan saat klien pergi).
+  res.on('close', () => {
+    controller.abort();
+  });
+
+  try {
+    heartbeat = setInterval(() => {
+      try {
+        if (!res.writableEnded) res.write(': ping\n\n');
+      } catch (err) {
+        // koneksi sudah tertutup: biarkan finally yang membersihkan
+      }
+    }, HEARTBEAT_MS);
+
+    sseWrite(res, 'meta', { sessionId: effectiveSessionId });
+
+    let fullText = '';
+    let aborted = false;
+    let providerError = null;
+
+    try {
+      const result = await aiProvider.streamChat(settings, context, {
+        signal: controller.signal,
+        timeoutMs: STREAM_TIMEOUT_MS,
+        onDelta: (chunk) => {
+          const piece = String(chunk == null ? '' : chunk);
+          if (!piece) return;
+          fullText += piece;
+          sseWrite(res, 'delta', { text: piece });
+        }
+      });
+      aborted = Boolean(result && result.aborted) || controller.signal.aborted;
+    } catch (err) {
+      const isAbort =
+        controller.signal.aborted ||
+        (err && (err.name === 'AbortError' || err.name === 'TimeoutError'));
+      if (isAbort) {
+        aborted = true;
+      } else {
+        providerError = 'Gagal menghubungi provider AI: ' + sanitizeProviderMessage(err, settings.apiKey);
+      }
+    }
+
+    // Simpan balasan (lengkap atau sebagian). Kegagalan di sini tidak
+    // menghentikan respons yang sudah terkirim.
+    if (fullText.trim()) {
+      try {
+        const saved = aiHistory.appendMessage(req.user.id, replySessionId, 'assistant', fullText, {
+          partial: aborted || Boolean(providerError)
+        });
+        if (saved) {
+          if (saved.rotatedTo) replySessionId = saved.rotatedTo;
+          else if (saved.sessionId) replySessionId = saved.sessionId;
+        }
+      } catch (err) {
+        console.warn('[ai] Gagal menyimpan balasan asisten:', (err && err.code) || 'UNKNOWN');
+      }
+    }
+
+    if (providerError) {
+      sseWrite(res, 'error', { message: providerError });
+    } else if (!aborted) {
+      sseWrite(res, 'done', { sessionId: replySessionId, text: fullText });
+    }
+  } finally {
+    if (heartbeat) clearInterval(heartbeat);
+    cleanupStream(req.user.id);
+    if (!res.writableEnded) {
+      try {
+        res.end();
+      } catch (err) {
+        // abaikan
+      }
+    }
+  }
+});
+
+// ── Riwayat chat ────────────────────────────────────────────
+router.get('/history', (req, res) => {
+  try {
+    return res.json({ success: true, sessions: aiHistory.listSessions(req.user.id) });
+  } catch (err) {
+    return historyError(res, err);
+  }
+});
+
+router.get('/history/:sessionId', (req, res) => {
+  const sessionId = req.params.sessionId;
+  if (!isValidSessionId(sessionId)) {
+    return fail(res, 400, 'ID sesi tidak valid.');
+  }
+
+  try {
+    const session = aiHistory.getSession(req.user.id, sessionId);
+    if (!session) {
+      return fail(res, 404, 'Sesi tidak ditemukan.');
+    }
+
+    const limit = clampInt(req.query.limit, 1, PAGE_SIZE_MAX, PAGE_SIZE);
+    const offset = clampInt(req.query.offset, 0, 100000, 0);
+    const total = session.messages.length;
+    // Ambil halaman dari pesan terbaru: offset 0 = pesan paling akhir.
+    const end = Math.max(0, total - offset);
+    const start = Math.max(0, end - limit);
+    const page = session.messages.slice(start, end);
+
+    return res.json({
+      success: true,
+      session: {
+        id: session.id,
+        title: session.title,
+        total,
+        messages: page,
+        hasMore: start > 0,
+        offset,
+        limit
+      }
+    });
+  } catch (err) {
+    return historyError(res, err);
+  }
+});
+
+router.delete('/history/:sessionId', (req, res) => {
+  const sessionId = req.params.sessionId;
+  if (!isValidSessionId(sessionId)) {
+    return fail(res, 400, 'ID sesi tidak valid.');
+  }
+
+  try {
+    const removed = aiHistory.deleteSession(req.user.id, sessionId);
+    if (!removed) {
+      return fail(res, 404, 'Sesi tidak ditemukan.');
+    }
+    return res.json({ success: true });
+  } catch (err) {
+    return historyError(res, err);
+  }
+});
+
+router.delete('/history', (req, res) => {
+  try {
+    aiHistory.deleteUserHistory(req.user.id);
+    return res.json({ success: true });
+  } catch (err) {
+    return historyError(res, err);
+  }
+});
+
+module.exports = { router };
