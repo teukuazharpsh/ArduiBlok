@@ -16,6 +16,7 @@
     hasMore: false,
     loadingOlder: false,
     statusChecked: false,
+    statusPollTimer: null,
     enabled: true,
     ready: true,
     inputEnabled: true,
@@ -305,10 +306,12 @@
         state.assistantText = String(payload.text);
         flushNow();
       }
+      if (state.assistantText) applyStatusFromState();
       finishStream();
       return;
     }
     if (eventName === 'error') {
+      setStatusIndicator('offline', payload.message);
       showError(payload.message || 'Terjadi kesalahan pada asisten AI.');
       finishStream();
       return;
@@ -373,12 +376,15 @@
       if (contentType.indexOf('application/json') !== -1) {
         return response.json().then(function (data) {
           var message = data && (data.error || data.message);
+          setStatusIndicator('offline', message);
           showError(message || 'Permintaan gagal (' + response.status + ').');
         }, function () {
+          setStatusIndicator('offline');
           showError('Permintaan gagal (' + response.status + ').');
         });
       }
       if (!response.ok || !response.body || !response.body.getReader) {
+        setStatusIndicator('offline');
         showError('Koneksi ke server gagal. Coba lagi.');
         return;
       }
@@ -404,6 +410,7 @@
     }).catch(function (error) {
       if (error && error.name === 'AbortError') return;
       if (!state.streaming) return;
+      setStatusIndicator('offline');
       showError('Koneksi ke server gagal. Coba lagi.');
     }).then(function () {
       finishStream();
@@ -428,13 +435,43 @@
     setSendState();
   }
 
-  function ensureStatus() {
-    if (state.statusChecked) return;
+  function setStatusIndicator(stateName, detail) {
+    var dot = els.statusDot;
+    if (!dot) return;
+    var label;
+    if (stateName === 'online') {
+      label = 'Asisten AI aktif dan siap';
+    } else if (stateName === 'warning') {
+      label = 'Asisten AI belum siap (' + (detail || 'nonaktif atau konfigurasi belum lengkap') + ')';
+    } else if (stateName === 'offline') {
+      label = 'Asisten AI tidak terjangkau' + (detail ? ': ' + detail : '');
+    } else {
+      stateName = 'checking';
+      label = 'Memeriksa status asisten AI...';
+    }
+    dot.className = 'ai-chat-status is-' + stateName;
+    dot.title = label;
+    dot.setAttribute('aria-label', 'Status asisten AI: ' + label);
+  }
+
+  function applyStatusFromState() {
+    if (state.enabled && state.ready) {
+      setStatusIndicator('online');
+    } else if (!state.enabled) {
+      setStatusIndicator('warning', 'Asisten AI dinonaktifkan admin');
+    } else {
+      setStatusIndicator('warning', 'Konfigurasi AI belum lengkap');
+    }
+  }
+
+  function checkStatus() {
     var token = getToken();
     if (!token) {
       showAuthModal();
       return;
     }
+    var firstCheck = !state.statusChecked;
+    if (firstCheck) setStatusIndicator('checking');
     state.statusChecked = true;
     fetch('/api/ai/status', { headers: { Authorization: 'Bearer ' + token } }).then(function (response) {
       if (response.status === 401) {
@@ -451,8 +488,11 @@
       });
     }).then(function (data) {
       if (!data) return;
+      var previousEnabled = state.enabled;
+      var previousReady = state.ready;
       state.enabled = data.enabled !== false;
       state.ready = data.ready !== false;
+      var changed = previousEnabled !== state.enabled || previousReady !== state.ready;
       if (data.limits) {
         if (data.limits.maxChars) {
           limits.maxChars = data.limits.maxChars;
@@ -461,19 +501,32 @@
         if (data.limits.contextMessages) limits.contextMessages = data.limits.contextMessages;
         if (data.limits.pageSize) limits.pageSize = data.limits.pageSize;
       }
+      applyStatusFromState();
       if (!state.enabled) {
         setInputEnabled(false);
-        showSystem('Asisten AI belum diaktifkan oleh admin.');
+        if (firstCheck || changed) showSystem('Asisten AI belum diaktifkan oleh admin.');
       } else if (!state.ready) {
         setInputEnabled(false);
-        showSystem('Konfigurasi AI belum lengkap.');
+        if (firstCheck || changed) showSystem('Konfigurasi AI belum lengkap.');
       } else {
         setInputEnabled(true);
       }
     }).catch(function () {
-      state.statusChecked = false;
-      showSystem('Koneksi ke server gagal. Coba lagi.');
+      setStatusIndicator('offline');
+      if (firstCheck) showSystem('Koneksi ke server gagal. Coba lagi.');
     });
+  }
+
+  function startStatusPolling() {
+    stopStatusPolling();
+    state.statusPollTimer = window.setInterval(checkStatus, 60000);
+  }
+
+  function stopStatusPolling() {
+    if (state.statusPollTimer !== null) {
+      window.clearInterval(state.statusPollTimer);
+      state.statusPollTimer = null;
+    }
   }
 
   function apiRequest(path, options) {
@@ -724,7 +777,8 @@
     els.panel.classList.add('ai-chat-open');
     if (els.bubble) els.bubble.setAttribute('aria-expanded', 'true');
     syncBackdrop();
-    ensureStatus();
+    checkStatus();
+    startStatusPolling();
     window.setTimeout(function () {
       if (state.panelOpen && els.input && !els.input.disabled) {
         try { els.input.focus(); } catch (e) {}
@@ -740,6 +794,7 @@
     if (els.bubble) els.bubble.setAttribute('aria-expanded', 'false');
     if (els.backdrop) els.backdrop.classList.add('hidden');
     setHistoryOpen(false);
+    stopStatusPolling();
     abortStream();
     window.setTimeout(function () {
       if (!state.panelOpen && els.panel) {
@@ -886,6 +941,7 @@
     els.panel = document.getElementById('aiChatPanel');
     els.toolbar = document.getElementById('workspaceFloatingToolbar');
     els.title = document.getElementById('aiChatTitle');
+    els.statusDot = document.getElementById('aiChatStatusDot');
     els.newBtn = document.getElementById('btnAiChatNew');
     els.historyBtn = document.getElementById('btnAiChatHistory');
     els.closeBtn = document.getElementById('btnAiChatClose');
