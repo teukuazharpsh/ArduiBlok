@@ -8917,6 +8917,21 @@ body.sim-pseudo-fs-lock {
   }
 }
 
+/* ── Panel Manager: elemen yang sedang dianimasikan tutup tidak menerima input ── */
+.pm-closing {
+  pointer-events: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  /* Animasi tutup panel dimatikan; Panel Manager juga melewati FLIP. */
+  .sim-toolbar,
+  .sim-pose-bar,
+  .sim-cfg-col {
+    transition: none !important;
+  }
+}
+
 /* ═══════════════════════════════════════════════════════════════
    Simulator mobile configuration drawer
    Drawer konfigurasi harus berada DI ATAS Tier 1 bar & control sheets,

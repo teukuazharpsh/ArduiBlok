@@ -1200,6 +1200,17 @@
     }
     isSimModalOpen = false;
     if (simSheetController) simSheetController();
+    // Drawer konfigurasi mobile tidak boleh tertinggal terbuka saat modal
+    // ditutup; kalau tidak, ia akan muncul lagi begitu simulator dibuka.
+    try {
+      if (window.matchMedia && window.matchMedia('(max-width: 1024px)').matches) {
+        var cfgPanelEl = document.getElementById('simCfgPanel');
+        if (cfgPanelEl) {
+          cfgPanelEl.classList.remove('sim-cfg-open');
+          cfgPanelEl.classList.add('sim-cfg-collapsed');
+        }
+      }
+    } catch (e) { }
     if (renderRafId !== null) {
       cancelAnimationFrame(renderRafId);
       renderRafId = null;
@@ -1742,9 +1753,6 @@
     }
     document.querySelectorAll('[data-sim-sheet-close]').forEach(function(closeBtn) {
       closeBtn.addEventListener('click', closeSimSheets);
-    });
-    window.addEventListener('keydown', function(e) {
-      if (e.key === 'Escape') closeSimSheets();
     });
 
     if (btnMobileCompile) {
