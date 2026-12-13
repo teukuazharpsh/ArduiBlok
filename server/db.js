@@ -156,6 +156,17 @@ function updateUserAvatar(userId, avatarUrl) {
   return user;
 }
 
+// Tandai panduan AI sudah pernah dilihat pengguna (sekali saja, idempotent).
+function markAiGuideSeen(userId) {
+  const user = dbData.users.find(u => u.id === userId);
+  if (!user) return false;
+  if (!user.aiGuideSeenAt) {
+    user.aiGuideSeenAt = new Date().toISOString();
+    saveDatabaseSync();
+  }
+  return true;
+}
+
 // ── OTP Operations ───────────────────────────────────────────
 
 // purpose: 'verify' (verifikasi email pendaftaran) | 'reset' (lupa password)
@@ -526,6 +537,7 @@ module.exports = {
   updateUserPassword,
   updateUserUsername,
   updateUserAvatar,
+  markAiGuideSeen,
   saveOtp,
   getLatestOtp,
   incrementOtpAttempts,

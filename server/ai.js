@@ -119,18 +119,29 @@ router.get('/status', (req, res) => {
   );
 
   // baseUrl dan apiKey tidak pernah dikirim ke klien.
+  const userRecord = db.getUserById(req.user.id);
   return res.json({
     success: true,
     enabled,
     ready,
     model: settings.model,
     protocol: settings.protocol,
+    guideSeen: !!(userRecord && userRecord.aiGuideSeenAt),
     limits: {
       maxChars: MAX_MESSAGE_CHARS,
       contextMessages: CONTEXT_MESSAGES,
       pageSize: PAGE_SIZE
     }
   });
+});
+
+// ── Tandai panduan AI sudah dilihat ─────────────────────────
+router.post('/guide-seen', (req, res) => {
+  const ok = db.markAiGuideSeen(req.user.id);
+  if (!ok) {
+    return fail(res, 404, 'Pengguna tidak ditemukan.');
+  }
+  return res.json({ success: true, guideSeen: true });
 });
 
 // ── Kirim pesan & streaming balasan (SSE) ───────────────────

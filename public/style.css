@@ -9706,3 +9706,130 @@ html.pm-animating .sim-sheet-backdrop {
   word-break: break-word;
   color: var(--text-secondary);
 }
+
+/* ── One-time AI guide card ── */
+.ai-guide-card {
+  position: fixed;
+  top: calc(var(--ai-chat-anchor-top, 64px) + 64px);
+  right: var(--ai-chat-anchor-right, 18px);
+  width: min(340px, calc(100vw - 24px));
+  z-index: 9600;
+  box-sizing: border-box;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: 'Inter', sans-serif;
+  box-shadow: 0 18px 44px -14px rgba(15, 23, 42, 0.4), var(--shadow-lg);
+  animation: aiGuideEnter 0.2s ease-out;
+}
+
+.ai-guide-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.ai-guide-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(13, 148, 136, 0.14);
+  border: 1px solid rgba(13, 148, 136, 0.32);
+  color: var(--accent-primary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+}
+
+.ai-guide-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ai-guide-close:hover {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+.ai-guide-card h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.ai-guide-card p {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.ai-guide-list {
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.ai-guide-list li {
+  padding: 1px 0;
+}
+
+.ai-guide-footer {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.ai-guide-footer .btn {
+  padding: 7px 12px;
+  font-size: 12.5px;
+}
+
+@keyframes aiGuideEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-guide-card {
+    animation: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .ai-guide-card {
+    top: auto;
+    left: 12px;
+    right: 12px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
+}
