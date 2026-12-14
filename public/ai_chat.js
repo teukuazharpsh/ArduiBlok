@@ -27,7 +27,8 @@
     rafId: null,
     suppressTimer: null,
     anchorRaf: null,
-    includeEditorCode: false
+    includeEditorCode: false,
+    panelRegistered: false
   };
 
   var limits = { maxChars: 4000, contextMessages: 10, pageSize: 50 };
@@ -859,6 +860,27 @@
     else els.backdrop.classList.add('hidden');
   }
 
+  // Daftarkan panel chat ke panel_manager agar tombol Back Android/browser
+  // menutup panel ini (tiap panel terbuka menambah satu entri history).
+  function registerWithPanelManager() {
+    if (state.panelRegistered) return;
+    if (window.ArduiBlokPanelManager && typeof window.ArduiBlokPanelManager.register === 'function' && els.panel) {
+      window.ArduiBlokPanelManager.register({
+        id: 'aiChatPanel',
+        el: els.panel,
+        kind: 'sheet',
+        trigger: '#aiChatBubble',
+        closeSel: '#btnAiChatClose',
+        closeFn: function () { closePanel(); },
+        getSurface: function (panelEl) { return panelEl; },
+        isOpen: function (panelEl) {
+          return !!panelEl && !panelEl.classList.contains('hidden') && panelEl.classList.contains('ai-chat-open');
+        }
+      });
+      state.panelRegistered = true;
+    }
+  }
+
   function openPanel() {
     if (!els.panel || state.panelOpen) return;
     syncChatAnchor();
@@ -1104,6 +1126,7 @@
     if (!els.bubble || !els.panel || !els.messages) return;
     state.initialised = true;
     bindEvents();
+    registerWithPanelManager();
     updateAttachButton();
     setupObserver();
     setupViewport();

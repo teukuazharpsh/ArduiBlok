@@ -96,6 +96,7 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var webFullscreenActive = false
+    private var lastBackPressedAt = 0L
     private var lastLoadedUrl: String = ""
     private var pendingSaveFilename: String? = null
     private var pendingSaveBase64: String? = null
@@ -482,9 +483,15 @@ class MainActivity : AppCompatActivity(), SerialInputOutputManager.Listener {
                 }
                 if (webView.canGoBack()) {
                     webView.goBack()
-                } else {
+                    return
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressedAt <= 2000L) {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
+                } else {
+                    lastBackPressedAt = now
+                    Toast.makeText(this@MainActivity, "Tekan tombol Back sekali lagi untuk keluar dari ArduiBlok", Toast.LENGTH_SHORT).show()
                 }
             }
         })
