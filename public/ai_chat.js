@@ -122,7 +122,15 @@
       output += renderInline(source.slice(lastIndex, match.index));
       var lang = (match[1] || '').trim();
       var code = match[2].replace(/\n$/, '');
-      output += '<pre><code' + (lang ? ' data-lang="' + escapeAttr(lang) + '"' : '') + '>' + escapeHtml(code) + '</code></pre>';
+      var label = lang || 'kode';
+      output +=
+        '<div class="ai-code-block">' +
+          '<div class="ai-code-header">' +
+            '<span class="ai-code-lang">' + escapeHtml(label) + '</span>' +
+            '<button type="button" class="ai-code-copy-btn" aria-label="Salin seluruh kode">📋 Salin</button>' +
+          '</div>' +
+          '<pre><code' + (lang ? ' data-lang="' + escapeAttr(lang) + '"' : '') + '>' + escapeHtml(code) + '</code></pre>' +
+        '</div>';
       lastIndex = fence.lastIndex;
     }
     output += renderInline(source.slice(lastIndex));
@@ -958,7 +966,10 @@
   function copyText(value) {
     var text = String(value == null ? '' : value);
     if (window.navigator && window.navigator.clipboard && window.navigator.clipboard.writeText) {
-      return window.navigator.clipboard.writeText(text).catch(function () { return legacyCopy(text); });
+      return window.navigator.clipboard.writeText(text).then(
+        function () { return true; },
+        function () { return legacyCopy(text); }
+      );
     }
     return Promise.resolve(legacyCopy(text));
   }
@@ -2553,6 +2564,19 @@
           event.preventDefault();
           sendMessage();
         }
+      });
+    }
+    if (els.messages) {
+      els.messages.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('.ai-code-copy-btn') : null;
+        if (!btn) return;
+        var block = btn.closest('.ai-code-block');
+        var codeEl = block ? block.querySelector('pre code') : null;
+        if (!codeEl) return;
+        copyText(codeEl.textContent || '').then(function (ok) {
+          btn.textContent = ok ? '✓ Tersalin' : 'Gagal menyalin';
+          window.setTimeout(function () { btn.textContent = '📋 Salin'; }, 1500);
+        });
       });
     }
     document.addEventListener('keydown', onKeyDown, true);

@@ -9350,6 +9350,53 @@ html.pm-animating .sim-sheet-backdrop {
   line-height: 1.5;
 }
 
+.ai-code-block {
+  margin: 6px 0;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.ai-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  background: rgba(148, 163, 184, 0.1);
+  border-bottom: 1px solid var(--border-color);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.ai-code-lang {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  text-transform: lowercase;
+  opacity: 0.85;
+}
+
+.ai-code-copy-btn {
+  border: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-primary);
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.ai-code-copy-btn:hover {
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.ai-code-block pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
 /* AI chat markdown */
 .ai-chat-msg-text strong {
   font-weight: 700;
