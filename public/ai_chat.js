@@ -81,7 +81,27 @@
   }
 
   function renderInline(text) {
-    return escapeHtml(text).replace(/`([^`\n]+)`/g, '<code>$1</code>');
+    var escaped = escapeHtml(text);
+    var parts = escaped.split(/(`[^`\n]+`)/g);
+    var output = '';
+    for (var i = 0; i < parts.length; i += 1) {
+      if (i % 2 === 1) {
+        output += '<code>' + parts[i].slice(1, -1) + '</code>';
+      } else {
+        output += applyInlineMarkdown(parts[i]);
+      }
+    }
+    return output;
+  }
+
+  function applyInlineMarkdown(part) {
+    return String(part)
+      .replace(/^#{1,4}\s+(.+)$/gm, '<strong class="ai-md-heading">$1</strong>')
+      .replace(/^\s*[-*]\s+/gm, '• ')
+      .replace(/^\s*>\s?/gm, '▎ ')
+      .replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
+      .replace(/(^|[^*])\*\*([^\n]+?)\*\*/g, '$1<strong>$2</strong>')
+      .replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
   }
 
   function renderRichText(text) {

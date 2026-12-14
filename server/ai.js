@@ -24,6 +24,8 @@ const router = express.Router();
 // ── Konstanta ────────────────────────────────────────────────
 const MAX_MESSAGE_CHARS = 4000;
 const CONTEXT_MESSAGES = 10;
+// Anggaran total karakter untuk riwayat + kode editor yang dilampirkan.
+const MAX_HISTORY_CHARS = 16000;
 const MAX_CONTEXT_CODE_CHARS = 20000;
 const MAX_CONTEXT_OUTPUT_CHARS = 4000;
 const MAX_CONTEXT_BOARD_CHARS = 80;
@@ -303,6 +305,32 @@ function augmentMessagesWithContext(messages, ctxBlock) {
   return copy;
 }
 
+// Pilih riwayat terbaru yang muat dalam anggaran karakter. Pesan terbaru
+// selalu disertakan; pesan lama hanya selama jumlah pesan dan total karakter
+// masih di bawah batas. Hasil dikembalikan urut kronologis.
+function buildBudgetedHistory(userId, sessionId, budgetChars, maxMessages) {
+  const session = aiHistory.getSession(userId, sessionId);
+  if (!session || !Array.isArray(session.messages)) {
+    return aiHistory.getRecentMessages(userId, sessionId, maxMessages);
+  }
+
+  const selected = [];
+  let totalChars = 0;
+  for (let i = session.messages.length - 1; i >= 0; i -= 1) {
+    const msg = session.messages[i];
+    const content = msg && typeof msg.content === 'string' ? msg.content : '';
+    if (!content.trim()) continue;
+    if (selected.length > 0) {
+      if (selected.length >= maxMessages) break;
+      if (totalChars + content.length > budgetChars) break;
+    }
+    selected.push({ role: msg.role, content });
+    totalChars += content.length;
+  }
+
+  return selected.reverse();
+}
+
 function fail(res, status, error) {
   return res.status(status).json({ success: false, error });
 }
@@ -464,19 +492,28 @@ router.post('/chat', async (req, res) => {
   let replySessionId = effectiveSessionId;
 
   // Kode editor yang besar mengurangi jatah riwayat pesan agar konteks model
-  // tidak terlampaui; tanpa kode, jatah default tetap dipakai.
+  // tidak terlampaui; tanpa kode, jatah penuh MAX_HISTORY_CHARS dipakai.
   const attachedCodeChars = editorContext ? editorContext.code.length : 0;
-  const historyLimit = editorContext ? (attachedCodeChars > 12000 ? 2 : 4) : CONTEXT_MESSAGES;
+  const historyBudget = Math.max(1500, MAX_HISTORY_CHARS - attachedCodeChars);
 
-  let historyContext;
+  let historyMessages;
   try {
-    historyContext = aiHistory.getRecentMessages(req.user.id, effectiveSessionId, historyLimit);
+    historyMessages = buildBudgetedHistory(
+      req.user.id,
+      effectiveSessionId,
+      historyBudget,
+      CONTEXT_MESSAGES
+    );
   } catch (err) {
     return fail(res, 500, 'Gagal membaca riwayat percakapan.');
   }
+  const totalHistoryChars = historyMessages.reduce(
+    (sum, msg) => sum + (msg.content ? msg.content.length : 0),
+    0
+  );
 
   const providerMessages = augmentMessagesWithContext(
-    historyContext,
+    historyMessages,
     editorContext ? buildEditorContextBlock(editorContext) : ''
   );
 
@@ -557,11 +594,13 @@ router.post('/chat', async (req, res) => {
 
     // Diagnosis balasan kosong untuk admin: hanya metadata (tanpa isi kode,
     // percakapan, atau detail provider yang bisa membocorkan rahasia).
+    let emptyReply = false;
     if (!fullText.trim() && !providerError && !aborted) {
+      emptyReply = true;
       aiLog.add({
         level: 'warning',
         source: 'chat',
-        message: `Balasan kosong (finish=${finishReason || '-'}, reasoning=${reasoningChars} char, kode=${attachedCodeChars} char, riwayat=${historyLimit}, maxTokens=${settings.maxTokens})`,
+        message: `Balasan kosong (finish=${finishReason || '-'}, reasoning=${reasoningChars} char, kode=${attachedCodeChars} char, riwayat=${totalHistoryChars}, maxTokens=${settings.maxTokens})`,
         code: finishReason === 'length' ? 'TRUNCATED' : 'EMPTY_REPLY',
         user: req.user && req.user.username
       });
@@ -597,6 +636,13 @@ router.post('/chat', async (req, res) => {
 
     if (providerError) {
       sseWrite(res, 'error', { message: 'Model AI tidak tersedia untuk sekarang.' });
+    } else if (emptyReply) {
+      sseWrite(res, 'error', {
+        message:
+          finishReason === 'length'
+            ? 'Batas token model habis sebelum jawaban selesai. Naikkan Max Tokens di panel admin atau mulai percakapan baru.'
+            : 'Model AI tidak memberikan jawaban. Coba lagi atau mulai percakapan baru.'
+      });
     } else if (!aborted) {
       sseWrite(res, 'done', { sessionId: replySessionId, text: fullText });
     }

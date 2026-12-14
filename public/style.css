@@ -9350,6 +9350,25 @@ html.pm-animating .sim-sheet-backdrop {
   line-height: 1.5;
 }
 
+/* AI chat markdown */
+.ai-chat-msg-text strong {
+  font-weight: 700;
+}
+
+.ai-chat-msg-text em {
+  font-style: italic;
+}
+
+.ai-chat-msg-text del {
+  opacity: .7;
+}
+
+.ai-md-heading {
+  color: var(--text-primary);
+  font-weight: 700;
+  font-size: 1.01em;
+}
+
 .ai-chat-typing {
   display: inline-flex;
   align-items: center;
