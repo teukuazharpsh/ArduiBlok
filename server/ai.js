@@ -59,6 +59,10 @@ const STREAM_TIMEOUT_MS = 120000;
 const HEARTBEAT_MS = 15000;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
 
+// Penanda versi rute AI; dicetak sekali saat modul dimuat agar deployment
+// bisa diverifikasi dari log server.
+console.log('[ai] v3 aktif: context budget + retry tanpa konteks');
+
 // ── Penjaga In-Memory ────────────────────────────────────────
 // Peta userId -> daftar timestamp POST /chat yang masih dalam jendela waktu.
 // Entri lama dipangkas setiap kali pengguna mengirim permintaan baru.
@@ -374,6 +378,33 @@ function historyError(res, err) {
   return fail(res, 500, 'Gagal memproses riwayat chat.');
 }
 
+// Kelompokkan kegagalan provider menjadi jenis yang bisa ditindaklanjuti
+// pengguna. Hanya status HTTP dan potongan pesan yang diperiksa; detail
+// mentah provider tidak pernah diteruskan ke klien.
+function classifyProviderError(err) {
+  const status = Number(err && err.status);
+  const msg = String((err && err.message) || '').toLowerCase();
+  if (status === 401 || status === 403) return 'auth';
+  if (status === 429) return 'rate';
+  if (status === 413) return 'context';
+  if (status === 400 && /context|token|too long|maximum|reduce|length|prompt/.test(msg)) return 'context';
+  if (/context length|context window|too many tokens|maximum context|prompt is too long|reduce the length|exceeds the maximum/.test(msg)) return 'context';
+  if (/quota|insufficient|credit|billing/.test(msg)) return 'quota';
+  return 'other';
+}
+
+// Pesan publik per jenis kegagalan: actionable, tanpa membocorkan status
+// HTTP, request ID, nama model, atau isi respons provider.
+function providerErrorMessage(kind) {
+  switch (kind) {
+    case 'auth': return 'Konfigurasi API key AI bermasalah. Hubungi admin.';
+    case 'rate': return 'Provider AI sedang membatasi permintaan. Tunggu sebentar, lalu coba lagi.';
+    case 'quota': return 'Kuota provider AI habis. Hubungi admin untuk mengisi ulang.';
+    case 'context': return 'Konteks percakapan terlalu panjang. Mulai percakapan baru, lalu coba lagi.';
+    default: return 'Model AI tidak tersedia untuk sekarang.';
+  }
+}
+
 // ── Semua rute wajib autentikasi ────────────────────────────
 router.use(requireAuth);
 
@@ -402,6 +433,7 @@ router.get('/status', (req, res) => {
     ready,
     model: settings.model,
     protocol: settings.protocol,
+    features: { contextBudget: true, contextRetry: true },
     guideSeen: !!(userRecord && userRecord.aiGuideSeenAt),
     limits: {
       maxChars: MAX_MESSAGE_CHARS,
@@ -553,12 +585,15 @@ router.post('/chat', async (req, res) => {
 
     let fullText = '';
     let aborted = false;
-    let providerError = null;
+    let providerErrorKind = null;
     let finishReason = null;
     let reasoningChars = 0;
 
-    try {
-      const result = await aiProvider.streamChat(settings, providerMessages, {
+    // Satu panggilan provider. Dipakai dua kali: percobaan normal dengan
+    // riwayat + konteks editor, lalu sekali lagi tanpa keduanya bila
+    // kegagalannya karena konteks terlalu panjang dan belum ada teks terkirim.
+    const streamOnce = async (messages) => {
+      return aiProvider.streamChat(settings, messages, {
         signal: controller.signal,
         timeoutMs: STREAM_TIMEOUT_MS,
         onDelta: (chunk) => {
@@ -568,9 +603,18 @@ router.post('/chat', async (req, res) => {
           sseWrite(res, 'delta', { text: piece });
         }
       });
+    };
+
+    let result = null;
+    const applyResult = () => {
       aborted = Boolean(result && result.aborted) || controller.signal.aborted;
       finishReason = (result && result.finishReason) || null;
       reasoningChars = result && Number.isFinite(result.reasoningChars) ? result.reasoningChars : 0;
+    };
+
+    try {
+      result = await streamOnce(providerMessages);
+      applyResult();
     } catch (err) {
       const isAbort =
         controller.signal.aborted ||
@@ -578,24 +622,61 @@ router.post('/chat', async (req, res) => {
       if (isAbort) {
         aborted = true;
       } else {
-        // Detail provider hanya masuk log in-memory (tersanitasi); pengguna
-        // selalu menerima pesan generik tanpa kode/HTTP/request ID/API key.
-        aiLog.add({
-          level: 'error',
-          source: 'chat',
-          message: err && err.message,
-          code: err && err.code,
-          status: err && err.status,
-          user: req.user && req.user.username
-        });
-        providerError = true;
+        // Provider menolak karena konteks (riwayat + kode editor) melebihi
+        // batas. Bila belum ada teks yang terkirim, ulangi sekali dengan
+        // pesan pengguna saja agar pengguna tetap mendapat jawaban.
+        const kind = classifyProviderError(err);
+        const canRetry =
+          kind === 'context' &&
+          !controller.signal.aborted &&
+          fullText === '' &&
+          (editorContext || historyMessages.length > 1);
+
+        if (canRetry) {
+          aiLog.add({
+            level: 'warning',
+            source: 'chat',
+            message: 'Konteks provider terlampaui; mencoba ulang tanpa riwayat dan tanpa kode editor.',
+            code: 'CONTEXT_RETRY',
+            status: err && err.status,
+            user: req.user && req.user.username
+          });
+          try {
+            result = await streamOnce([{ role: 'user', content: message }]);
+            applyResult();
+          } catch (err2) {
+            providerErrorKind = classifyProviderError(err2);
+            // Detail provider hanya masuk log in-memory (tersanitasi);
+            // pengguna selalu menerima pesan publik dari providerErrorMessage.
+            aiLog.add({
+              level: 'error',
+              source: 'chat',
+              message: err2 && err2.message,
+              code: err2 && err2.code,
+              status: err2 && err2.status,
+              user: req.user && req.user.username
+            });
+          }
+        } else {
+          providerErrorKind = kind;
+          // Detail provider hanya masuk log in-memory (tersanitasi); pengguna
+          // selalu menerima pesan publik tanpa kode/HTTP/request ID/API key.
+          aiLog.add({
+            level: 'error',
+            source: 'chat',
+            message: err && err.message,
+            code: err && err.code,
+            status: err && err.status,
+            user: req.user && req.user.username
+          });
+        }
       }
     }
 
     // Diagnosis balasan kosong untuk admin: hanya metadata (tanpa isi kode,
     // percakapan, atau detail provider yang bisa membocorkan rahasia).
     let emptyReply = false;
-    if (!fullText.trim() && !providerError && !aborted) {
+    if (!fullText.trim() && !providerErrorKind && !aborted) {
       emptyReply = true;
       aiLog.add({
         level: 'warning',
@@ -623,7 +704,7 @@ router.post('/chat', async (req, res) => {
     if (fullText.trim()) {
       try {
         const saved = aiHistory.appendMessage(req.user.id, replySessionId, 'assistant', fullText, {
-          partial: aborted || Boolean(providerError)
+          partial: aborted || Boolean(providerErrorKind)
         });
         if (saved) {
           if (saved.rotatedTo) replySessionId = saved.rotatedTo;
@@ -634,8 +715,8 @@ router.post('/chat', async (req, res) => {
       }
     }
 
-    if (providerError) {
-      sseWrite(res, 'error', { message: 'Model AI tidak tersedia untuk sekarang.' });
+    if (providerErrorKind) {
+      sseWrite(res, 'error', { message: providerErrorMessage(providerErrorKind) });
     } else if (emptyReply) {
       sseWrite(res, 'error', {
         message:
@@ -735,3 +816,5 @@ module.exports = { router };
 module.exports.buildEditorContextBlock = buildEditorContextBlock;
 module.exports.augmentMessagesWithContext = augmentMessagesWithContext;
 module.exports.normalizeEditorContext = normalizeEditorContext;
+module.exports.classifyProviderError = classifyProviderError;
+module.exports.providerErrorMessage = providerErrorMessage;
