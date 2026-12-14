@@ -7,6 +7,7 @@
 
   var editorInstance = null;
   var isEditorInitialized = false;
+  var aiEditSnapshot = null;
   var currentFontSize = parseFloat(localStorage.getItem('arduiblok_editor_font_size')) || 13.5;
   if (isNaN(currentFontSize) || currentFontSize < 9 || currentFontSize > 28) {
     currentFontSize = 13.5;
@@ -33,6 +34,17 @@ void loop() {
   delay(1000);
 }
 `;
+
+  // Bersihkan penanda diff AI (marker baris) dari sesi editor.
+  function clearAiEditMarks() {
+    if (!editorInstance || !aiEditSnapshot) return;
+    var session = editorInstance.getSession();
+    var i;
+    for (i = 0; i < aiEditSnapshot.markerIds.length; i++) {
+      try { session.removeMarker(aiEditSnapshot.markerIds[i]); } catch (e) {}
+    }
+    aiEditSnapshot.markerIds = [];
+  }
 
   var ArduiBlokEditor = {
     /**
@@ -186,6 +198,7 @@ void loop() {
      */
     setValue: function(codeStr) {
       if (editorInstance) {
+        if (aiEditSnapshot) { clearAiEditMarks(); aiEditSnapshot = null; }
         editorInstance.setValue(codeStr || DEFAULT_CPP_SKETCH, -1);
         editorInstance.clearSelection();
       }
@@ -286,6 +299,82 @@ void loop() {
       if (editorInstance) {
         editorInstance.focus();
       }
+    },
+
+    /**
+     * Terapkan hasil edit AI ke editor dan tandai baris yang ditambahkan.
+     * addedRanges berisi { start, end } indeks baris 0-based (inklusif).
+     * Edit baru ditolak selama hasil edit AI sebelumnya belum diterima/dibatalkan.
+     * Mengembalikan { before, addedLines } atau null jika editor belum siap
+     * atau masih ada hasil edit AI yang aktif.
+     */
+    applyAiEdit: function(newCode, addedRanges) {
+      if (!editorInstance) return null;
+      if (aiEditSnapshot) return null;
+      var before = editorInstance.getValue();
+      aiEditSnapshot = { before: before, markerIds: [] };
+      editorInstance.setValue(String(newCode == null ? '' : newCode), -1);
+      editorInstance.clearSelection();
+
+      var Range = null;
+      try { Range = ace.require('ace/range').Range; } catch (e) {
+        try { Range = editorInstance.getSelectionRange().constructor; } catch (e2) {}
+      }
+
+      var session = editorInstance.getSession();
+      var lineCount = session.getLength();
+      var totalMarked = 0;
+      var ranges = addedRanges || [];
+
+      for (var i = 0; i < ranges.length; i++) {
+        var r = ranges[i];
+        if (!r) continue;
+        var start = Math.max(0, Math.min(lineCount - 1, r.start | 0));
+        var end = Math.max(0, Math.min(lineCount - 1, r.end | 0));
+        if (end < start) continue;
+        totalMarked += (end - start + 1);
+
+        if (Range) {
+          try {
+            var markerId = session.addMarker(new Range(start, 0, end + 1, 0), 'ai-diff-added-line', 'fullLine');
+            if (markerId !== undefined && markerId !== null) {
+              aiEditSnapshot.markerIds.push(markerId);
+            }
+          } catch (e) {}
+        }
+      }
+
+      return { before: before, addedLines: totalMarked };
+    },
+
+    /**
+     * Batalkan hasil edit AI dan kembalikan kode ke kondisi sebelum edit.
+     */
+    revertAiEdit: function() {
+      if (!aiEditSnapshot || !editorInstance) return false;
+      clearAiEditMarks();
+      var before = aiEditSnapshot.before;
+      aiEditSnapshot = null;
+      editorInstance.setValue(before, -1);
+      editorInstance.clearSelection();
+      return true;
+    },
+
+    /**
+     * Terima hasil edit AI: hapus penanda diff dan jadikan kode saat ini sebagai kondisi baru.
+     */
+    acceptAiEdit: function() {
+      if (!aiEditSnapshot) return false;
+      clearAiEditMarks();
+      aiEditSnapshot = null;
+      return true;
+    },
+
+    /**
+     * Cek apakah saat ini ada hasil edit AI yang menunggu keputusan terima/batal.
+     */
+    hasAiEdit: function() {
+      return !!aiEditSnapshot;
     }
   };
 

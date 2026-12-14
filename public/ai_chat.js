@@ -28,6 +28,8 @@
     suppressTimer: null,
     anchorRaf: null,
     includeEditorCode: false,
+    autoApplyCode: false,
+    lastAssistantNode: null,
     panelRegistered: false
   };
 
@@ -214,6 +216,7 @@
     if (!state.assistantBubble || !state.assistantTextEl) return;
     var nearBottom = isNearBottom();
     state.assistantTextEl.innerHTML = renderRichText(state.assistantText);
+    state.lastAssistantNode = state.assistantBubble;
     if (nearBottom) scrollToBottom();
   }
 
@@ -316,8 +319,11 @@
         state.assistantText = String(payload.text);
         flushNow();
       }
+      var rawReply = state.assistantText;
+      var replyNode = state.assistantBubble;
       if (state.assistantText) applyStatusFromState();
       finishStream();
+      if (rawReply && replyNode) processAssistantCode(replyNode, rawReply);
       return;
     }
     if (eventName === 'error') {
@@ -405,6 +411,17 @@
       els.attachLabel.textContent = active ? 'Kode editor disertakan' : 'Sertakan kode editor';
     }
     if (els.attachHint) els.attachHint.hidden = !active;
+  }
+
+  function updateAutoApplyButton() {
+    var active = !!state.autoApplyCode;
+    if (els.autoApplyBtn) {
+      els.autoApplyBtn.classList.toggle('is-active', active);
+      els.autoApplyBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    if (els.autoApplyLabel) {
+      els.autoApplyLabel.textContent = active ? 'Edit otomatis: aktif' : 'Edit otomatis: mati';
+    }
   }
 
   function appendAttachedNote(userNode) {
@@ -506,6 +523,355 @@
     }).then(function () {
       finishStream();
     });
+  }
+
+  // ---- AI code edit diff (text mode) ----
+
+  var DIFF_LCS_LIMIT = 4000000;
+  var DIFF_RENDER_CAP = 150;
+  var APPLICABLE_LANGS = { cpp: 1, 'c++': 1, ino: 1, arduino: 1, 'arduino-cpp': 1 };
+  var ARDUINO_HINT = /(void\s+setup\s*\(|void\s+loop\s*\(|#include\s*<)/;
+  var CODE_FENCE = /```([a-zA-Z0-9_+\-]*)\r?\n([\s\S]*?)```/g;
+
+  function isTextMode() {
+    return !!(document.body && document.body.classList.contains('mode-text'));
+  }
+
+  function editorApi() {
+    return window.ArduiBlokEditor || null;
+  }
+
+  function editorApiFn(name) {
+    var api = editorApi();
+    return api && typeof api[name] === 'function' ? api[name] : null;
+  }
+
+  function isApplicableBlock(lang, body) {
+    var normalized = String(lang || '').toLowerCase();
+    if (APPLICABLE_LANGS[normalized]) return true;
+    if (!normalized) return ARDUINO_HINT.test(body);
+    return false;
+  }
+
+  function extractApplicableCode(rawText) {
+    var source = String(rawText == null ? '' : rawText);
+    var regex = new RegExp(CODE_FENCE.source, 'g');
+    var match;
+    var last = null;
+    while ((match = regex.exec(source)) !== null) {
+      var lang = match[1] || '';
+      var body = match[2] || '';
+      if (isApplicableBlock(lang, body)) last = body;
+    }
+    if (last === null) return null;
+    return last.replace(/\n$/, '');
+  }
+
+  function splitCodeLines(code) {
+    var text = String(code == null ? '' : code);
+    if (!text) return [];
+    return text.split(/\r?\n/);
+  }
+
+  function computeLineDiff(oldLines, newLines) {
+    oldLines = oldLines || [];
+    newLines = newLines || [];
+    var oldLen = oldLines.length;
+    var newLen = newLines.length;
+    var ops = [];
+    var i;
+    var j;
+
+    if (oldLen * newLen > DIFF_LCS_LIMIT) {
+      for (i = 0; i < oldLen; i++) ops.push({ type: 'del', oldIndex: i });
+      for (j = 0; j < newLen; j++) ops.push({ type: 'add', newIndex: j });
+      return ops;
+    }
+
+    var cols = newLen + 1;
+    var dp = new Int32Array((oldLen + 1) * cols);
+    for (i = oldLen - 1; i >= 0; i--) {
+      var rowBase = i * cols;
+      var nextBase = (i + 1) * cols;
+      for (j = newLen - 1; j >= 0; j--) {
+        if (oldLines[i] === newLines[j]) dp[rowBase + j] = dp[nextBase + j + 1] + 1;
+        else dp[rowBase + j] = Math.max(dp[nextBase + j], dp[rowBase + j + 1]);
+      }
+    }
+
+    i = 0;
+    j = 0;
+    while (i < oldLen && j < newLen) {
+      if (oldLines[i] === newLines[j]) {
+        ops.push({ type: 'eq', oldIndex: i, newIndex: j });
+        i++;
+        j++;
+      } else if (dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]) {
+        ops.push({ type: 'del', oldIndex: i });
+        i++;
+      } else {
+        ops.push({ type: 'add', newIndex: j });
+        j++;
+      }
+    }
+    while (i < oldLen) { ops.push({ type: 'del', oldIndex: i }); i++; }
+    while (j < newLen) { ops.push({ type: 'add', newIndex: j }); j++; }
+    return ops;
+  }
+
+  function summarizeDiff(ops, oldLines, newLines) {
+    var addedRanges = [];
+    var removedLines = [];
+    var addedCount = 0;
+    var removedCount = 0;
+    var rangeStart = -1;
+    var rangeEnd = -1;
+
+    function closeRange() {
+      if (rangeStart !== -1) {
+        addedRanges.push({ start: rangeStart, end: rangeEnd });
+        rangeStart = -1;
+        rangeEnd = -1;
+      }
+    }
+
+    for (var k = 0; k < ops.length; k++) {
+      var op = ops[k];
+      if (op.type === 'add') {
+        addedCount++;
+        if (rangeStart === -1) rangeStart = op.newIndex;
+        else if (op.newIndex !== rangeEnd + 1) { closeRange(); rangeStart = op.newIndex; }
+        rangeEnd = op.newIndex;
+      } else {
+        closeRange();
+        if (op.type === 'del') {
+          removedCount++;
+          removedLines.push({ index: op.oldIndex + 1, text: oldLines[op.oldIndex] });
+        }
+      }
+    }
+    closeRange();
+
+    return {
+      addedRanges: addedRanges,
+      removedLines: removedLines,
+      addedCount: addedCount,
+      removedCount: removedCount,
+      addedIndexes: ops.filter(function (o) { return o.type === 'add'; }).map(function (o) { return o.newIndex; })
+    };
+  }
+
+  function diffCodes(oldCode, newCode) {
+    var oldLines = splitCodeLines(oldCode);
+    var newLines = splitCodeLines(newCode);
+    var ops = computeLineDiff(oldLines, newLines);
+    var summary = summarizeDiff(ops, oldLines, newLines);
+    summary.oldLines = oldLines;
+    summary.newLines = newLines;
+    return summary;
+  }
+
+  function appendNote(container, text) {
+    if (!container) return null;
+    var note = document.createElement('div');
+    note.className = 'ai-diff-note';
+    note.textContent = text;
+    container.appendChild(note);
+    return note;
+  }
+
+  function makeDiffButton(label, extraClass) {
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ai-diff-btn' + (extraClass ? ' ' + extraClass : '');
+    button.textContent = label;
+    return button;
+  }
+
+  function copyText(value) {
+    var text = String(value == null ? '' : value);
+    if (window.navigator && window.navigator.clipboard && window.navigator.clipboard.writeText) {
+      return window.navigator.clipboard.writeText(text).catch(function () { return legacyCopy(text); });
+    }
+    return Promise.resolve(legacyCopy(text));
+  }
+
+  function legacyCopy(text) {
+    try {
+      var area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.top = '-1000px';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      var ok = document.execCommand && document.execCommand('copy');
+      document.body.removeChild(area);
+      return ok ? true : false;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function buildDiffSummary(diff) {
+    var summary = document.createElement('div');
+    summary.className = 'ai-diff-summary hidden';
+
+    function addRow(kind, lineNumber, text) {
+      var row = document.createElement('div');
+      row.className = 'ai-diff-line ' + kind;
+      var num = document.createElement('span');
+      num.className = 'ai-diff-num';
+      num.textContent = String(lineNumber);
+      var sign = document.createElement('span');
+      sign.className = 'ai-diff-sign';
+      sign.textContent = kind === 'add' ? '+' : '-';
+      var code = document.createElement('span');
+      code.className = 'ai-diff-code';
+      code.textContent = text;
+      row.appendChild(num);
+      row.appendChild(sign);
+      row.appendChild(code);
+      summary.appendChild(row);
+    }
+
+    var removedShown = Math.min(diff.removedLines.length, DIFF_RENDER_CAP);
+    for (var r = 0; r < removedShown; r++) {
+      addRow('del', diff.removedLines[r].index, diff.removedLines[r].text);
+    }
+    if (diff.removedLines.length > removedShown) {
+      appendNote(summary, '… dan ' + (diff.removedLines.length - removedShown) + ' baris lainnya');
+    }
+
+    var addedShown = Math.min(diff.addedIndexes.length, DIFF_RENDER_CAP);
+    for (var a = 0; a < addedShown; a++) {
+      var idx = diff.addedIndexes[a];
+      addRow('add', idx + 1, diff.newLines[idx]);
+    }
+    if (diff.addedIndexes.length > addedShown) {
+      appendNote(summary, '… dan ' + (diff.addedIndexes.length - addedShown) + ' baris lainnya');
+    }
+
+    return summary;
+  }
+
+  function processAssistantCode(messageEl, rawText) {
+    var proposed = extractApplicableCode(rawText);
+    if (proposed === null) return;
+    var body = messageEl ? messageEl.querySelector('.ai-chat-msg-body') : null;
+    if (!body) return;
+    if (!String(proposed).trim()) {
+      appendNote(body, 'Blok kode kosong diabaikan.');
+      return;
+    }
+    if (body.querySelector('.ai-diff-actions')) return;
+
+    if (!isTextMode()) {
+      appendNote(body, 'Beralih ke mode teks untuk menerapkan perubahan kode.');
+      return;
+    }
+    var getValue = editorApiFn('getValue');
+    if (!getValue) {
+      appendNote(body, 'Editor kode belum siap untuk menerapkan perubahan.');
+      return;
+    }
+    var current = String(getValue() || '');
+    if (current.replace(/\s+$/, '') === proposed.replace(/\s+$/, '')) {
+      appendNote(body, 'Tidak ada perubahan kode.');
+      return;
+    }
+
+    var diff = diffCodes(current, proposed);
+    var summaryEl = buildDiffSummary(diff);
+
+    var actions = document.createElement('div');
+    actions.className = 'ai-diff-actions';
+    var applyBtn = makeDiffButton('📝 Terapkan ke Editor', 'ai-diff-apply');
+    var viewBtn = makeDiffButton('🔍 Lihat Diff');
+    var copyBtn = makeDiffButton('📋 Salin');
+
+    var record = { applied: false, finalised: false, summaryEl: summaryEl };
+
+    viewBtn.addEventListener('click', function () {
+      var hidden = summaryEl.classList.toggle('hidden');
+      viewBtn.classList.toggle('is-active', !hidden);
+    });
+
+    copyBtn.addEventListener('click', function () {
+      copyText(proposed).then(function (ok) {
+        copyBtn.textContent = ok ? '📋 Tersalin' : '📋 Gagal menyalin';
+        window.setTimeout(function () { copyBtn.textContent = '📋 Salin'; }, 1500);
+      });
+    });
+
+    applyBtn.addEventListener('click', function () {
+      runApply();
+    });
+
+    actions.appendChild(applyBtn);
+    actions.appendChild(viewBtn);
+    actions.appendChild(copyBtn);
+    body.appendChild(actions);
+    body.appendChild(summaryEl);
+
+    function runApply() {
+      if (record.applied || record.finalised) return;
+      var applyEdit = editorApiFn('applyAiEdit');
+      var hasEdit = editorApiFn('hasAiEdit');
+      if (!applyEdit) {
+        appendNote(body, 'Editor teks tidak mendukung penerapan otomatis.');
+        return;
+      }
+      if (hasEdit && hasEdit()) {
+        appendNote(body, 'Selesaikan perubahan sebelumnya dulu.');
+        return;
+      }
+      var result = applyEdit(proposed, diff.addedRanges);
+      if (!result) {
+        appendNote(body, 'Gagal menerapkan perubahan ke editor.');
+        return;
+      }
+      record.applied = true;
+      summaryEl.classList.remove('hidden');
+
+      while (actions.firstChild) actions.removeChild(actions.firstChild);
+      var acceptBtn = makeDiffButton('✅ Terima', 'ai-diff-accept');
+      var revertBtn = makeDiffButton('↩️ Batalkan', 'ai-diff-revert');
+
+      acceptBtn.addEventListener('click', function () {
+        if (record.finalised) return;
+        var accept = editorApiFn('acceptAiEdit');
+        if (!accept || accept() !== true) {
+          appendNote(body, 'Perubahan sudah tidak aktif (kode mungkin telah dimuat ulang).');
+          return;
+        }
+        record.finalised = true;
+        summaryEl.classList.add('hidden');
+        while (actions.firstChild) actions.removeChild(actions.firstChild);
+        appendNote(body, 'Perubahan diterima.');
+      });
+
+      revertBtn.addEventListener('click', function () {
+        if (record.finalised) return;
+        var revert = editorApiFn('revertAiEdit');
+        if (!revert || revert() !== true) {
+          appendNote(body, 'Perubahan sudah tidak aktif (kode mungkin telah dimuat ulang).');
+          return;
+        }
+        record.finalised = true;
+        summaryEl.classList.add('hidden');
+        while (actions.firstChild) actions.removeChild(actions.firstChild);
+        appendNote(body, 'Perubahan dibatalkan.');
+      });
+
+      actions.appendChild(acceptBtn);
+      actions.appendChild(revertBtn);
+    }
+
+    if (state.autoApplyCode) {
+      runApply();
+    }
   }
 
   function autoGrow() {
@@ -1068,6 +1434,8 @@
     els.input = document.getElementById('aiChatInput');
     els.sendBtn = document.getElementById('aiChatSendBtn');
     els.hint = document.getElementById('aiChatHint');
+    els.autoApplyBtn = document.getElementById('btnAiChatAutoApply');
+    els.autoApplyLabel = document.getElementById('aiChatAutoApplyLabel');
     els.attachCodeBtn = document.getElementById('btnAiChatAttachCode');
     els.attachLabel = document.getElementById('aiChatAttachLabel');
     els.attachHint = document.getElementById('aiChatAttachHint');
@@ -1091,6 +1459,10 @@
       setHistoryOpen(false);
     });
     if (els.deleteAllBtn) els.deleteAllBtn.addEventListener('click', deleteAllHistory);
+    if (els.autoApplyBtn) els.autoApplyBtn.addEventListener('click', function () {
+      state.autoApplyCode = !state.autoApplyCode;
+      updateAutoApplyButton();
+    });
     if (els.attachCodeBtn) els.attachCodeBtn.addEventListener('click', function () {
       if (!state.includeEditorCode && !collectEditorContext()) {
         state.includeEditorCode = false;
@@ -1128,6 +1500,7 @@
     bindEvents();
     registerWithPanelManager();
     updateAttachButton();
+    updateAutoApplyButton();
     setupObserver();
     setupViewport();
     syncChatAnchor();

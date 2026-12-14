@@ -58,7 +58,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/ext-language_tools.min.js"></script>
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="style.css?v=8.0">
+  <link rel="stylesheet" href="style.css?v=8.1">
 </head>
 
 <body>
@@ -2665,6 +2665,10 @@
 
     <form class="ai-chat-footer" id="aiChatForm">
       <div class="ai-chat-context-bar">
+        <button type="button" class="ai-chat-context-btn" id="btnAiChatAutoApply" aria-pressed="false" title="Terapkan otomatis kode hasil perbaikan AI ke editor teks">
+          <span class="ai-chat-context-icon">✏️</span>
+          <span id="aiChatAutoApplyLabel">Edit otomatis: mati</span>
+        </button>
         <button type="button" class="ai-chat-context-btn" id="btnAiChatAttachCode" aria-pressed="false" title="Sertakan kode editor, board, dan output kompilasi terakhir ke pesan berikutnya">
           <span class="ai-chat-context-icon">📎</span>
           <span id="aiChatAttachLabel">Sertakan kode editor</span>
@@ -2951,7 +2955,7 @@
   </div>
 
   <script src="admin.js?v=1.8"></script>
-  <script src="ai_chat.js?v=1.6"></script>
+  <script src="ai_chat.js?v=1.7"></script>
   <script src="ai_guide.js?v=1.1"></script>
   <script src="attendance.js?v=1.0"></script>
   <script src="tour.js?v=1.0"></script>
