@@ -836,7 +836,12 @@ async function completeChat(settings, messages, opts = {}) {
   const options = Object.assign({}, opts);
   delete options.onDelta;
   const result = await streamChat(settings, messages, options);
-  return { text: result.text };
+  return {
+    text: result.text,
+    aborted: Boolean(result.aborted),
+    finishReason: result.finishReason || '',
+    reasoningChars: result.reasoningChars || 0
+  };
 }
 
 module.exports = {

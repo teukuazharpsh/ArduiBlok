@@ -67,12 +67,15 @@ const AGENT_TURN_TTL_MS = 10 * 60 * 1000;
 const AGENT_MAX_TURNS = 200;
 const AGENT_MAX_TRANSCRIPT = 6;
 const AGENT_MAX_TOOL_CONTENT_CHARS = 12000;
+// Anggaran total karakter input agent (kode editor + permintaan + hasil alat)
+// agar permintaan tidak membengkak melewati jendela konteks model.
+const AGENT_MAX_INPUT_CHARS = 48000;
 const AGENT_LIMIT_TEXT =
   'Batas langkah agent tercapai. Silakan lanjutkan dengan instruksi yang lebih spesifik.';
 
 // Penanda versi rute AI; dicetak sekali saat modul dimuat agar deployment
 // bisa diverifikasi dari log server.
-console.log('[ai] v3 aktif: context budget + retry tanpa konteks');
+console.log('[ai] v4 aktif: context budget + retry tanpa konteks (chat & agent)');
 
 // ── Penjaga In-Memory ────────────────────────────────────────
 // Peta userId -> daftar timestamp POST /chat yang masih dalam jendela waktu.
@@ -410,6 +413,36 @@ function normalizeAgentTranscript(raw) {
     items.push({ role: 'tool', name: item.name, content: item.content, ok: item.ok === true });
   }
   return { ok: true, items };
+}
+
+// Pangkas transkrip hasil alat agar muat dalam anggaran karakter. Item terbaru
+// dipertahankan lebih dulu; item terlama dibuang, dan item terbaru dipotong
+// bila dirinya sendiri sudah melebihi anggaran.
+function budgetAgentTranscript(items, budgetChars) {
+  const list = Array.isArray(items) ? items : [];
+  if (!budgetChars || budgetChars <= 0) return [];
+
+  const marker = '\n… (hasil alat dipotong)';
+  const selected = [];
+  let total = 0;
+
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const item = list[i];
+    const content = String(item && item.content != null ? item.content : '');
+    if (selected.length > 0 && total + content.length > budgetChars) break;
+    if (content.length > budgetChars - total) {
+      const allowed = budgetChars - total - marker.length;
+      if (allowed > 0) {
+        selected.push(Object.assign({}, item, { content: content.slice(0, allowed) + marker }));
+        total = budgetChars;
+      }
+      break;
+    }
+    selected.push(item);
+    total += content.length;
+  }
+
+  return selected.reverse();
 }
 
 // Simpan balasan akhir agent. Kegagalan penyimpanan tidak membatalkan respons;
@@ -987,13 +1020,15 @@ router.post('/agent', async (req, res) => {
   turn.sessionId = sessionId;
 
   const contextBlock = editorContext ? buildEditorContextBlock(editorContext) : '';
+  const attachedCodeChars = editorContext ? editorContext.code.length : 0;
 
-  let messages = aiAgent.buildAgentMessages({
-    systemPrompt: settings.systemPrompt,
-    contextBlock,
-    message,
-    transcript: transcriptCheck.items
-  });
+  // Anggaran input total: kode editor + permintaan + hasil alat. Transkrip
+  // dipangkas dari item terlama agar permintaan tetap muat di jendela konteks.
+  const transcriptBudget = Math.max(
+    0,
+    AGENT_MAX_INPUT_CHARS - contextBlock.length - message.length
+  );
+  const agentTranscript = budgetAgentTranscript(transcriptCheck.items, transcriptBudget);
 
   // Penting: ai_provider hanya mengirim system prompt dari
   // settings.systemPrompt — pesan ber-role 'system' di dalam `messages`
@@ -1001,28 +1036,80 @@ router.post('/agent', async (req, res) => {
   // langkah terakhir) WAJIB masuk lewat settings, bukan hanya lewat messages.
   const isFinalStep = step >= aiAgent.AGENT_MAX_STEPS - 1;
   let scopedSystemPrompt = aiAgent.buildAgentSystemPrompt(settings.systemPrompt);
-  if (isFinalStep) {
-    messages = aiAgent.appendFinalStepDirective(messages);
-    scopedSystemPrompt += '\n\n' + aiAgent.FINAL_STEP_DIRECTIVE;
-  }
+  if (isFinalStep) scopedSystemPrompt += '\n\n' + aiAgent.FINAL_STEP_DIRECTIVE;
   const agentSettings = Object.assign({}, settings, { systemPrompt: scopedSystemPrompt });
 
-  let result;
-  try {
-    result = await aiProvider.completeChat(agentSettings, messages, { timeoutMs: AGENT_TIMEOUT_MS });
-  } catch (err) {
-    // Detail provider hanya masuk log in-memory (tersanitasi); klien selalu
-    // menerima pesan publik hasil klasifikasi, tanpa status/ID/API key.
-    const kind = classifyProviderError(err);
+  const buildAgentMessages = (ctx, transcript) => {
+    let list = aiAgent.buildAgentMessages({
+      systemPrompt: settings.systemPrompt,
+      contextBlock: ctx,
+      message,
+      transcript
+    });
+    if (isFinalStep) list = aiAgent.appendFinalStepDirective(list);
+    return list;
+  };
+
+  // Percobaan berurutan dengan konteks makin kecil. Hanya kegagalan karena
+  // konteks yang diulang; error lain (auth, rate, kuota, jaringan) langsung
+  // dikembalikan agar tidak membuang kuota provider.
+  const attempts = [buildAgentMessages(contextBlock, agentTranscript)];
+  if (contextBlock) attempts.push(buildAgentMessages('', agentTranscript));
+  if (agentTranscript.length) attempts.push(buildAgentMessages('', []));
+
+  let result = null;
+  for (let i = 0; i < attempts.length; i += 1) {
+    try {
+      result = await aiProvider.completeChat(agentSettings, attempts[i], {
+        timeoutMs: AGENT_TIMEOUT_MS
+      });
+      break;
+    } catch (err) {
+      const kind = classifyProviderError(err);
+      const hasRetry = kind === 'context' && i < attempts.length - 1;
+      // Detail provider hanya masuk log in-memory (tersanitasi); klien selalu
+      // menerima pesan publik hasil klasifikasi, tanpa status/ID/API key.
+      aiLog.add({
+        level: hasRetry ? 'warning' : 'error',
+        source: 'agent',
+        message: hasRetry
+          ? 'Konteks provider terlampaui; mencoba ulang dengan konteks lebih kecil.'
+          : err && err.message,
+        code: hasRetry ? 'CONTEXT_RETRY' : err && err.code,
+        status: err && err.status,
+        user: req.user && req.user.username
+      });
+      if (!hasRetry) {
+        return res.status(502).json({ success: false, error: providerErrorMessage(kind), kind });
+      }
+    }
+  }
+
+  // Timeout provider tidak boleh tampil sebagai "jawaban kosong": streamChat
+  // mengembalikan aborted saat batas waktu tercapai. Teks sebagian (bila ada)
+  // tetap dipakai seperti sebelumnya, tetapi dicatat sebagai terpotong.
+  if (result && result.aborted) {
+    const partialText = String(result.text || '').trim();
+    if (!partialText) {
+      aiLog.add({
+        level: 'error',
+        source: 'agent',
+        message: 'Permintaan ke provider timeout atau dibatalkan',
+        code: 'PROVIDER_TIMEOUT',
+        user: req.user && req.user.username
+      });
+      return res.status(504).json({
+        success: false,
+        error: 'Provider AI terlalu lama merespons. Coba lagi atau ringkas kode dan permintaan.'
+      });
+    }
     aiLog.add({
-      level: 'error',
+      level: 'warning',
       source: 'agent',
-      message: err && err.message,
-      code: err && err.code,
-      status: err && err.status,
+      message: `Provider timeout; memakai teks sebagian (${partialText.length} char)`,
+      code: 'TRUNCATED',
       user: req.user && req.user.username
     });
-    return res.status(502).json({ success: false, error: providerErrorMessage(kind), kind });
   }
 
   const reply = aiAgent.parseAgentReply(result && result.text);
@@ -1060,9 +1147,23 @@ router.post('/agent', async (req, res) => {
 
   const text = String(reply.text || '').trim();
   if (!text) {
+    // Diagnosis untuk admin: hanya metadata, tanpa isi kode atau percakapan.
+    const finishReason = result && result.finishReason ? String(result.finishReason) : '';
+    const reasoningChars =
+      result && Number.isFinite(result.reasoningChars) ? result.reasoningChars : 0;
+    aiLog.add({
+      level: 'warning',
+      source: 'agent',
+      message: `Balasan kosong (finish=${finishReason || '-'}, reasoning=${reasoningChars} char, kode=${attachedCodeChars} char, langkah=${step}, maxTokens=${settings.maxTokens})`,
+      code: finishReason === 'length' ? 'TRUNCATED' : 'EMPTY_REPLY',
+      user: req.user && req.user.username
+    });
     return res.status(502).json({
       success: false,
-      error: 'Model AI tidak memberikan jawaban. Coba lagi atau mulai percakapan baru.'
+      error:
+        finishReason === 'length'
+          ? 'Batas token model habis sebelum jawaban selesai. Naikkan Max Tokens di panel admin atau mulai percakapan baru.'
+          : 'Model AI tidak memberikan jawaban. Coba lagi atau mulai percakapan baru.'
     });
   }
 

@@ -1386,6 +1386,9 @@
         var data = result.data || null;
         if (!result.ok || !data || data.success === false) {
           var message = data ? String(data.error || data.message || '') : '';
+          if (!message && result.status === 502) {
+            message = 'Server AI tidak merespons dengan benar (502). Coba lagi sebentar.';
+          }
           if (!message) message = 'Permintaan gagal (' + result.status + ').';
           setStatusIndicator('offline', message);
           failTurn(message);
