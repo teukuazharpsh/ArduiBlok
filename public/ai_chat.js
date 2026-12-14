@@ -38,7 +38,8 @@
     agentTurn: null,
     agentCompiled: false,
     lastAssistantNode: null,
-    panelRegistered: false
+    panelRegistered: false,
+    panelDrag: null
   };
 
   var limits = { maxChars: 4000, contextMessages: 10, pageSize: 50 };
@@ -1820,6 +1821,9 @@
     els.panel.classList.remove('ai-chat-closing');
     void els.panel.offsetWidth;
     els.panel.classList.add('ai-chat-open');
+    // Posisi desktop tersimpan diterapkan setelah panel terlihat agar
+    // pengukuran getBoundingClientRect valid.
+    applyPanelLayout();
     if (els.bubble) els.bubble.setAttribute('aria-expanded', 'true');
     syncBackdrop();
     checkStatus();
@@ -1949,14 +1953,188 @@
     });
   }
 
+  // ── Posisi panel (desktop saja) ────────────────────────────────────────
+  // Panel dapat digeser lewat header. Posisi disimpan di localStorage dan
+  // hanya dipakai pada layout desktop (>= 641px). Di mobile panel tetap
+  // full-screen (CSS inset: 0), jadi inline posisi selalu dibersihkan.
+  var PANEL_POS_KEY = 'arduiblok_ai_chat_panel_pos';
+  var PANEL_MARGIN = 8;
+  var PANEL_MIN_HEIGHT = 240;
+  var DRAG_IGNORE_SELECTOR = 'button, a, input, textarea, select, [role="button"]';
+
+  function readPanelPos() {
+    try {
+      var raw = window.localStorage.getItem(PANEL_POS_KEY);
+      if (!raw) return null;
+      var pos = JSON.parse(raw);
+      if (!pos || typeof pos.left !== 'number' || typeof pos.top !== 'number') return null;
+      if (!isFinite(pos.left) || !isFinite(pos.top)) return null;
+      return { left: pos.left, top: pos.top };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function savePanelPos(left, top) {
+    try {
+      window.localStorage.setItem(
+        PANEL_POS_KEY,
+        JSON.stringify({ left: Math.round(left), top: Math.round(top) })
+      );
+    } catch (e) {
+      // localStorage diblokir/penuh: posisi hanya berlaku untuk sesi ini.
+    }
+  }
+
+  function clampPanelPos(left, top) {
+    var rect = els.panel.getBoundingClientRect();
+    var width = rect.width || 380;
+    var height = Math.max(rect.height || 0, PANEL_MIN_HEIGHT);
+    var maxLeft = Math.max(PANEL_MARGIN, window.innerWidth - width - PANEL_MARGIN);
+    var maxTop = Math.max(PANEL_MARGIN, window.innerHeight - height - PANEL_MARGIN);
+    return {
+      left: Math.min(Math.max(PANEL_MARGIN, left), maxLeft),
+      top: Math.min(Math.max(PANEL_MARGIN, top), maxTop)
+    };
+  }
+
+  // Hapus semua inline posisi/tinggi agar panel kembali mengikuti CSS
+  // (anchor desktop atau full-screen mobile).
+  function clearPanelInlinePos() {
+    if (!els.panel) return;
+    els.panel.classList.remove('is-positioned', 'is-dragging');
+    els.panel.style.left = '';
+    els.panel.style.top = '';
+    els.panel.style.right = '';
+    els.panel.style.bottom = '';
+    els.panel.style.height = '';
+    state.panelDrag = null;
+  }
+
+  // Tempatkan panel pada koordinat tertentu dengan tinggi yang tetap muat.
+  function placePanel(left, top, persist) {
+    if (!els.panel) return;
+    var pos = clampPanelPos(left, top);
+    var available = window.innerHeight - pos.top - PANEL_MARGIN * 2;
+    els.panel.classList.add('is-positioned');
+    els.panel.style.right = 'auto';
+    els.panel.style.bottom = 'auto';
+    els.panel.style.left = pos.left + 'px';
+    els.panel.style.top = pos.top + 'px';
+    els.panel.style.height =
+      Math.max(PANEL_MIN_HEIGHT, Math.min(560, available)) + 'px';
+    if (persist) savePanelPos(pos.left, pos.top);
+  }
+
+  // Terapkan posisi tersimpan saat panel dibuka atau viewport berubah.
+  function applyPanelLayout() {
+    if (!els.panel) return;
+    if (isMobileLayout()) {
+      // Mobile full-screen: buang posisi desktop, biarkan CSS/tinggi viewport.
+      if (els.header) els.header.removeAttribute('title');
+      els.panel.classList.remove('is-positioned', 'is-dragging');
+      els.panel.style.left = '';
+      els.panel.style.top = '';
+      els.panel.style.right = '';
+      els.panel.style.bottom = '';
+      state.panelDrag = null;
+      return;
+    }
+    if (els.header) els.header.title = 'Geser panel; klik dua kali untuk mengembalikan posisi';
+    if (!state.panelOpen) return;
+    var saved = readPanelPos();
+    if (saved) placePanel(saved.left, saved.top, false);
+    else clearPanelInlinePos();
+  }
+
+  function startPanelDrag(event) {
+    if (!state.panelOpen || !els.panel || isMobileLayout() || state.panelDrag) return;
+    if (event.isPrimary === false) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    var target = event.target;
+    if (target && target.closest && target.closest(DRAG_IGNORE_SELECTOR)) return;
+    var rect = els.panel.getBoundingClientRect();
+    state.panelDrag = {
+      id: event.pointerId,
+      offsetX: event.clientX - rect.left,
+      offsetY: event.clientY - rect.top,
+      moved: false
+    };
+    els.panel.classList.add('is-positioned', 'is-dragging');
+    els.panel.style.right = 'auto';
+    els.panel.style.bottom = 'auto';
+    els.panel.style.left = rect.left + 'px';
+    els.panel.style.top = rect.top + 'px';
+    els.panel.style.height = rect.height + 'px';
+    if (els.header && els.header.setPointerCapture) {
+      try {
+        els.header.setPointerCapture(event.pointerId);
+      } catch (e) {
+        // pointer capture tidak wajib; listener tetap menerima event di header.
+      }
+    }
+    event.preventDefault();
+  }
+
+  function movePanelDrag(event) {
+    var drag = state.panelDrag;
+    if (!drag || !els.panel || drag.id !== event.pointerId) return;
+    drag.moved = true;
+    var pos = clampPanelPos(
+      event.clientX - drag.offsetX,
+      event.clientY - drag.offsetY
+    );
+    els.panel.style.left = pos.left + 'px';
+    els.panel.style.top = pos.top + 'px';
+  }
+
+  function endPanelDrag(event) {
+    var drag = state.panelDrag;
+    if (!drag) return;
+    if (event && event.pointerId !== undefined && drag.id !== event.pointerId) return;
+    state.panelDrag = null;
+    if (els.panel) els.panel.classList.remove('is-dragging');
+    if (els.header && els.header.releasePointerCapture) {
+      try {
+        els.header.releasePointerCapture(drag.id);
+      } catch (e) {
+        // capture sudah dilepas otomatis.
+      }
+    }
+    if (drag.moved && els.panel) {
+      var rect = els.panel.getBoundingClientRect();
+      savePanelPos(rect.left, rect.top);
+    }
+  }
+
+  function resetPanelPosition(event) {
+    if (event) {
+      var target = event.target;
+      if (target && target.closest && target.closest(DRAG_IGNORE_SELECTOR)) return;
+      event.preventDefault();
+    }
+    if (!els.panel) return;
+    clearPanelInlinePos();
+    try {
+      window.localStorage.removeItem(PANEL_POS_KEY);
+    } catch (e) {
+      // abaikan
+    }
+    syncChatAnchor();
+  }
+
   function setupViewport() {
     var viewport = window.visualViewport;
     function apply() {
       var height = viewport ? viewport.height : window.innerHeight;
       document.documentElement.style.setProperty('--ai-chat-vvh', height + 'px');
       if (!els.panel) return;
-      if (state.panelOpen && isMobileLayout()) els.panel.style.height = height + 'px';
-      else els.panel.style.height = '';
+      var mobile = isMobileLayout();
+      // Panel desktop yang sudah digeser memakai tinggi inline sendiri
+      // (dihitung placePanel); jangan dihapus oleh resize visual viewport.
+      var positionedDesktop = !mobile && els.panel.classList.contains('is-positioned');
+      if (state.panelOpen && mobile) els.panel.style.height = height + 'px';
+      else if (!positionedDesktop) els.panel.style.height = '';
     }
     if (viewport) {
       viewport.addEventListener('resize', apply);
@@ -1966,10 +2144,12 @@
     window.addEventListener('resize', function () {
       syncBackdrop();
       apply();
+      applyPanelLayout();
       scheduleChatAnchor();
     });
     window.addEventListener('orientationchange', function () {
       apply();
+      applyPanelLayout();
       scheduleChatAnchor();
     });
     apply();
@@ -1984,6 +2164,7 @@
     els.bubble = document.getElementById('aiChatBubble');
     els.bubbleDot = document.getElementById('aiChatBubbleDot');
     els.panel = document.getElementById('aiChatPanel');
+    els.header = els.panel ? els.panel.querySelector('.ai-chat-header') : null;
     els.toolbar = document.getElementById('workspaceFloatingToolbar');
     els.title = document.getElementById('aiChatTitle');
     els.statusDot = document.getElementById('aiChatStatusDot');
@@ -2056,6 +2237,16 @@
       state.agentMode = !state.agentMode;
       updateAgentButton();
     });
+    // Geser panel asisten (desktop saja): header menjadi pegangan.
+    // Klik dua kali pada header mengembalikan panel ke posisi anchor.
+    if (els.header) {
+      els.header.addEventListener('pointerdown', startPanelDrag);
+      els.header.addEventListener('pointermove', movePanelDrag);
+      els.header.addEventListener('pointerup', endPanelDrag);
+      els.header.addEventListener('pointercancel', endPanelDrag);
+      els.header.addEventListener('lostpointercapture', endPanelDrag);
+      els.header.addEventListener('dblclick', resetPanelPosition);
+    }
     if (els.form) els.form.addEventListener('submit', function (event) {
       event.preventDefault();
       sendMessage();
@@ -2088,6 +2279,7 @@
     setupObserver();
     setupViewport();
     syncChatAnchor();
+    applyPanelLayout();
     updateAuthVisibility();
     updateSuppression();
     showWelcome();
