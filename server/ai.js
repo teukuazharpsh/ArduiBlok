@@ -63,12 +63,38 @@ const HEARTBEAT_MS = 15000;
 const MAX_REASONING_CHARS = 20000;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
 
+// Batas waktu sampai byte body PERTAMA dari provider. Provider yang membuffer
+// seluruh completion (mengabaikan stream:true) tidak mengirim byte apa pun,
+// sehingga batas ini membuat permintaan gagal cepat dengan pesan yang jelas
+// alih-alih menunggu batas idle penuh berkali-kali.
+const PROVIDER_FIRST_BYTE_TIMEOUT_MS = clampInt(
+  process.env.AI_FIRST_BYTE_TIMEOUT_MS,
+  5000,
+  600000,
+  60000
+);
+
 // ── Agent coding: batas & penjaga giliran ─────────────────────
 // Batas idle (tanpa data dari provider) per langkah agent; bisa diturunkan
 // lewat env AI_AGENT_TIMEOUT_MS untuk pengujian atau deployment.
 const AGENT_TIMEOUT_MS = clampInt(process.env.AI_AGENT_TIMEOUT_MS, 1000, 600000, 120000);
-// Jumlah percobaan ulang saat provider timeout tanpa satu pun output.
-const PROVIDER_TIMEOUT_RETRIES = 1;
+// Anggaran total satu langkah agent (termasuk percobaan ulang konteks) agar
+// antrean tidak pernah menahan pengguna lebih lama dari ini.
+const AGENT_STEP_BUDGET_MS = clampInt(
+  process.env.AI_AGENT_STEP_BUDGET_MS,
+  10000,
+  900000,
+  180000
+);
+// Jumlah percobaan ulang saat provider timeout tanpa satu pun output. Bawaan 0:
+// provider yang diam biasanya tidak akan menjawab pada percobaan kedua, jadi
+// retry hanya menambah waktu tunggu. Bisa diaktifkan lewat env.
+const PROVIDER_TIMEOUT_RETRIES = clampInt(
+  process.env.AI_PROVIDER_TIMEOUT_RETRIES,
+  0,
+  2,
+  0
+);
 const AGENT_TURN_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 const AGENT_TURN_TTL_MS = 10 * 60 * 1000;
 const AGENT_MAX_TURNS = 200;
@@ -82,7 +108,14 @@ const AGENT_LIMIT_TEXT =
 
 // Penanda versi rute AI; dicetak sekali saat modul dimuat agar deployment
 // bisa diverifikasi dari log server.
-console.log('[ai] v5 aktif: context budget + retry tanpa konteks (chat & agent) + idle timeout');
+console.log(
+  '[ai] v6 aktif: context budget + idle/first-byte timeout + retry tanpa konteks (chat & agent)'
+);
+// Nilai efektif dicetak agar deployment bisa diverifikasi tanpa membaca kode.
+console.log(
+  `[ai] timeout: idle=${AGENT_TIMEOUT_MS}ms firstByte=${PROVIDER_FIRST_BYTE_TIMEOUT_MS}ms ` +
+    `stepBudget=${AGENT_STEP_BUDGET_MS}ms timeoutRetries=${PROVIDER_TIMEOUT_RETRIES}`
+);
 
 // ── Penjaga In-Memory ────────────────────────────────────────
 // Peta userId -> daftar timestamp POST /chat yang masih dalam jendela waktu.
@@ -478,6 +511,22 @@ function sseWrite(res, event, data) {
   }
 }
 
+// Pesan publik untuk kegagalan karena waktu. Dibedakan antara provider yang
+// tidak mengirim byte apa pun (kemungkinan tidak mendukung streaming) dan
+// stream yang berhenti di tengah jalan, agar pengguna tahu langkah berikutnya.
+function providerTimeoutMessage(result) {
+  const reason = result && result.abortReason;
+  if (reason === 'first-byte') {
+    const seconds = Math.round(PROVIDER_FIRST_BYTE_TIMEOUT_MS / 1000);
+    return (
+      `Provider AI tidak mengirim data apa pun dalam ${seconds} detik. ` +
+      'Kemungkinan provider tidak mendukung streaming atau model terlalu lambat; ' +
+      'coba model/provider lain atau aktifkan streaming di sisi provider.'
+    );
+  }
+  return 'Provider AI terlalu lama merespons. Coba lagi atau ringkas kode dan permintaan.';
+}
+
 function historyError(res, err) {
   if (err && err.code === 'INVALID_ID') return fail(res, 400, 'ID sesi tidak valid.');
   // Hanya kode error yang dicatat; isi percakapan tidak pernah masuk log.
@@ -746,6 +795,7 @@ router.post('/chat', async (req, res) => {
       return aiProvider.streamChat(scopedSettings, messages, {
         signal: controller.signal,
         timeoutMs: STREAM_TIMEOUT_MS,
+        firstByteTimeoutMs: PROVIDER_FIRST_BYTE_TIMEOUT_MS,
         onDelta: (chunk) => {
           const piece = String(chunk == null ? '' : chunk);
           if (!piece) return;
@@ -906,6 +956,10 @@ router.post('/chat', async (req, res) => {
             ? 'Batas token model habis sebelum jawaban selesai. Naikkan Max Tokens di panel admin atau mulai percakapan baru.'
             : 'Model AI tidak memberikan jawaban. Coba lagi atau mulai percakapan baru.'
       });
+    } else if (aborted && !fullText.trim()) {
+      // Timeout tanpa satu pun teks: beri tahu klien alih-alih menutup stream
+      // diam-diam (sebelumnya klien hanya melihat "tidak ada jawaban").
+      sseWrite(res, 'error', { message: providerTimeoutMessage(result) });
     } else if (!aborted) {
       // Metrik keberhasilan: hanya panjang/angka, tidak pernah isi pesan.
       if (fullText.trim() && !aborted && !providerErrorKind) {
@@ -1115,6 +1169,18 @@ router.post('/agent', async (req, res) => {
   const wantsStream =
     String(req.headers.accept || '').includes('text/event-stream') || body.stream === true;
 
+  // Anggaran total satu langkah agent. Semua percobaan (konteks maupun timeout)
+  // berbagi deadline ini agar pengguna tidak menunggu lebih lama dari batas,
+  // berapa pun percobaan ulang yang tersisa.
+  const stepDeadline = Date.now() + AGENT_STEP_BUDGET_MS;
+  const remainingStepMs = () => Math.max(0, stepDeadline - Date.now());
+  const stepTimeoutMs = () => Math.max(1000, Math.min(AGENT_TIMEOUT_MS, remainingStepMs()));
+  const stepFirstByteMs = () => {
+    const budget = remainingStepMs();
+    if (budget <= 0) return 0;
+    return Math.max(1000, Math.min(PROVIDER_FIRST_BYTE_TIMEOUT_MS, budget));
+  };
+
   if (wantsStream) {
     res.status(200);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -1131,6 +1197,17 @@ router.post('/agent', async (req, res) => {
       controller.abort();
     });
 
+    // Heartbeat SSE: provider bisa diam lama (model reasoning). Tanpa byte
+    // berkala, proxy/edge (mis. Cloudflare ±100 dtk) dapat memutus koneksi
+    // sebelum provider menjawab, sehingga klien kehilangan hasil.
+    const heartbeat = setInterval(() => {
+      try {
+        if (!res.writableEnded) res.write(': ping\n\n');
+      } catch (err) {
+        // koneksi tertutup: finally akan membersihkan
+      }
+    }, HEARTBEAT_MS);
+
     // Akumulator hanya untuk balasan ini; tidak pernah disimpan ke riwayat.
     let streamedText = '';
     let streamedReasoning = '';
@@ -1144,7 +1221,8 @@ router.post('/agent', async (req, res) => {
       const streamOnce = (messages) =>
         aiProvider.streamChat(agentSettings, messages, {
           signal: controller.signal,
-          timeoutMs: AGENT_TIMEOUT_MS,
+          timeoutMs: stepTimeoutMs(),
+          firstByteTimeoutMs: stepFirstByteMs(),
           onDelta: (chunk) => {
             const piece = String(chunk == null ? '' : chunk);
             if (!piece) return;
@@ -1171,6 +1249,10 @@ router.post('/agent', async (req, res) => {
       // Batas percobaan ulang idle timeout untuk permintaan ini (tanpa output).
       let timeoutRetries = 0;
       for (let i = 0; i < attempts.length; i += 1) {
+        if (remainingStepMs() < 1500) {
+          result = { aborted: true, abortReason: 'step-budget', text: '', reasoning: '' };
+          break;
+        }
         try {
           result = await streamOnce(attempts[i]);
           // Provider timeout tanpa potongan terkirim: ulangi percobaan yang sama.
@@ -1179,6 +1261,7 @@ router.post('/agent', async (req, res) => {
             result.aborted &&
             !forwarded &&
             !controller.signal.aborted &&
+            remainingStepMs() > 1500 &&
             timeoutRetries < PROVIDER_TIMEOUT_RETRIES
           ) {
             timeoutRetries += 1;
@@ -1235,7 +1318,7 @@ router.post('/agent', async (req, res) => {
             user: req.user && req.user.username
           });
           sseWrite(res, 'error', {
-            message: 'Provider AI terlalu lama merespons. Coba lagi atau ringkas kode dan permintaan.'
+            message: providerTimeoutMessage(result)
           });
           return;
         }
@@ -1332,6 +1415,7 @@ router.post('/agent', async (req, res) => {
       });
       return;
     } finally {
+      clearInterval(heartbeat);
       if (!res.writableEnded) {
         try {
           res.end();
@@ -1346,9 +1430,14 @@ router.post('/agent', async (req, res) => {
   // Batas percobaan ulang idle timeout untuk permintaan ini (tanpa output).
   let timeoutRetries = 0;
   for (let i = 0; i < attempts.length; i += 1) {
+    if (remainingStepMs() < 1500) {
+      result = { aborted: true, abortReason: 'step-budget', text: '', reasoning: '' };
+      break;
+    }
     try {
       result = await aiProvider.completeChat(agentSettings, attempts[i], {
-        timeoutMs: AGENT_TIMEOUT_MS
+        timeoutMs: stepTimeoutMs(),
+        firstByteTimeoutMs: stepFirstByteMs()
       });
       // Provider timeout tanpa teks maupun reasoning: ulangi percobaan yang sama.
       if (
@@ -1356,6 +1445,7 @@ router.post('/agent', async (req, res) => {
         result.aborted &&
         !String(result.text || '').trim() &&
         !result.reasoning &&
+        remainingStepMs() > 1500 &&
         timeoutRetries < PROVIDER_TIMEOUT_RETRIES
       ) {
         timeoutRetries += 1;
@@ -1367,7 +1457,8 @@ router.post('/agent', async (req, res) => {
           user: req.user && req.user.username
         });
         result = await aiProvider.completeChat(agentSettings, attempts[i], {
-          timeoutMs: AGENT_TIMEOUT_MS
+          timeoutMs: stepTimeoutMs(),
+          firstByteTimeoutMs: stepFirstByteMs()
         });
       }
       break;
@@ -1411,7 +1502,7 @@ router.post('/agent', async (req, res) => {
       });
       return res.status(504).json({
         success: false,
-        error: 'Provider AI terlalu lama merespons. Coba lagi atau ringkas kode dan permintaan.'
+        error: providerTimeoutMessage(result)
       });
     }
     aiLog.add({

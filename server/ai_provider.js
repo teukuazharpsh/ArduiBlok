@@ -645,14 +645,19 @@ async function listModels(settings, { timeoutMs = 20000 } = {}) {
  * Streaming chat. Mengembalikan teks lengkap dan status abort.
  * @param {object} settings
  * @param {Array<{role: string, content: string}>} messages
- * @param {{signal?: AbortSignal, onDelta?: function(string): void, onReasoning?: function(string): void, timeoutMs?: number}} [options]
+ * @param {{signal?: AbortSignal, onDelta?: function(string): void, onReasoning?: function(string): void, timeoutMs?: number, firstByteTimeoutMs?: number}} [options]
  *   onReasoning menerima potongan teks penalaran model (maks REASONING_MAX_CHARS),
  *   terpisah dari onDelta yang hanya menerima jawaban biasa.
  *   timeoutMs adalah batas idle: timer di-reset setiap ada data dari provider,
  *   bukan total durasi stream (dibatasi terpisah oleh STREAM_ABSOLUTE_TIMEOUT_MS).
- * @returns {Promise<{text: string, aborted: boolean, finishReason: string, reasoning: string, reasoningChars: number, usage: (object|null)}>}
+ *   firstByteTimeoutMs membatasi waktu dari mulai request sampai byte body
+ *   pertama tiba; 0 (bawaan) berarti nonaktif. Provider yang menahan seluruh
+ *   completion tidak mengirim byte apa pun, sehingga kasus "tidak ada data
+ *   sama sekali" tertangkap di sini dan dibedakan dari stream yang macet lewat
+ *   abortReason ('first-byte' vs 'idle').
+ * @returns {Promise<{text: string, aborted: boolean, abortReason: string, finishReason: string, reasoning: string, reasoningChars: number, usage: (object|null)}>}
  */
-async function streamChat(settings, messages, { signal, onDelta, onReasoning, timeoutMs = 120000 } = {}) {
+async function streamChat(settings, messages, { signal, onDelta, onReasoning, timeoutMs = 120000, firstByteTimeoutMs = 0 } = {}) {
   const cfg = normalizeSettings(settings);
   const request = buildChatRequest(cfg, messages, { stream: true });
 
@@ -660,12 +665,18 @@ async function streamChat(settings, messages, { signal, onDelta, onReasoning, ti
   await validateBaseUrl(cfg.baseUrl, { allowPrivate });
 
   const controller = new AbortController();
-  const abort = () => {
+  // Semua jalur abort lewat sini agar penyebabnya selalu tercatat. abortReason
+  // diisi sekali saja (yang pertama menang): 'external', 'idle', 'absolute',
+  // atau 'first-byte'.
+  let abortReason = '';
+  const abort = (reason) => {
+    if (!abortReason) abortReason = reason || 'aborted';
     if (!controller.signal.aborted) controller.abort();
   };
+  const onExternalAbort = () => abort('external');
   if (signal) {
-    if (signal.aborted) abort();
-    else signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort('external');
+    else signal.addEventListener('abort', onExternalAbort, { once: true });
   }
   // Timer idle: di-reset setiap ada data dari provider, jadi hanya abort bila
   // tidak ada data selama timeoutMs. Batas absolut tetap berjalan agar stream
@@ -673,10 +684,25 @@ async function streamChat(settings, messages, { signal, onDelta, onReasoning, ti
   let idleTimer = null;
   const resetIdleTimer = () => {
     if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = setTimeout(abort, timeoutMs);
+    idleTimer = setTimeout(() => abort('idle'), timeoutMs);
   };
   resetIdleTimer();
-  const absoluteTimer = setTimeout(abort, STREAM_ABSOLUTE_TIMEOUT_MS);
+  const absoluteTimer = setTimeout(() => abort('absolute'), STREAM_ABSOLUTE_TIMEOUT_MS);
+
+  // Timer byte pertama: berjalan dari sebelum fetch sampai byte body pertama
+  // benar-benar dikonsumsi. Provider yang membuffer seluruh completion tidak
+  // mengirim byte apa pun, jadi tertangkap di sini (bukan oleh timer idle) dan
+  // hasilnya bisa dibedakan lewat abortReason.
+  let firstByteTimer = null;
+  const clearFirstByteTimer = () => {
+    if (firstByteTimer) {
+      clearTimeout(firstByteTimer);
+      firstByteTimer = null;
+    }
+  };
+  if (Number(firstByteTimeoutMs) > 0) {
+    firstByteTimer = setTimeout(() => abort('first-byte'), Number(firstByteTimeoutMs));
+  }
 
   let text = '';
   let reasoning = '';
@@ -703,6 +729,96 @@ async function streamChat(settings, messages, { signal, onDelta, onReasoning, ti
     if (typeof onReasoning === 'function') onReasoning(chunk);
   };
 
+  // Terapkan satu payload hasil parse ke state + emitter. Dipakai jalur SSE
+  // (handleLine) dan jalur body JSON utuh (gateway yang mengabaikan stream).
+  const consumePayload = (payload) => {
+    if (!payload || typeof payload !== 'object') return;
+
+    if (cfg.protocol === 'ollama') {
+      if (payload.message && typeof payload.message.content === 'string') {
+        emit(payload.message.content);
+      }
+      if (payload.done || payload.done_reason) {
+        finishReason = payload.done_reason || 'done';
+        usage = { completion_tokens: payload.eval_count, prompt_tokens: payload.prompt_eval_count };
+      }
+      return;
+    }
+
+    let piece = '';
+    if (cfg.protocol === 'gemini') {
+      const candidate = payload.candidates && payload.candidates[0];
+      const parts = candidate && candidate.content && Array.isArray(candidate.content.parts) ? candidate.content.parts : [];
+      // Part dengan thought=true adalah penalaran model: kirim ke reasoning,
+      // jangan dicampur ke teks jawaban.
+      piece = parts.map((part) => {
+        if (!part || typeof part.text !== 'string') return '';
+        if (part.thought === true) {
+          reasoningChars += part.text.length;
+          emitReasoning(part.text);
+          return '';
+        }
+        return part.text;
+      }).join('');
+      if (candidate && candidate.finishReason) finishReason = String(candidate.finishReason);
+      if (payload.usageMetadata) usage = payload.usageMetadata;
+    } else if (cfg.protocol === 'anthropic') {
+      if (payload.type === 'content_block_delta' && payload.delta) {
+        if (payload.delta.type === 'thinking_delta' && typeof payload.delta.thinking === 'string') {
+          reasoningChars += payload.delta.thinking.length;
+          emitReasoning(payload.delta.thinking);
+        } else if (typeof payload.delta.text === 'string') {
+          piece = payload.delta.text;
+        }
+      }
+      // Bentuk non-streaming: { type:'message', content:[{type:'text'|'thinking', ...}] }.
+      // Array kosong pada event message_start tidak menambah apa pun.
+      if (Array.isArray(payload.content)) {
+        for (const block of payload.content) {
+          if (!block || typeof block !== 'object') continue;
+          if (block.type === 'thinking' && typeof block.thinking === 'string') {
+            reasoningChars += block.thinking.length;
+            emitReasoning(block.thinking);
+          } else if (block.type === 'text' && typeof block.text === 'string') {
+            piece += block.text;
+          }
+        }
+      }
+      if (payload.type === 'message_delta') {
+        if (payload.delta && payload.delta.stop_reason) finishReason = String(payload.delta.stop_reason);
+        if (payload.usage) usage = payload.usage;
+      } else if (payload.stop_reason) {
+        finishReason = String(payload.stop_reason);
+        if (payload.usage) usage = payload.usage;
+      }
+    } else {
+      const choice = payload.choices && payload.choices[0];
+      if (choice) {
+        if (choice.finish_reason) finishReason = String(choice.finish_reason);
+        const delta = choice.delta || {};
+        if (typeof delta.reasoning_content === 'string') {
+          reasoningChars += delta.reasoning_content.length;
+          emitReasoning(delta.reasoning_content);
+        } else if (typeof delta.reasoning === 'string') {
+          reasoningChars += delta.reasoning.length;
+          emitReasoning(delta.reasoning);
+        }
+        if (choice.message && typeof choice.message.reasoning_content === 'string') {
+          reasoningChars += choice.message.reasoning_content.length;
+          emitReasoning(choice.message.reasoning_content);
+        } else if (choice.message && typeof choice.message.reasoning === 'string') {
+          reasoningChars += choice.message.reasoning.length;
+          emitReasoning(choice.message.reasoning);
+        }
+        if (delta && typeof delta.content === 'string') piece = delta.content;
+        else if (choice.message && typeof choice.message.content === 'string') piece = choice.message.content;
+      }
+      if (payload.usage) usage = payload.usage;
+    }
+
+    emit(piece);
+  };
+
   const handleLine = (rawLine) => {
     const line = String(rawLine == null ? '' : rawLine).replace(/\r$/, '');
     if (!line.trim()) return false;
@@ -720,13 +836,7 @@ async function streamChat(settings, messages, { signal, onDelta, onReasoning, ti
           'PROVIDER_HTTP'
         );
       }
-      if (payload && payload.message && typeof payload.message.content === 'string') {
-        emit(payload.message.content);
-      }
-      if (payload && payload.done) {
-        finishReason = payload.done_reason || 'done';
-        usage = { completion_tokens: payload.eval_count, prompt_tokens: payload.prompt_eval_count };
-      }
+      consumePayload(payload);
       return Boolean(payload && payload.done);
     }
 
@@ -767,59 +877,7 @@ async function streamChat(settings, messages, { signal, onDelta, onReasoning, ti
       );
     }
 
-    let piece = '';
-    if (cfg.protocol === 'gemini') {
-      const candidate = payload && payload.candidates && payload.candidates[0];
-      const parts = candidate && candidate.content && Array.isArray(candidate.content.parts) ? candidate.content.parts : [];
-      // Part dengan thought=true adalah penalaran model: kirim ke reasoning,
-      // jangan dicampur ke teks jawaban.
-      piece = parts.map((part) => {
-        if (!part || typeof part.text !== 'string') return '';
-        if (part.thought === true) {
-          reasoningChars += part.text.length;
-          emitReasoning(part.text);
-          return '';
-        }
-        return part.text;
-      }).join('');
-      if (candidate && candidate.finishReason) finishReason = String(candidate.finishReason);
-      if (payload && payload.usageMetadata) usage = payload.usageMetadata;
-    } else if (cfg.protocol === 'anthropic') {
-      if (payload && payload.type === 'content_block_delta' && payload.delta) {
-        if (payload.delta.type === 'thinking_delta' && typeof payload.delta.thinking === 'string') {
-          reasoningChars += payload.delta.thinking.length;
-          emitReasoning(payload.delta.thinking);
-        } else if (typeof payload.delta.text === 'string') {
-          piece = payload.delta.text;
-        }
-      }
-      if (payload && payload.type === 'message_delta') {
-        if (payload.delta && payload.delta.stop_reason) finishReason = String(payload.delta.stop_reason);
-        if (payload.usage) usage = payload.usage;
-      }
-    } else {
-      const choice = payload && payload.choices && payload.choices[0];
-      if (choice) {
-        if (choice.finish_reason) finishReason = String(choice.finish_reason);
-        const delta = choice.delta || {};
-        if (typeof delta.reasoning_content === 'string') {
-          reasoningChars += delta.reasoning_content.length;
-          emitReasoning(delta.reasoning_content);
-        } else if (typeof delta.reasoning === 'string') {
-          reasoningChars += delta.reasoning.length;
-          emitReasoning(delta.reasoning);
-        }
-        if (choice.message && typeof choice.message.reasoning_content === 'string') {
-          reasoningChars += choice.message.reasoning_content.length;
-          emitReasoning(choice.message.reasoning_content);
-        }
-        if (delta && typeof delta.content === 'string') piece = delta.content;
-        else if (choice.message && typeof choice.message.content === 'string') piece = choice.message.content;
-      }
-      if (payload && payload.usage) usage = payload.usage;
-    }
-
-    emit(piece);
+    consumePayload(payload);
     return false;
   };
 
@@ -843,8 +901,49 @@ async function streamChat(settings, messages, { signal, onDelta, onReasoning, ti
       throw httpError(response.status, bodyText, cfg.apiKey);
     }
 
+    // Sebagian gateway "OpenAI-compatible" mengabaikan stream:true dan membalas
+    // satu body JSON utuh (content-type: application/json). Tanpa cabang ini
+    // byte JSON tersebut akan diproses sebagai baris SSE dan hasilnya kosong.
+    let contentType = '';
+    try {
+      contentType = String(
+        response.headers && typeof response.headers.get === 'function'
+          ? (response.headers.get('content-type') || '')
+          : ''
+      ).toLowerCase();
+    } catch (err) {
+      contentType = '';
+    }
+
+    if (contentType.indexOf('application/json') !== -1) {
+      // Baca body utuh; abort (external/idle/absolute/first-byte) tetap berlaku
+      // dan akan membuat promise ini reject.
+      const raw = await response.text();
+      clearFirstByteTimer();
+
+      let payload = null;
+      try {
+        payload = JSON.parse(raw);
+      } catch (err) {
+        payload = null;
+      }
+
+      if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+        consumePayload(payload);
+      } else {
+        // Bukan JSON valid: jangan buang respons, proses sebagai baris biasa.
+        for (const line of String(raw).split('\n')) {
+          if (handleLine(line)) break;
+        }
+      }
+
+      finished = true;
+      return { text, aborted: false, abortReason: '', finishReason, reasoning, reasoningChars, usage };
+    }
+
     if (!response.body) {
       const raw = await response.text();
+      clearFirstByteTimer();
       for (const line of String(raw).split('\n')) {
         if (handleLine(line)) break;
       }
@@ -858,6 +957,7 @@ async function streamChat(settings, messages, { signal, onDelta, onReasoning, ti
       while (!streamDone) {
         const { value, done } = await reader.read();
         if (done) break;
+        clearFirstByteTimer();
         resetIdleTimer();
         buffer += decoder.decode(value, { stream: true });
 
@@ -877,14 +977,15 @@ async function streamChat(settings, messages, { signal, onDelta, onReasoning, ti
     }
   } catch (err) {
     if (controller.signal.aborted) {
-      return { text, aborted: true, finishReason, reasoning, reasoningChars, usage };
+      return { text, aborted: true, abortReason: abortReason || 'aborted', finishReason, reasoning, reasoningChars, usage };
     }
     if (err instanceof ProviderError) throw err;
     throw wrapFetchError(err, cfg.apiKey);
   } finally {
     clearTimeout(idleTimer);
     clearTimeout(absoluteTimer);
-    if (signal) signal.removeEventListener('abort', abort);
+    clearFirstByteTimer();
+    if (signal) signal.removeEventListener('abort', onExternalAbort);
     if (reader && !finished) {
       try {
         Promise.resolve(reader.cancel()).catch(() => {});
@@ -894,7 +995,7 @@ async function streamChat(settings, messages, { signal, onDelta, onReasoning, ti
     }
   }
 
-  return { text, aborted: false, finishReason, reasoning, reasoningChars, usage };
+  return { text, aborted: false, abortReason: '', finishReason, reasoning, reasoningChars, usage };
 }
 
 /**
@@ -911,6 +1012,7 @@ async function completeChat(settings, messages, opts = {}) {
   return {
     text: result.text,
     aborted: Boolean(result.aborted),
+    abortReason: result.abortReason || '',
     finishReason: result.finishReason || '',
     reasoning: result.reasoning || '',
     reasoningChars: result.reasoningChars || 0
