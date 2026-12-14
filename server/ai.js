@@ -64,8 +64,11 @@ const MAX_REASONING_CHARS = 20000;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
 
 // ── Agent coding: batas & penjaga giliran ─────────────────────
-// Batas idle (tanpa data dari provider) per langkah agent; disamakan dengan chat.
-const AGENT_TIMEOUT_MS = 120000;
+// Batas idle (tanpa data dari provider) per langkah agent; bisa diturunkan
+// lewat env AI_AGENT_TIMEOUT_MS untuk pengujian atau deployment.
+const AGENT_TIMEOUT_MS = clampInt(process.env.AI_AGENT_TIMEOUT_MS, 1000, 600000, 120000);
+// Jumlah percobaan ulang saat provider timeout tanpa satu pun output.
+const PROVIDER_TIMEOUT_RETRIES = 1;
 const AGENT_TURN_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 const AGENT_TURN_TTL_MS = 10 * 60 * 1000;
 const AGENT_MAX_TURNS = 200;
@@ -764,6 +767,8 @@ router.post('/chat', async (req, res) => {
     };
 
     let result = null;
+    // Batas percobaan ulang idle timeout untuk balasan ini (tanpa output).
+    let timeoutRetries = 0;
     const applyResult = () => {
       aborted = Boolean(result && result.aborted) || controller.signal.aborted;
       finishReason = (result && result.finishReason) || null;
@@ -772,6 +777,25 @@ router.post('/chat', async (req, res) => {
 
     try {
       result = await streamOnce(providerMessages);
+      // Provider timeout tanpa satu pun potongan terkirim: ulangi sekali.
+      if (
+        result &&
+        result.aborted &&
+        !fullText &&
+        !reasoningText &&
+        !controller.signal.aborted &&
+        timeoutRetries < PROVIDER_TIMEOUT_RETRIES
+      ) {
+        timeoutRetries += 1;
+        aiLog.add({
+          level: 'warning',
+          source: 'chat',
+          message: 'Provider timeout tanpa output; mencoba ulang sekali.',
+          code: 'PROVIDER_TIMEOUT_RETRY',
+          user: req.user && req.user.username
+        });
+        result = await streamOnce(providerMessages);
+      }
       applyResult();
     } catch (err) {
       const isAbort =
@@ -1144,9 +1168,29 @@ router.post('/agent', async (req, res) => {
 
       let result = null;
       let errorKind = null;
+      // Batas percobaan ulang idle timeout untuk permintaan ini (tanpa output).
+      let timeoutRetries = 0;
       for (let i = 0; i < attempts.length; i += 1) {
         try {
           result = await streamOnce(attempts[i]);
+          // Provider timeout tanpa potongan terkirim: ulangi percobaan yang sama.
+          if (
+            result &&
+            result.aborted &&
+            !forwarded &&
+            !controller.signal.aborted &&
+            timeoutRetries < PROVIDER_TIMEOUT_RETRIES
+          ) {
+            timeoutRetries += 1;
+            aiLog.add({
+              level: 'warning',
+              source: 'agent',
+              message: 'Provider timeout tanpa output; mencoba ulang sekali.',
+              code: 'PROVIDER_TIMEOUT_RETRY',
+              user: req.user && req.user.username
+            });
+            result = await streamOnce(attempts[i]);
+          }
           break;
         } catch (err) {
           const kind = classifyProviderError(err);
@@ -1299,11 +1343,33 @@ router.post('/agent', async (req, res) => {
   }
 
   let result = null;
+  // Batas percobaan ulang idle timeout untuk permintaan ini (tanpa output).
+  let timeoutRetries = 0;
   for (let i = 0; i < attempts.length; i += 1) {
     try {
       result = await aiProvider.completeChat(agentSettings, attempts[i], {
         timeoutMs: AGENT_TIMEOUT_MS
       });
+      // Provider timeout tanpa teks maupun reasoning: ulangi percobaan yang sama.
+      if (
+        result &&
+        result.aborted &&
+        !String(result.text || '').trim() &&
+        !result.reasoning &&
+        timeoutRetries < PROVIDER_TIMEOUT_RETRIES
+      ) {
+        timeoutRetries += 1;
+        aiLog.add({
+          level: 'warning',
+          source: 'agent',
+          message: 'Provider timeout tanpa output; mencoba ulang sekali.',
+          code: 'PROVIDER_TIMEOUT_RETRY',
+          user: req.user && req.user.username
+        });
+        result = await aiProvider.completeChat(agentSettings, attempts[i], {
+          timeoutMs: AGENT_TIMEOUT_MS
+        });
+      }
       break;
     } catch (err) {
       const kind = classifyProviderError(err);

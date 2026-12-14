@@ -585,6 +585,7 @@ function publicAiConfig(rawSettings) {
     scope: s.scope === 'general' ? 'general' : 'coding',
     temperature: s.temperature,
     maxTokens: s.maxTokens,
+    reasoningEffort: s.reasoningEffort || '',
     hasApiKey: Boolean(s.apiKey),
     apiKeyMasked: aiProvider.maskApiKey(s.apiKey || ''),
     updatedAt: s.updatedAt || null,
@@ -678,6 +679,7 @@ router.put('/ai/config', async (req, res) => {
       scope: candidate.scope,
       temperature: candidate.temperature,
       maxTokens: candidate.maxTokens,
+      reasoningEffort: candidate.reasoningEffort,
       ...(apiKeyChanged ? { apiKey: nextApiKey } : {}),
       updatedAt: new Date().toISOString(),
       updatedBy: req.adminUser.username || req.adminUser.email
@@ -686,7 +688,7 @@ router.put('/ai/config', async (req, res) => {
     aiLog.add({
       level: 'info',
       source: 'config',
-      message: `Konfigurasi AI diperbarui (protocol=${candidate.protocol}, model=${candidate.model}, scope=${candidate.scope}, enabled=${candidate.enabled})`,
+      message: `Konfigurasi AI diperbarui (protocol=${candidate.protocol}, model=${candidate.model}, scope=${candidate.scope}, enabled=${candidate.enabled}, reasoningEffort=${candidate.reasoningEffort || '-'})`,
       user: req.adminUser && req.adminUser.username
     });
 

@@ -498,6 +498,8 @@ const AI_SETTINGS_DEFAULTS = {
   scope: 'coding',
   temperature: 0.7,
   maxTokens: 1024,
+  // Reasoning effort: '' = tidak dikirim; 'low' | 'medium' | 'high'.
+  reasoningEffort: '',
   updatedAt: null,
   updatedBy: null
 };

@@ -131,7 +131,7 @@ function redirectError(response) {
 /**
  * Normalisasi pengaturan AI menjadi objek polos yang aman dipakai.
  * @param {object} raw
- * @returns {{enabled: boolean, protocol: string, baseUrl: string, apiKey: string, model: string, systemPrompt: string, scope: string, temperature: number, maxTokens: number}}
+ * @returns {{enabled: boolean, protocol: string, baseUrl: string, apiKey: string, model: string, systemPrompt: string, scope: string, temperature: number, maxTokens: number, reasoningEffort: string}}
  */
 function normalizeSettings(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
@@ -161,6 +161,10 @@ function normalizeSettings(raw) {
   if (!Number.isFinite(maxTokens)) maxTokens = 1024;
   maxTokens = Math.min(32768, Math.max(64, Math.trunc(maxTokens)));
 
+  // Reasoning effort hanya untuk provider OpenAI-compatible; nilai lain -> ''.
+  const reasoningRaw = String(src.reasoningEffort == null ? '' : src.reasoningEffort).trim().toLowerCase();
+  const reasoningEffort = ['low', 'medium', 'high'].includes(reasoningRaw) ? reasoningRaw : '';
+
   return {
     enabled: Boolean(src.enabled),
     protocol,
@@ -170,7 +174,8 @@ function normalizeSettings(raw) {
     systemPrompt,
     scope,
     temperature,
-    maxTokens
+    maxTokens,
+    reasoningEffort
   };
 }
 
@@ -499,16 +504,19 @@ function buildChatRequest(settings, messages, { stream = true } = {}) {
   if (cfg.systemPrompt) list.unshift({ role: 'system', content: cfg.systemPrompt });
   const headers = { 'content-type': 'application/json' };
   if (cfg.apiKey) headers.Authorization = 'Bearer ' + cfg.apiKey;
+  const body = {
+    model: cfg.model,
+    messages: list,
+    temperature: cfg.temperature,
+    max_tokens: cfg.maxTokens,
+    stream
+  };
+  // reasoning_effort hanya dikirim ke protokol openai; protokol lain mengabaikannya.
+  if (cfg.reasoningEffort) body.reasoning_effort = cfg.reasoningEffort;
   return {
     url: joinUrl(base, '/chat/completions'),
     headers,
-    body: {
-      model: cfg.model,
-      messages: list,
-      temperature: cfg.temperature,
-      max_tokens: cfg.maxTokens,
-      stream
-    }
+    body
   };
 }
 

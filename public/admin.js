@@ -14,7 +14,7 @@
   let updaterRemoteCol, updaterRemoteCommit, updaterBehindCount, updaterCommitMessage;
   let btnCheckUpdate, btnApplyUpdate, updaterLogBox, updaterLogContent, btnCloseUpdaterLog;
   let adminAiEnabled, adminAiProtocol, adminAiBaseUrl, adminAiApiKey, btnAdminAiClearKey, adminAiModel;
-  let btnAdminAiLoadModels, adminAiSystemPrompt, adminAiScope, adminAiTemperature, adminAiMaxTokens, adminAiConfigStatus;
+  let btnAdminAiLoadModels, adminAiSystemPrompt, adminAiScope, adminAiTemperature, adminAiMaxTokens, adminAiReasoningEffort, adminAiConfigStatus;
   let btnAdminAiSave, btnAdminAiTest, adminAiKeyHint, cachedAiConfig = null;
   let adminAiLogBox, btnAdminAiRefreshLog, adminAiDiagBox, btnAdminAiDiagnostics;
   let adminAiServerInfo = null;
@@ -159,6 +159,7 @@
     adminAiScope = document.getElementById('adminAiScope');
     adminAiTemperature = document.getElementById('adminAiTemperature');
     adminAiMaxTokens = document.getElementById('adminAiMaxTokens');
+    adminAiReasoningEffort = document.getElementById('adminAiReasoningEffort');
     adminAiConfigStatus = document.getElementById('adminAiConfigStatus');
     btnAdminAiSave = document.getElementById('btnAdminAiSave');
     btnAdminAiTest = document.getElementById('btnAdminAiTest');
@@ -1281,6 +1282,7 @@
       if (adminAiScope) adminAiScope.value = cfg.scope === 'general' ? 'general' : 'coding';
       if (adminAiTemperature) adminAiTemperature.value = cfg.temperature !== undefined ? cfg.temperature : 0.7;
       if (adminAiMaxTokens) adminAiMaxTokens.value = cfg.maxTokens !== undefined ? cfg.maxTokens : 1024;
+      adminAiReasoningEffort.value = cfg.reasoningEffort || '';
       if (adminAiApiKey) {
         adminAiApiKey.value = '';
         adminAiApiKey.placeholder = cfg.hasApiKey
@@ -1448,7 +1450,8 @@
       systemPrompt: adminAiSystemPrompt ? adminAiSystemPrompt.value : '',
       scope: adminAiScope ? adminAiScope.value : 'coding',
       temperature: adminAiTemperature ? parseFloat(adminAiTemperature.value) || 0 : 0.7,
-      maxTokens: adminAiMaxTokens ? parseInt(adminAiMaxTokens.value, 10) || 1024 : 1024
+      maxTokens: adminAiMaxTokens ? parseInt(adminAiMaxTokens.value, 10) || 1024 : 1024,
+      reasoningEffort: adminAiReasoningEffort ? adminAiReasoningEffort.value : ''
     };
     if (keyVal) {
       body.apiKey = keyVal;

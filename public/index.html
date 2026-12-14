@@ -1021,6 +1021,16 @@
                   step="64" value="1024">
                 <span style="display:block;font-size:0.72rem;opacity:0.75;margin-top:4px;">Untuk model reasoning, gunakan minimal 2048. Maks 32768; sesuaikan dengan batas model Anda.</span>
               </div>
+              <div style="flex:1;min-width:160px;">
+                <span style="display:block;font-size:0.78rem;margin-bottom:4px;opacity:0.85;">Reasoning Effort</span>
+                <select id="adminAiReasoningEffort" class="auth-input" style="padding:0 12px;">
+                  <option value="">Bawaan model</option>
+                  <option value="low">Low (paling cepat)</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High (paling lama)</option>
+                </select>
+                <span style="display:block;font-size:0.72rem;opacity:0.75;margin-top:4px;">Hanya dikirim ke provider OpenAI-compatible. Kosongkan bila model tidak mendukung.</span>
+              </div>
             </div>
             <div id="adminAiConfigStatus" style="font-size:0.8rem;margin-bottom:10px;opacity:0.9;"></div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;">
