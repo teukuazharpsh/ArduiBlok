@@ -10043,3 +10043,10 @@ html.pm-animating .sim-sheet-backdrop {
 .admin-ai-server-info { font-size: 0.78rem; opacity: 0.85; margin-bottom: 8px; }
 .admin-ai-server-info.is-ok { color: #22c55e; }
 .admin-ai-server-info.is-warn { color: #f59e0b; }
+
+/* AI agent mode */
+.ai-agent-steps { margin-top:6px; display:flex; flex-direction:column; gap:2px; }
+.ai-agent-step { font-size:11px; color:var(--text-muted); display:flex; gap:6px; align-items:center; }
+.ai-agent-step.is-running { color:var(--accent-primary); }
+.ai-agent-step.is-ok { color:#16a34a; }
+.ai-agent-step.is-fail { color:#dc2626; }

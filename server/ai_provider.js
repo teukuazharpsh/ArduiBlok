@@ -117,7 +117,7 @@ function redirectError(response) {
 /**
  * Normalisasi pengaturan AI menjadi objek polos yang aman dipakai.
  * @param {object} raw
- * @returns {{enabled: boolean, protocol: string, baseUrl: string, apiKey: string, model: string, systemPrompt: string, temperature: number, maxTokens: number}}
+ * @returns {{enabled: boolean, protocol: string, baseUrl: string, apiKey: string, model: string, systemPrompt: string, scope: string, temperature: number, maxTokens: number}}
  */
 function normalizeSettings(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
@@ -129,6 +129,9 @@ function normalizeSettings(raw) {
   const apiKey = String(src.apiKey == null ? '' : src.apiKey).trim();
   const model = String(src.model == null ? '' : src.model).trim();
   const systemPrompt = String(src.systemPrompt == null ? '' : src.systemPrompt).slice(0, 4000);
+  // Lingkup asisten: 'coding' (bawaan, aman) mengunci topik ke Arduino,
+  // elektronika, dan pemrograman; 'general' membuka topik bebas.
+  const scope = src.scope === 'general' ? 'general' : 'coding';
 
   const rawTemperature = src.temperature;
   let temperature = rawTemperature === undefined || rawTemperature === null || rawTemperature === ''
@@ -151,6 +154,7 @@ function normalizeSettings(raw) {
     apiKey,
     model,
     systemPrompt,
+    scope,
     temperature,
     maxTokens
   };

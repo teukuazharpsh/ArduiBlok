@@ -17,6 +17,7 @@ const db = require('./db');
 const aiHistory = require('./ai_history');
 const aiProvider = require('./ai_provider');
 const aiLog = require('./ai_log');
+const aiAgent = require('./ai_agent');
 const { requireAuth } = require('./auth');
 
 const router = express.Router();
@@ -59,6 +60,16 @@ const STREAM_TIMEOUT_MS = 120000;
 const HEARTBEAT_MS = 15000;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
 
+// ── Agent coding: batas & penjaga giliran ─────────────────────
+const AGENT_TIMEOUT_MS = 60000;
+const AGENT_TURN_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+const AGENT_TURN_TTL_MS = 10 * 60 * 1000;
+const AGENT_MAX_TURNS = 200;
+const AGENT_MAX_TRANSCRIPT = 6;
+const AGENT_MAX_TOOL_CONTENT_CHARS = 12000;
+const AGENT_LIMIT_TEXT =
+  'Batas langkah agent tercapai. Silakan lanjutkan dengan instruksi yang lebih spesifik.';
+
 // Penanda versi rute AI; dicetak sekali saat modul dimuat agar deployment
 // bisa diverifikasi dari log server.
 console.log('[ai] v3 aktif: context budget + retry tanpa konteks');
@@ -72,6 +83,10 @@ const rateBuckets = new Map();
 const activeStreams = new Map();
 // Jumlah stream aktif seluruh pengguna; dibatasi MAX_GLOBAL_STREAMS.
 let globalStreamCount = 0;
+// Peta turnId -> { userId, steps, userPersisted, sessionId, at }.
+// Giliran agent hidup maksimal AGENT_TURN_TTL_MS dan dipangkas agar Map tidak
+// tumbuh tanpa batas. Isi transkrip tidak pernah disimpan di sini.
+const agentTurns = new Map();
 
 // ── Helper ──────────────────────────────────────────────────
 function clampInt(value, min, max, fallback) {
@@ -360,6 +375,58 @@ function cleanupStream(userId) {
   }
 }
 
+// Pangkas giliran agent yang kedaluwarsa, lalu buang yang tertua bila Map
+// melebihi AGENT_MAX_TURNS. Dipanggil di setiap permintaan /agent.
+function pruneAgentTurns() {
+  const now = Date.now();
+  for (const [turnId, record] of agentTurns) {
+    if (!record || now - record.at > AGENT_TURN_TTL_MS) agentTurns.delete(turnId);
+  }
+  if (agentTurns.size <= AGENT_MAX_TURNS) return;
+  const oldest = Array.from(agentTurns.entries()).sort((a, b) => a[1].at - b[1].at);
+  const excess = agentTurns.size - AGENT_MAX_TURNS;
+  for (let i = 0; i < excess; i += 1) agentTurns.delete(oldest[i][0]);
+}
+
+// Validasi transkrip hasil alat dari klien. Item yang tidak valid ditolak
+// (bukan diabaikan) karena isinya diteruskan ke model sebagai data terpercaya.
+function normalizeAgentTranscript(raw) {
+  if (raw === undefined || raw === null) return { ok: true, items: [] };
+  if (!Array.isArray(raw) || raw.length > AGENT_MAX_TRANSCRIPT) return { ok: false, items: [] };
+
+  const items = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return { ok: false, items: [] };
+    if (item.role !== 'tool') return { ok: false, items: [] };
+    if (
+      typeof item.name !== 'string' ||
+      !Object.prototype.hasOwnProperty.call(aiAgent.AGENT_TOOLS, item.name)
+    ) {
+      return { ok: false, items: [] };
+    }
+    if (typeof item.content !== 'string' || item.content.length > AGENT_MAX_TOOL_CONTENT_CHARS) {
+      return { ok: false, items: [] };
+    }
+    items.push({ role: 'tool', name: item.name, content: item.content, ok: item.ok === true });
+  }
+  return { ok: true, items };
+}
+
+// Simpan balasan akhir agent. Kegagalan penyimpanan tidak membatalkan respons;
+// ID sesi hasil rotasi tetap diteruskan ke klien bila ada.
+function persistAssistantText(userId, sessionId, text) {
+  try {
+    const saved = aiHistory.appendMessage(userId, sessionId, 'assistant', text, { partial: false });
+    if (saved) {
+      if (saved.rotatedTo) return saved.rotatedTo;
+      if (saved.sessionId) return saved.sessionId;
+    }
+  } catch (err) {
+    console.warn('[ai] Gagal menyimpan balasan agent:', (err && err.code) || 'UNKNOWN');
+  }
+  return sessionId;
+}
+
 // Tulis satu event SSE. Tidak melempar error bila koneksi sudah tertutup.
 function sseWrite(res, event, data) {
   if (!res || res.writableEnded) return false;
@@ -427,13 +494,22 @@ router.get('/status', (req, res) => {
 
   // baseUrl dan apiKey tidak pernah dikirim ke klien.
   const userRecord = db.getUserById(req.user.id);
+  const codingOnly = settings.scope === 'coding';
   return res.json({
     success: true,
     enabled,
     ready,
     model: settings.model,
     protocol: settings.protocol,
-    features: { contextBudget: true, contextRetry: true },
+    scope: settings.scope,
+    features: {
+      contextBudget: true,
+      contextRetry: true,
+      codingOnly,
+      // Saat lingkup coding, klien mengunci mode agent agar semua permintaan
+      // melewati protokol alat yang tervalidasi (bukan chat bebas).
+      agentRequired: codingOnly
+    },
     guideSeen: !!(userRecord && userRecord.aiGuideSeenAt),
     limits: {
       maxChars: MAX_MESSAGE_CHARS,
@@ -465,6 +541,15 @@ router.post('/chat', async (req, res) => {
   if (!settings.enabled) {
     return fail(res, 403, 'Asisten AI belum diaktifkan oleh admin.');
   }
+
+  // Lingkup 'coding' (bawaan): persona admin tetap dipakai, tetapi blok
+  // lingkup ArduiBlok selalu ditempelkan di akhir sehingga admin tidak bisa
+  // membuka topik bebas dari panel. Jalur agent selalu berlingkup coding.
+  const scopedSettings = settings.scope === 'coding'
+    ? Object.assign({}, settings, {
+        systemPrompt: aiAgent.buildChatScopedSystemPrompt(settings.systemPrompt)
+      })
+    : settings;
 
   const message = String(body.message || '').trim();
   if (!message) {
@@ -602,7 +687,7 @@ router.post('/chat', async (req, res) => {
       }
     }, HEARTBEAT_MS);
 
-    sseWrite(res, 'meta', { sessionId: effectiveSessionId });
+    sseWrite(res, 'meta', { sessionId: effectiveSessionId, scope: settings.scope });
 
     let fullText = '';
     let aborted = false;
@@ -617,7 +702,7 @@ router.post('/chat', async (req, res) => {
     // riwayat + konteks editor, lalu sekali lagi tanpa keduanya bila
     // kegagalannya karena konteks terlalu panjang dan belum ada teks terkirim.
     const streamOnce = async (messages) => {
-      return aiProvider.streamChat(settings, messages, {
+      return aiProvider.streamChat(scopedSettings, messages, {
         signal: controller.signal,
         timeoutMs: STREAM_TIMEOUT_MS,
         onDelta: (chunk) => {
@@ -754,7 +839,7 @@ router.post('/chat', async (req, res) => {
         aiLog.add({
           level: 'info',
           source: 'chat',
-          message: `Chat selesai (${Date.now() - chatStartedAt} ms, masuk=${message.length}, keluar=${fullText.length} char, kode=${attachedCodeChars}, riwayat=${totalHistoryChars}, finish=${finishReason || '-'}, reasoning=${reasoningChars})`,
+          message: `Chat selesai (${Date.now() - chatStartedAt} ms, lingkup=${settings.scope}, masuk=${message.length}, keluar=${fullText.length} char, kode=${attachedCodeChars}, riwayat=${totalHistoryChars}, finish=${finishReason || '-'}, reasoning=${reasoningChars})`,
           user: req.user && req.user.username
         });
       }
@@ -771,6 +856,224 @@ router.post('/chat', async (req, res) => {
       }
     }
   }
+});
+
+// ── Agent coding (JSON, satu langkah per permintaan) ────────
+// Klien memanggil rute ini berulang: setiap balasan 'tool' dijalankan di
+// browser, lalu hasilnya dikirim kembali sebagai `transcript` pada langkah
+// berikutnya. Tidak ada SSE di sini; semua respons berupa JSON utuh.
+router.post('/agent', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+
+  let settings;
+  try {
+    settings = aiProvider.normalizeSettings(db.getAiSettings());
+  } catch (err) {
+    return fail(res, 500, 'Gagal membaca konfigurasi AI.');
+  }
+  if (!settings.enabled) {
+    return fail(res, 403, 'Asisten AI belum diaktifkan oleh admin.');
+  }
+  const ready = Boolean(
+    settings.model &&
+      settings.baseUrl &&
+      (settings.apiKey || settings.protocol === 'ollama')
+  );
+  if (!ready) {
+    return fail(res, 503, 'Konfigurasi AI belum lengkap.');
+  }
+
+  const message = String(
+    body.message === undefined || body.message === null ? '' : body.message
+  ).trim();
+  if (!message) {
+    return fail(res, 400, 'Pesan tidak boleh kosong.');
+  }
+  if (message.length > MAX_MESSAGE_CHARS) {
+    return fail(res, 400, 'Pesan terlalu panjang (maks 4000 karakter).');
+  }
+
+  const turnId = body.turnId;
+  if (typeof turnId !== 'string' || !AGENT_TURN_ID_PATTERN.test(turnId)) {
+    return fail(res, 400, 'ID giliran agent tidak valid.');
+  }
+
+  const step = body.step;
+  if (!Number.isInteger(step) || step < 0 || step >= aiAgent.AGENT_MAX_STEPS) {
+    return fail(res, 400, 'Langkah agent tidak valid.');
+  }
+
+  const transcriptCheck = normalizeAgentTranscript(body.transcript);
+  if (!transcriptCheck.ok) {
+    return fail(res, 400, 'Transkrip alat agent tidak valid.');
+  }
+
+  // Konteks editor tidak valid diabaikan diam-diam, sama seperti POST /chat.
+  const editorContext = normalizeEditorContext(body.context);
+
+  pruneAgentTurns();
+
+  // Kuota rate limit yang sama dengan /chat: setiap langkah agent dihitung
+  // sebagai satu permintaan agar loop alat tidak bisa dipakai untuk membanjiri
+  // provider.
+  if (!checkRateLimit(req.user.id)) {
+    aiLog.add({
+      level: 'warning',
+      source: 'agent',
+      message: 'Rate limit pengguna tercapai',
+      code: 'RATE_LIMIT',
+      user: req.user && req.user.username
+    });
+    return fail(res, 429, 'Terlalu banyak permintaan. Coba lagi dalam beberapa menit.');
+  }
+
+  // Giliran harus milik pengguna ini dan langkahnya berurutan tanpa lompatan.
+  let turn = agentTurns.get(turnId);
+  if (turn && turn.userId !== req.user.id) {
+    return fail(res, 403, 'Giliran agent tidak valid.');
+  }
+  if (turn && step !== turn.steps) {
+    return fail(res, 409, 'Urutan langkah agent tidak valid.');
+  }
+  if (!turn && step !== 0) {
+    return fail(res, 409, 'Urutan langkah agent tidak valid.');
+  }
+  if (!turn) {
+    turn = {
+      userId: req.user.id,
+      steps: 0,
+      userPersisted: false,
+      sessionId: null,
+      at: Date.now()
+    };
+    agentTurns.set(turnId, turn);
+  }
+  turn.at = Date.now();
+
+  let sessionId;
+  if (body.sessionId !== undefined && body.sessionId !== null && body.sessionId !== '') {
+    if (!isValidSessionId(body.sessionId)) {
+      return fail(res, 400, 'ID sesi tidak valid.');
+    }
+    sessionId = body.sessionId;
+  } else if (typeof turn.sessionId === 'string' && turn.sessionId) {
+    sessionId = turn.sessionId;
+  } else {
+    sessionId = aiHistory.createSessionId();
+  }
+
+  // Pesan pengguna disimpan tepat sekali pada langkah pertama. Langkah alat
+  // berikutnya tidak menambah riwayat; hanya jawaban akhir yang disimpan.
+  if (step === 0 && !turn.userPersisted) {
+    let appended;
+    try {
+      appended = aiHistory.appendMessage(req.user.id, sessionId, 'user', message);
+    } catch (err) {
+      const code = err && err.code;
+      if (code === 'STORAGE_FULL') {
+        return fail(res, 507, 'Penyimpanan riwayat chat penuh. Hapus riwayat lama terlebih dahulu.');
+      }
+      if (code === 'INVALID_ID') {
+        return fail(res, 400, 'ID sesi tidak valid.');
+      }
+      console.error('[ai] Gagal menyimpan pesan agent:', code || 'UNKNOWN');
+      return fail(res, 500, 'Gagal menyimpan pesan. Coba lagi.');
+    }
+    sessionId = appended.sessionId;
+    turn.userPersisted = true;
+  }
+  turn.sessionId = sessionId;
+
+  const contextBlock = editorContext ? buildEditorContextBlock(editorContext) : '';
+
+  let messages = aiAgent.buildAgentMessages({
+    systemPrompt: settings.systemPrompt,
+    contextBlock,
+    message,
+    transcript: transcriptCheck.items
+  });
+
+  // Penting: ai_provider hanya mengirim system prompt dari
+  // settings.systemPrompt — pesan ber-role 'system' di dalam `messages`
+  // difilter oleh normalizeMessages. Jadi blok lingkup agent (dan arahan
+  // langkah terakhir) WAJIB masuk lewat settings, bukan hanya lewat messages.
+  const isFinalStep = step >= aiAgent.AGENT_MAX_STEPS - 1;
+  let scopedSystemPrompt = aiAgent.buildAgentSystemPrompt(settings.systemPrompt);
+  if (isFinalStep) {
+    messages = aiAgent.appendFinalStepDirective(messages);
+    scopedSystemPrompt += '\n\n' + aiAgent.FINAL_STEP_DIRECTIVE;
+  }
+  const agentSettings = Object.assign({}, settings, { systemPrompt: scopedSystemPrompt });
+
+  let result;
+  try {
+    result = await aiProvider.completeChat(agentSettings, messages, { timeoutMs: AGENT_TIMEOUT_MS });
+  } catch (err) {
+    // Detail provider hanya masuk log in-memory (tersanitasi); klien selalu
+    // menerima pesan publik hasil klasifikasi, tanpa status/ID/API key.
+    const kind = classifyProviderError(err);
+    aiLog.add({
+      level: 'error',
+      source: 'agent',
+      message: err && err.message,
+      code: err && err.code,
+      status: err && err.status,
+      user: req.user && req.user.username
+    });
+    return res.status(502).json({ success: false, error: providerErrorMessage(kind), kind });
+  }
+
+  const reply = aiAgent.parseAgentReply(result && result.text);
+
+  if (reply.kind === 'tool') {
+    // Model tetap meminta alat di langkah terakhir: hentikan loop dan beri
+    // tahu pengguna agar instruksinya lebih spesifik.
+    if (step >= aiAgent.AGENT_MAX_STEPS - 1) {
+      const limitSessionId = persistAssistantText(req.user.id, sessionId, AGENT_LIMIT_TEXT);
+      aiLog.add({
+        level: 'warning',
+        source: 'agent',
+        message: `Batas langkah agent tercapai (${AGENT_LIMIT_TEXT.length} char)`,
+        code: 'STEP_LIMIT',
+        user: req.user && req.user.username
+      });
+      return res.json({
+        success: true,
+        type: 'text',
+        text: AGENT_LIMIT_TEXT,
+        sessionId: limitSessionId,
+        step
+      });
+    }
+
+    turn.steps = step + 1;
+    aiLog.add({
+      level: 'info',
+      source: 'agent',
+      message: `Langkah ${step + 1}: ${reply.call.name}`,
+      user: req.user && req.user.username
+    });
+    return res.json({ success: true, type: 'tool', call: reply.call, sessionId, step });
+  }
+
+  const text = String(reply.text || '').trim();
+  if (!text) {
+    return res.status(502).json({
+      success: false,
+      error: 'Model AI tidak memberikan jawaban. Coba lagi atau mulai percakapan baru.'
+    });
+  }
+
+  const replySessionId = persistAssistantText(req.user.id, sessionId, text);
+  aiLog.add({
+    level: 'info',
+    source: 'agent',
+    message: `Selesai dalam ${step + 1} langkah (${text.length} char)`,
+    user: req.user && req.user.username
+  });
+  return res.json({ success: true, type: 'text', text, sessionId: replySessionId, step });
 });
 
 // ── Riwayat chat ────────────────────────────────────────────

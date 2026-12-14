@@ -32,6 +32,11 @@
     anchorRaf: null,
     includeEditorCode: false,
     autoApplyCode: false,
+    agentMode: false,
+    scope: 'coding',
+    agentRequired: false,
+    agentTurn: null,
+    agentCompiled: false,
     lastAssistantNode: null,
     panelRegistered: false
   };
@@ -341,6 +346,9 @@
 
   function abortStream() {
     state.abortedByUser = true;
+    // Hentikan juga siklus agent yang sedang berjalan (dipakai closePanel,
+    // percakapan baru, dan pemuatan riwayat).
+    if (state.agentTurn) state.agentTurn.aborted = true;
     if (state.abortController) {
       try { state.abortController.abort(); } catch (e) {}
       state.abortController = null;
@@ -432,6 +440,14 @@
     return text.slice(0, max - TRUNCATED_MARKER.length) + TRUNCATED_MARKER;
   }
 
+  // Potong dari awal, pertahankan ekor (untuk output kompilasi panjang).
+  function truncateTail(value, max) {
+    var text = String(value == null ? '' : value);
+    if (text.length <= max) return text;
+    var marker = TRUNCATED_MARKER + '\n';
+    return marker + text.slice(text.length - Math.max(0, max - marker.length));
+  }
+
   function collectEditorContext() {
     var mode = document.body && document.body.classList.contains('mode-text') ? 'text' : 'block';
     var code = '';
@@ -496,6 +512,27 @@
     }
   }
 
+  function updateAgentButton() {
+    var active = !!state.agentMode;
+    var locked = !!state.agentRequired;
+    if (els.agentBtn) {
+      els.agentBtn.classList.toggle('is-active', active);
+      els.agentBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      if (locked) {
+        els.agentBtn.setAttribute('aria-disabled', 'true');
+        els.agentBtn.title = 'Lingkup coding: mode Agent selalu aktif dan tidak bisa dimatikan.';
+      } else {
+        els.agentBtn.removeAttribute('aria-disabled');
+        els.agentBtn.removeAttribute('title');
+      }
+    }
+    if (els.agentLabel) {
+      els.agentLabel.textContent = locked
+        ? 'Agent: wajib (coding)'
+        : (active ? 'Agent: aktif' : 'Agent: mati');
+    }
+  }
+
   function appendAttachedNote(userNode, context) {
     if (!userNode) return;
     var body = userNode.querySelector('.ai-chat-msg-body');
@@ -516,13 +553,18 @@
   }
 
   function sendMessage() {
-    if (!els.input || state.streaming || !state.inputEnabled) return;
+    if (!els.input || state.streaming || state.agentTurn || !state.inputEnabled) return;
     var text = els.input.value.trim();
     if (!text) return;
     state.replyErrorShown = false;
     state.abortedByUser = false;
     if (text.length > limits.maxChars) {
       showError('Pesan terlalu panjang (maksimal ' + limits.maxChars + ' karakter).');
+      return;
+    }
+    // Mode agent: alur tool-loop terpisah, konteks selalu dikirim bila tersedia.
+    if (state.agentMode) {
+      runAgentTurn(text);
       return;
     }
     var context = null;
@@ -962,6 +1004,429 @@
     }
   }
 
+  // ---- AI agent mode (coding-only tool loop) ----
+
+  var AGENT_MAX_STEPS = 4;
+  var AGENT_POLL_INTERVAL = 500;
+  var AGENT_COMPILE_TIMEOUT = 90000;
+
+  function randomTurnId() {
+    var hex = '0123456789abcdef';
+    var values = null;
+    try {
+      if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+        values = new Uint8Array(16);
+        window.crypto.getRandomValues(values);
+      }
+    } catch (e) {
+      values = null;
+    }
+    var out = '';
+    for (var i = 0; i < 16; i++) {
+      out += values
+        ? hex.charAt(values[i] % 16)
+        : hex.charAt(Math.floor(Math.random() * 16));
+    }
+    return out;
+  }
+
+  // Output kompilasi mentah dari panel output (selalu string).
+  function agentCompileOutputRaw() {
+    var el = document.getElementById('outputContent');
+    if (!el) return '';
+    var raw = '';
+    try { raw = String(el.textContent || ''); } catch (e) { raw = ''; }
+    return raw.replace(/\s+$/, '');
+  }
+
+  // Output kompilasi tanpa placeholder bawaan panel output.
+  function agentCompileOutputBody() {
+    var raw = agentCompileOutputRaw().replace(/^\s+/, '');
+    if (raw.indexOf('Klik tombol "Compile"') === 0) return '';
+    return raw;
+  }
+
+  function agentSetText(bubble, text) {
+    if (!bubble || !bubble.text) return;
+    // Satu-satunya innerHTML di jalur agent: renderRichText sudah meng-escape input.
+    bubble.text.innerHTML = renderRichText(text);
+  }
+
+  function createAgentBubble() {
+    if (!els.messages) return null;
+    var wrap = document.createElement('div');
+    wrap.className = 'ai-chat-msg ai-chat-msg-assistant';
+    var avatar = document.createElement('span');
+    avatar.className = 'ai-chat-msg-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    avatar.textContent = '🤖';
+    var body = document.createElement('div');
+    body.className = 'ai-chat-msg-body';
+    var steps = document.createElement('div');
+    steps.className = 'ai-agent-steps';
+    var text = document.createElement('div');
+    text.className = 'ai-chat-msg-text';
+    body.appendChild(steps);
+    body.appendChild(text);
+    wrap.appendChild(avatar);
+    wrap.appendChild(body);
+    var nearBottom = isNearBottom();
+    els.messages.appendChild(wrap);
+    state.loadedCount += 1;
+    var bubble = { node: wrap, body: body, steps: steps, text: text };
+    state.lastAssistantNode = wrap;
+    if (nearBottom) scrollToBottom();
+    return bubble;
+  }
+
+  function appendAgentStep(stepsEl, name) {
+    if (!stepsEl) return null;
+    var row = document.createElement('div');
+    row.className = 'ai-agent-step is-running';
+    var nameEl = document.createElement('span');
+    nameEl.className = 'ai-agent-step-name';
+    nameEl.textContent = '🔧 ' + String(name == null ? '' : name);
+    var statusEl = document.createElement('span');
+    statusEl.className = 'ai-agent-step-status';
+    statusEl.textContent = '…';
+    var summaryEl = document.createElement('span');
+    summaryEl.className = 'ai-agent-step-summary';
+    row.appendChild(nameEl);
+    row.appendChild(statusEl);
+    row.appendChild(summaryEl);
+    stepsEl.appendChild(row);
+    if (isNearBottom()) scrollToBottom();
+    return { row: row, statusEl: statusEl, summaryEl: summaryEl };
+  }
+
+  function finishAgentStep(handle, ok, summary) {
+    if (!handle) return;
+    handle.row.classList.remove('is-running');
+    handle.row.classList.add(ok ? 'is-ok' : 'is-fail');
+    handle.statusEl.textContent = ok ? '✓' : '✗';
+    var text = String(summary == null ? '' : summary).replace(/\s+/g, ' ').trim();
+    if (text.length > 120) text = text.slice(0, 117) + '…';
+    handle.summaryEl.textContent = text;
+  }
+
+  function agentReadEditorTool() {
+    if (!isTextMode()) return { ok: false, content: 'Mode teks tidak aktif; editor teks tidak dapat dibaca.' };
+    var getValue = editorApiFn('getValue');
+    if (!getValue) return { ok: false, content: 'Editor teks belum siap.' };
+    var code;
+    try { code = String(getValue() || ''); } catch (e) { return { ok: false, content: 'Gagal membaca editor.' }; }
+    var boardConfig = window.currentBoardConfig || null;
+    var board = boardConfig ? String(boardConfig.displayName || boardConfig.shortLabel || '') : '';
+    var fqbn = boardConfig ? String(boardConfig.fqbn || '') : '';
+    var lineCount = code ? code.split('\n').length : 0;
+    var compileOut = truncateTail(agentCompileOutputBody(), CONTEXT_LIMITS.compileOutput);
+    var content = [
+      'Board: ' + (board || 'tidak diketahui'),
+      'FQBN: ' + (fqbn || '-'),
+      'Mode: text',
+      'Baris editor: ' + lineCount,
+      '',
+      'Kode editor:',
+      truncateContext(code, CONTEXT_LIMITS.code),
+      '',
+      'Output kompilasi terakhir:',
+      compileOut || 'Belum ada output kompilasi.'
+    ].join('\n');
+    return { ok: true, content: content };
+  }
+
+  function agentCompileLogTool() {
+    var raw = agentCompileOutputBody();
+    if (!raw) return { ok: false, content: 'Belum ada output kompilasi.' };
+    return { ok: true, content: truncateTail(raw, CONTEXT_LIMITS.compileOutput) };
+  }
+
+  function agentCompileTool() {
+    if (state.agentCompiled) return Promise.resolve({ ok: false, content: 'Kompilasi hanya sekali per permintaan.' });
+    var btn = document.getElementById('btnCompile');
+    if (!btn || btn.disabled) return Promise.resolve({ ok: false, content: 'Tombol compile tidak tersedia.' });
+    var before = agentCompileOutputRaw();
+    state.agentCompiled = true;
+    try {
+      btn.click();
+    } catch (e) {
+      return Promise.resolve({ ok: false, content: 'Tombol compile tidak tersedia.' });
+    }
+    var startedAt = Date.now();
+    return new Promise(function (resolve) {
+      function poll() {
+        var compiling = false;
+        try { compiling = btn.classList.contains('compiling'); } catch (e) { compiling = false; }
+        var current = agentCompileOutputRaw();
+        if (!compiling && current !== before) {
+          var tail = truncateTail(current, CONTEXT_LIMITS.compileOutput);
+          resolve({ ok: true, content: tail || 'Kompilasi selesai tanpa output.' });
+          return;
+        }
+        if (Date.now() - startedAt >= AGENT_COMPILE_TIMEOUT) {
+          resolve({ ok: false, content: 'Kompilasi melebihi batas waktu.' });
+          return;
+        }
+        window.setTimeout(poll, AGENT_POLL_INTERVAL);
+      }
+      window.setTimeout(poll, AGENT_POLL_INTERVAL);
+    });
+  }
+
+  function agentProposePatchTool(args, bubble) {
+    var patchCode = args && typeof args.code === 'string' ? args.code : '';
+    if (!patchCode || !patchCode.trim() || patchCode.length > CONTEXT_LIMITS.code) {
+      return { ok: false, content: 'Kode patch tidak valid.' };
+    }
+    if (!bubble || !bubble.body) return { ok: false, content: 'Area chat tidak tersedia.' };
+    if (!isTextMode()) {
+      appendNote(bubble.body, 'Beralih ke mode teks untuk menerapkan perubahan kode.');
+      return { ok: false, content: 'Beralih ke mode teks untuk menerapkan perubahan kode.' };
+    }
+    var getValue = editorApiFn('getValue');
+    if (!getValue) {
+      appendNote(bubble.body, 'Editor kode belum siap untuk menerapkan perubahan.');
+      return { ok: false, content: 'Editor kode belum siap untuk menerapkan perubahan.' };
+    }
+    var current = '';
+    try { current = String(getValue() || ''); } catch (e) { current = ''; }
+
+    var diff = diffCodes(current, patchCode);
+    var summaryEl = buildDiffSummary(diff);
+    summaryEl.classList.remove('hidden');
+
+    appendNote(bubble.body, 'Patch usulan: +' + diff.addedCount + ' baris ditambah, -' + diff.removedCount + ' dihapus (belum diterapkan).');
+
+    var actions = document.createElement('div');
+    actions.className = 'ai-diff-actions';
+    var applyBtn = makeDiffButton('📝 Terapkan ke Editor', 'ai-diff-apply');
+    var cancelBtn = makeDiffButton('↩️ Batalkan', 'ai-diff-revert');
+    actions.appendChild(applyBtn);
+    actions.appendChild(cancelBtn);
+    bubble.body.appendChild(actions);
+    bubble.body.appendChild(summaryEl);
+
+    var record = { applied: false, finalised: false };
+
+    applyBtn.addEventListener('click', function () {
+      if (record.finalised) return;
+      if (record.applied) {
+        var accept = editorApiFn('acceptAiEdit');
+        if (!accept || accept() !== true) {
+          appendNote(bubble.body, 'Perubahan sudah tidak aktif (kode mungkin telah dimuat ulang).');
+          return;
+        }
+        record.finalised = true;
+        summaryEl.classList.add('hidden');
+        while (actions.firstChild) actions.removeChild(actions.firstChild);
+        appendNote(bubble.body, 'Perubahan diterima.');
+        return;
+      }
+      var applyEdit = editorApiFn('applyAiEdit');
+      var hasEdit = editorApiFn('hasAiEdit');
+      if (!applyEdit) {
+        appendNote(bubble.body, 'Editor teks tidak mendukung penerapan otomatis.');
+        return;
+      }
+      if (hasEdit && hasEdit()) {
+        appendNote(bubble.body, 'Selesaikan perubahan sebelumnya dulu.');
+        return;
+      }
+      var result = applyEdit(patchCode, diff.addedRanges);
+      if (!result) {
+        appendNote(bubble.body, 'Gagal menerapkan perubahan ke editor.');
+        return;
+      }
+      record.applied = true;
+      summaryEl.classList.add('hidden');
+      applyBtn.textContent = '✅ Terima';
+      appendNote(bubble.body, 'Patch diterapkan ke editor. Terima atau batalkan perubahan.');
+    });
+
+    cancelBtn.addEventListener('click', function () {
+      if (record.finalised) return;
+      if (record.applied) {
+        var revert = editorApiFn('revertAiEdit');
+        if (!revert || revert() !== true) {
+          appendNote(bubble.body, 'Perubahan sudah tidak aktif (kode mungkin telah dimuat ulang).');
+          return;
+        }
+        record.finalised = true;
+        summaryEl.classList.add('hidden');
+        while (actions.firstChild) actions.removeChild(actions.firstChild);
+        appendNote(bubble.body, 'Perubahan dibatalkan.');
+        return;
+      }
+      record.finalised = true;
+      summaryEl.classList.add('hidden');
+      while (actions.firstChild) actions.removeChild(actions.firstChild);
+      appendNote(bubble.body, 'Patch dibatalkan.');
+    });
+
+    if (isNearBottom()) scrollToBottom();
+
+    return {
+      ok: true,
+      content: 'Patch disiapkan (' + diff.addedCount + ' baris ditambah, ' + diff.removedCount + ' dihapus); menunggu persetujuan pengguna.'
+    };
+  }
+
+  function runAgentTool(name, args, bubble) {
+    var tool = String(name == null ? '' : name);
+    var safeArgs = args && typeof args === 'object' ? args : {};
+    try {
+      if (tool === 'read_editor') return Promise.resolve(agentReadEditorTool());
+      if (tool === 'get_compile_log') return Promise.resolve(agentCompileLogTool());
+      if (tool === 'compile') return agentCompileTool();
+      if (tool === 'propose_patch') return Promise.resolve(agentProposePatchTool(safeArgs, bubble));
+    } catch (e) {
+      return Promise.resolve({ ok: false, content: 'Alat gagal dijalankan.' });
+    }
+    return Promise.resolve({ ok: false, content: 'Alat tidak dikenal.' });
+  }
+
+  function agentRequest(payload) {
+    var headers = { 'Content-Type': 'application/json', 'Accept': 'application/json' };
+    var token = getToken();
+    if (token) headers.Authorization = 'Bearer ' + token;
+    return fetch('/api/ai/agent', {
+      method: 'POST',
+      headers: headers,
+      body: JSON.stringify(payload)
+    }).then(function (response) {
+      if (response.status === 401) {
+        showAuthModal();
+        closePanel();
+        return { unauthorized: true, ok: false, status: 401, data: null };
+      }
+      return response.json().catch(function () { return null; }).then(function (data) {
+        return { ok: !!response.ok, status: response.status, data: data };
+      });
+    }, function () {
+      return { networkError: true, ok: false, status: 0, data: null };
+    });
+  }
+
+  function runAgentTurn(text) {
+    if (!els.messages) return;
+    var turn = { id: randomTurnId(), aborted: false };
+    state.agentTurn = turn;
+    state.agentCompiled = false;
+    state.replyErrorShown = false;
+    state.abortedByUser = false;
+
+    var context = collectEditorContext();
+    var userNode = appendMessageSmart('user', text);
+    if (context) appendAttachedNote(userNode, context);
+    state.loadedCount += 1;
+    if (els.input) {
+      els.input.value = '';
+      autoGrow();
+    }
+
+    var bubble = createAgentBubble();
+    var transcript = [];
+    var answered = false;
+    var failed = false;
+
+    removeTyping();
+    setBusyUi(true);
+    if (els.messages) els.messages.setAttribute('aria-busy', 'true');
+    showTyping('Agent sedang bekerja…');
+
+    function finishTurn() {
+      removeTyping();
+      state.agentTurn = null;
+      state.agentCompiled = false;
+      if (els.messages) els.messages.setAttribute('aria-busy', 'false');
+      setBusyUi(false);
+      setSendState();
+      if (els.input && state.inputEnabled && state.panelOpen) {
+        try { els.input.focus(); } catch (e) {}
+      }
+    }
+
+    function failTurn(message) {
+      failed = true;
+      state.replyErrorShown = true;
+      removeTyping();
+      agentSetText(bubble, message);
+      if (isNearBottom()) scrollToBottom();
+    }
+
+    function renderAnswer(data) {
+      var reply = data && data.text != null ? String(data.text) : '';
+      removeTyping();
+      agentSetText(bubble, reply || 'Agent tidak memberikan jawaban.');
+      state.loadedCount += 1;
+      if (bubble) {
+        state.lastAssistantNode = bubble.node;
+        if (isNearBottom()) scrollToBottom();
+      }
+      answered = true;
+    }
+
+    function loop(step) {
+      if (turn.aborted || step >= AGENT_MAX_STEPS) return Promise.resolve();
+      var payload = { message: text, turnId: turn.id, step: step, transcript: transcript.slice() };
+      if (state.sessionId) payload.sessionId = state.sessionId;
+      if (context) payload.context = context;
+      return agentRequest(payload).then(function (result) {
+        if (!result) return;
+        if (result.unauthorized) {
+          failed = true;
+          return;
+        }
+        if (turn.aborted) return;
+        if (result.networkError) {
+          failTurn('Koneksi ke server gagal. Coba lagi.');
+          return;
+        }
+        var data = result.data || null;
+        if (!result.ok || !data || data.success === false) {
+          var message = data ? String(data.error || data.message || '') : '';
+          if (!message) message = 'Permintaan gagal (' + result.status + ').';
+          setStatusIndicator('offline', message);
+          failTurn(message);
+          return;
+        }
+        if (data.sessionId) state.sessionId = String(data.sessionId);
+        if (data.type === 'tool' && data.call) {
+          var callName = data.call.name == null ? '' : String(data.call.name);
+          var stepHandle = appendAgentStep(bubble ? bubble.steps : null, callName);
+          return runAgentTool(callName, data.call.args, bubble).then(function (toolResult) {
+            var safe = toolResult && typeof toolResult === 'object'
+              ? toolResult
+              : { ok: false, content: 'Alat gagal dijalankan.' };
+            var ok = safe.ok === true;
+            var content = String(safe.content == null ? '' : safe.content);
+            finishAgentStep(stepHandle, ok, content);
+            transcript.push({ role: 'tool', name: callName, content: content, ok: ok });
+            return loop(step + 1);
+          });
+        }
+        if (data.type === 'text') {
+          renderAnswer(data);
+          return;
+        }
+        failTurn('Respons agent tidak dikenali.');
+      });
+    }
+
+    loop(0).catch(function (error) {
+      if (error && error.unauthorized) return;
+      if (turn.aborted) return;
+      failTurn('Koneksi ke server gagal. Coba lagi.');
+    }).then(function () {
+      if (!answered && !failed && !turn.aborted) {
+        removeTyping();
+        agentSetText(bubble, 'Batas langkah agent tercapai.');
+        if (isNearBottom()) scrollToBottom();
+      }
+      finishTurn();
+    });
+  }
+
   function autoGrow() {
     var input = els.input;
     if (!input) return;
@@ -1044,6 +1509,20 @@
         if (data.limits.contextMessages) limits.contextMessages = data.limits.contextMessages;
         if (data.limits.pageSize) limits.pageSize = data.limits.pageSize;
       }
+      // Lingkup dari server: 'coding' mengunci mode agent sehingga semua
+      // permintaan lewat protokol alat yang tervalidasi, bukan chat bebas.
+      var features = data.features || {};
+      var scopeKnown = data.scope === 'coding' || data.scope === 'general';
+      state.scope = data.scope === 'general' ? 'general' : 'coding';
+      state.agentRequired =
+        features.agentRequired === true || (scopeKnown && state.scope === 'coding');
+      // Mode agent butuh editor teks (alat read_editor/propose_patch membaca
+      // dan menulis DOM editor teks). Di mode blok, chat tetap berjalan
+      // dengan prompt berlingkup coding.
+      if (state.agentRequired && isTextMode() && !state.agentMode) {
+        state.agentMode = true;
+      }
+      updateAgentButton();
       applyStatusFromState();
       if (!state.enabled) {
         setInputEnabled(false);
@@ -1525,6 +2004,8 @@
     els.attachCodeBtn = document.getElementById('btnAiChatAttachCode');
     els.attachLabel = document.getElementById('aiChatAttachLabel');
     els.attachHint = document.getElementById('aiChatAttachHint');
+    els.agentBtn = document.getElementById('btnAiChatAgent');
+    els.agentLabel = document.getElementById('aiChatAgentLabel');
     els.backdrop = document.getElementById('aiChatBackdrop');
   }
 
@@ -1559,6 +2040,22 @@
       state.includeEditorCode = !state.includeEditorCode;
       updateAttachButton();
     });
+    if (els.agentBtn) els.agentBtn.addEventListener('click', function () {
+      if (state.agentRequired && state.agentMode) {
+        showSystem('Lingkup coding aktif: mode Agent selalu menyala dan hanya melayani topik Arduino/pemrograman.');
+        return;
+      }
+      if (state.agentRequired && !isTextMode()) {
+        showSystem('Lingkup coding aktif: beralih ke mode teks untuk memakai mode Agent.');
+        return;
+      }
+      if (!state.agentMode && !isTextMode()) {
+        showSystem('Mode agent memerlukan mode teks.');
+        return;
+      }
+      state.agentMode = !state.agentMode;
+      updateAgentButton();
+    });
     if (els.form) els.form.addEventListener('submit', function (event) {
       event.preventDefault();
       sendMessage();
@@ -1587,6 +2084,7 @@
     registerWithPanelManager();
     updateAttachButton();
     updateAutoApplyButton();
+    updateAgentButton();
     setupObserver();
     setupViewport();
     syncChatAnchor();

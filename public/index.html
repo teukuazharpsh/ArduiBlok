@@ -58,7 +58,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/ext-language_tools.min.js"></script>
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="style.css?v=8.4">
+  <link rel="stylesheet" href="style.css?v=8.5">
 </head>
 
 <body>
@@ -1000,6 +1000,14 @@
               <textarea id="adminAiSystemPrompt" class="auth-input" rows="3" maxlength="4000"
                 style="height:auto;min-height:70px;padding:10px 12px;resize:vertical;"
                 placeholder="Contoh: Kamu adalah Asisten ArduiBlok, pembantu ramah untuk pengguna platform pemrograman Arduino berbasis blok. Jawab singkat, jelas, dan dalam Bahasa Indonesia..."></textarea>
+            </div>
+            <div style="margin-bottom:10px;">
+              <span style="display:block;font-size:0.78rem;margin-bottom:4px;opacity:0.85;">Lingkup Asisten</span>
+              <select id="adminAiScope" class="auth-input" style="padding:0 12px;">
+                <option value="coding">Coding saja (Arduino &amp; pemrograman)</option>
+                <option value="general">Umum (semua topik)</option>
+              </select>
+              <span style="display:block;font-size:0.72rem;opacity:0.75;margin-top:4px;">Mode coding selalu menambahkan aturan lingkup permanen di akhir System Prompt dan mengunci chat ke mode Agent saat editor di mode teks; aturan ini tidak bisa dihapus dari panel.</span>
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
               <div style="flex:1;min-width:140px;">
@@ -2674,6 +2682,10 @@
           <span class="ai-chat-context-icon">✏️</span>
           <span id="aiChatAutoApplyLabel">Edit otomatis: mati</span>
         </button>
+        <button type="button" class="ai-chat-context-btn" id="btnAiChatAgent" aria-pressed="false" title="Mode agent: baca editor, kompilasi, dan usulkan patch (kode tetap diterapkan manual)">
+          <span class="ai-chat-context-icon">🤖</span>
+          <span id="aiChatAgentLabel">Agent: mati</span>
+        </button>
         <button type="button" class="ai-chat-context-btn" id="btnAiChatAttachCode" aria-pressed="false" title="Sertakan kode editor, board, dan output kompilasi terakhir ke pesan berikutnya">
           <span class="ai-chat-context-icon">📎</span>
           <span id="aiChatAttachLabel">Sertakan kode editor</span>
@@ -2960,7 +2972,7 @@
   </div>
 
   <script src="admin.js?v=2.0"></script>
-  <script src="ai_chat.js?v=2.0"></script>
+  <script src="ai_chat.js?v=2.1"></script>
   <script src="ai_guide.js?v=1.1"></script>
   <script src="attendance.js?v=1.0"></script>
   <script src="tour.js?v=1.0"></script>

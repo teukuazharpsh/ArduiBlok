@@ -14,7 +14,7 @@
   let updaterRemoteCol, updaterRemoteCommit, updaterBehindCount, updaterCommitMessage;
   let btnCheckUpdate, btnApplyUpdate, updaterLogBox, updaterLogContent, btnCloseUpdaterLog;
   let adminAiEnabled, adminAiProtocol, adminAiBaseUrl, adminAiApiKey, btnAdminAiClearKey, adminAiModel;
-  let btnAdminAiLoadModels, adminAiSystemPrompt, adminAiTemperature, adminAiMaxTokens, adminAiConfigStatus;
+  let btnAdminAiLoadModels, adminAiSystemPrompt, adminAiScope, adminAiTemperature, adminAiMaxTokens, adminAiConfigStatus;
   let btnAdminAiSave, btnAdminAiTest, adminAiKeyHint, cachedAiConfig = null;
   let adminAiLogBox, btnAdminAiRefreshLog, adminAiDiagBox, btnAdminAiDiagnostics;
   let adminAiServerInfo = null;
@@ -156,6 +156,7 @@
     adminAiModel = document.getElementById('adminAiModel');
     btnAdminAiLoadModels = document.getElementById('btnAdminAiLoadModels');
     adminAiSystemPrompt = document.getElementById('adminAiSystemPrompt');
+    adminAiScope = document.getElementById('adminAiScope');
     adminAiTemperature = document.getElementById('adminAiTemperature');
     adminAiMaxTokens = document.getElementById('adminAiMaxTokens');
     adminAiConfigStatus = document.getElementById('adminAiConfigStatus');
@@ -1277,6 +1278,7 @@
         adminAiModel.value = current;
       }
       if (adminAiSystemPrompt) adminAiSystemPrompt.value = cfg.systemPrompt || '';
+      if (adminAiScope) adminAiScope.value = cfg.scope === 'general' ? 'general' : 'coding';
       if (adminAiTemperature) adminAiTemperature.value = cfg.temperature !== undefined ? cfg.temperature : 0.7;
       if (adminAiMaxTokens) adminAiMaxTokens.value = cfg.maxTokens !== undefined ? cfg.maxTokens : 1024;
       if (adminAiApiKey) {
@@ -1444,6 +1446,7 @@
       baseUrl,
       model: adminAiModel ? adminAiModel.value : '',
       systemPrompt: adminAiSystemPrompt ? adminAiSystemPrompt.value : '',
+      scope: adminAiScope ? adminAiScope.value : 'coding',
       temperature: adminAiTemperature ? parseFloat(adminAiTemperature.value) || 0 : 0.7,
       maxTokens: adminAiMaxTokens ? parseInt(adminAiMaxTokens.value, 10) || 1024 : 1024
     };

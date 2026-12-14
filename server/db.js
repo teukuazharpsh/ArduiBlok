@@ -493,6 +493,9 @@ const AI_SETTINGS_DEFAULTS = {
   apiKey: '',
   model: '',
   systemPrompt: '',
+  // Lingkup asisten: 'coding' = hanya Arduino/elektronika/pemrograman,
+  // 'general' = topik bebas. Bawaan 'coding' agar aman tanpa konfigurasi.
+  scope: 'coding',
   temperature: 0.7,
   maxTokens: 1024,
   updatedAt: null,
