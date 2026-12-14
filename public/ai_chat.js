@@ -24,6 +24,9 @@
     assistantBubble: null,
     assistantTextEl: null,
     typingEl: null,
+    typingTimer: null,
+    replyErrorShown: false,
+    abortedByUser: false,
     rafId: null,
     suppressTimer: null,
     anchorRaf: null,
@@ -157,7 +160,7 @@
     appendMessage('assistant', 'Halo! Saya Asisten AI ArduiBlok. Tanya apa saja tentang Arduino, blok, kode, atau perangkat Anda.');
   }
 
-  function showTyping() {
+  function showTyping(baseLabel) {
     removeTyping();
     if (!els.messages) return null;
     var wrap = document.createElement('div');
@@ -168,21 +171,39 @@
     avatar.textContent = '🤖';
     var body = document.createElement('div');
     body.className = 'ai-chat-msg-body';
+    var typingWrap = document.createElement('div');
+    typingWrap.className = 'ai-chat-typing-wrap';
     var typing = document.createElement('div');
     typing.className = 'ai-chat-typing';
     typing.setAttribute('aria-label', 'Asisten sedang mengetik');
     typing.innerHTML = '<span></span><span></span><span></span>';
-    body.appendChild(typing);
+    var label = document.createElement('span');
+    label.className = 'ai-chat-typing-label';
+    label.id = 'aiChatTypingLabel';
+    var base = baseLabel || 'AI sedang menyiapkan jawaban…';
+    label.textContent = base;
+    typingWrap.appendChild(typing);
+    typingWrap.appendChild(label);
+    body.appendChild(typingWrap);
     wrap.appendChild(avatar);
     wrap.appendChild(body);
     var nearBottom = isNearBottom();
     els.messages.appendChild(wrap);
     state.typingEl = wrap;
+    var seconds = 0;
+    state.typingTimer = window.setInterval(function () {
+      seconds += 1;
+      label.textContent = base + ' (' + seconds + ' dtk)';
+    }, 1000);
     if (nearBottom) scrollToBottom();
     return wrap;
   }
 
   function removeTyping() {
+    if (state.typingTimer !== null) {
+      window.clearInterval(state.typingTimer);
+      state.typingTimer = null;
+    }
     if (state.typingEl && state.typingEl.parentNode) {
       state.typingEl.parentNode.removeChild(state.typingEl);
     }
@@ -243,6 +264,30 @@
     els.sendBtn.disabled = state.streaming || !state.inputEnabled;
   }
 
+  function hintText() {
+    return state.inputEnabled ? 'Enter kirim · Shift+Enter baris baru' : 'Asisten AI tidak tersedia.';
+  }
+
+  function setBusyUi(busy) {
+    if (busy) {
+      if (els.input) els.input.disabled = true;
+      if (els.sendBtn) {
+        els.sendBtn.disabled = true;
+        els.sendBtn.textContent = '⏳';
+        els.sendBtn.classList.add('is-busy');
+      }
+      if (els.hint) els.hint.textContent = 'AI sedang membalas… tunggu sebentar.';
+      return;
+    }
+    if (els.input) els.input.disabled = !state.inputEnabled;
+    if (els.sendBtn) {
+      els.sendBtn.textContent = '➤';
+      els.sendBtn.classList.remove('is-busy');
+    }
+    setSendState();
+    if (els.hint) els.hint.textContent = hintText();
+  }
+
   function setStreaming(value) {
     state.streaming = !!value;
     if (els.messages) els.messages.setAttribute('aria-busy', value ? 'true' : 'false');
@@ -254,14 +299,19 @@
     state.streaming = false;
     flushNow();
     removeTyping();
-    if (state.assistantBubble && !state.assistantText && state.assistantBubble.parentNode) {
+    var hadReply = !!state.assistantText;
+    if (state.assistantBubble && !hadReply && state.assistantBubble.parentNode) {
       state.assistantBubble.parentNode.removeChild(state.assistantBubble);
       state.loadedCount = Math.max(0, state.loadedCount - 1);
+    }
+    if (!hadReply && !state.replyErrorShown && !state.abortedByUser) {
+      showSystem('Model AI tidak memberikan jawaban. Coba kirim ulang, atau periksa konfigurasi AI di panel admin.');
     }
     state.assistantBubble = null;
     state.assistantTextEl = null;
     state.assistantText = '';
     state.abortController = null;
+    setBusyUi(false);
     setSendState();
     if (els.messages) els.messages.setAttribute('aria-busy', 'false');
     if (els.input && state.inputEnabled && state.panelOpen) {
@@ -270,6 +320,7 @@
   }
 
   function abortStream() {
+    state.abortedByUser = true;
     if (state.abortController) {
       try { state.abortController.abort(); } catch (e) {}
       state.abortController = null;
@@ -327,6 +378,7 @@
       return;
     }
     if (eventName === 'error') {
+      state.replyErrorShown = true;
       setStatusIndicator('offline', payload.message);
       showError(payload.message || 'Terjadi kesalahan pada asisten AI.');
       finishStream();
@@ -438,6 +490,8 @@
     if (!els.input || state.streaming || !state.inputEnabled) return;
     var text = els.input.value.trim();
     if (!text) return;
+    state.replyErrorShown = false;
+    state.abortedByUser = false;
     if (text.length > limits.maxChars) {
       showError('Pesan terlalu panjang (maksimal ' + limits.maxChars + ' karakter).');
       return;
@@ -458,7 +512,8 @@
     state.assistantBubble = null;
     state.assistantTextEl = null;
     setStreaming(true);
-    showTyping();
+    setBusyUi(true);
+    showTyping(context ? 'AI sedang membaca kode editor…' : 'AI sedang menyiapkan jawaban…');
 
     var controller = window.AbortController ? new window.AbortController() : null;
     state.abortController = controller;
@@ -484,14 +539,17 @@
       if (contentType.indexOf('application/json') !== -1) {
         return response.json().then(function (data) {
           var message = data && (data.error || data.message);
+          state.replyErrorShown = true;
           setStatusIndicator('offline', message);
           showError(message || 'Permintaan gagal (' + response.status + ').');
         }, function () {
+          state.replyErrorShown = true;
           setStatusIndicator('offline');
           showError('Permintaan gagal (' + response.status + ').');
         });
       }
       if (!response.ok || !response.body || !response.body.getReader) {
+        state.replyErrorShown = true;
         setStatusIndicator('offline');
         showError('Koneksi ke server gagal. Coba lagi.');
         return;
@@ -518,6 +576,7 @@
     }).catch(function (error) {
       if (error && error.name === 'AbortError') return;
       if (!state.streaming) return;
+      state.replyErrorShown = true;
       setStatusIndicator('offline');
       showError('Koneksi ke server gagal. Coba lagi.');
     }).then(function () {
@@ -886,9 +945,7 @@
   function setInputEnabled(enabled) {
     state.inputEnabled = !!enabled;
     if (els.input) els.input.disabled = !enabled;
-    if (els.hint) {
-      els.hint.textContent = enabled ? 'Enter kirim · Shift+Enter baris baru' : 'Asisten AI tidak tersedia.';
-    }
+    if (els.hint) els.hint.textContent = hintText();
     setSendState();
   }
 

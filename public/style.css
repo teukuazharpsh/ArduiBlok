@@ -9374,6 +9374,18 @@ html.pm-animating .sim-sheet-backdrop {
   animation-delay: 0.3s;
 }
 
+.ai-chat-typing-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-chat-typing-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
 @keyframes aiChatTyping {
   0%, 60%, 100% {
     transform: translateY(0);
@@ -9599,6 +9611,10 @@ html.pm-animating .sim-sheet-backdrop {
 #aiChatSendBtn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+#aiChatSendBtn.is-busy {
+  cursor: progress;
 }
 
 .ai-chat-hint {
