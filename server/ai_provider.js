@@ -19,6 +19,13 @@ const dns = require('dns');
 /** Daftar protokol provider yang didukung. */
 const PROTOCOLS = ['openai', 'anthropic', 'gemini', 'ollama'];
 
+/**
+ * Batas absolut streaming chat: meski ada data terus (mis. stream yang menetes
+ * pelan), request tetap dihentikan setelah durasi ini agar tidak berjalan
+ * selamanya. timeoutMs per request adalah batas idle, bukan total durasi.
+ */
+const STREAM_ABSOLUTE_TIMEOUT_MS = 10 * 60 * 1000;
+
 /** Preset Base URL bawaan untuk tiap protokol. */
 const PROVIDER_PRESETS = {
   openai: { label: 'OpenAI Compatible', baseUrl: 'https://api.openai.com/v1' },
@@ -624,6 +631,8 @@ async function listModels(settings, { timeoutMs = 20000 } = {}) {
  * @param {object} settings
  * @param {Array<{role: string, content: string}>} messages
  * @param {{signal?: AbortSignal, onDelta?: function(string): void, timeoutMs?: number}} [options]
+ *   timeoutMs adalah batas idle: timer di-reset setiap ada data dari provider,
+ *   bukan total durasi stream (dibatasi terpisah oleh STREAM_ABSOLUTE_TIMEOUT_MS).
  * @returns {Promise<{text: string, aborted: boolean, finishReason: string, reasoningChars: number, usage: (object|null)}>}
  */
 async function streamChat(settings, messages, { signal, onDelta, timeoutMs = 120000 } = {}) {
@@ -641,7 +650,16 @@ async function streamChat(settings, messages, { signal, onDelta, timeoutMs = 120
     if (signal.aborted) abort();
     else signal.addEventListener('abort', abort, { once: true });
   }
-  const timer = setTimeout(abort, timeoutMs);
+  // Timer idle: di-reset setiap ada data dari provider, jadi hanya abort bila
+  // tidak ada data selama timeoutMs. Batas absolut tetap berjalan agar stream
+  // yang terus menetes pelan tidak hidup selamanya.
+  let idleTimer = null;
+  const resetIdleTimer = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(abort, timeoutMs);
+  };
+  resetIdleTimer();
+  const absoluteTimer = setTimeout(abort, STREAM_ABSOLUTE_TIMEOUT_MS);
 
   let text = '';
   let finishReason = '';
@@ -763,6 +781,8 @@ async function streamChat(settings, messages, { signal, onDelta, timeoutMs = 120
       redirect: 'manual',
       signal: controller.signal
     });
+    // Respons HTTP awal sudah diterima: mulai hitung ulang jendela idle.
+    resetIdleTimer();
 
     if (isRedirectResponse(response)) {
       throw redirectError(response);
@@ -788,6 +808,7 @@ async function streamChat(settings, messages, { signal, onDelta, timeoutMs = 120
       while (!streamDone) {
         const { value, done } = await reader.read();
         if (done) break;
+        resetIdleTimer();
         buffer += decoder.decode(value, { stream: true });
 
         let newlineIndex;
@@ -811,7 +832,8 @@ async function streamChat(settings, messages, { signal, onDelta, timeoutMs = 120
     if (err instanceof ProviderError) throw err;
     throw wrapFetchError(err, cfg.apiKey);
   } finally {
-    clearTimeout(timer);
+    clearTimeout(idleTimer);
+    clearTimeout(absoluteTimer);
     if (signal) signal.removeEventListener('abort', abort);
     if (reader && !finished) {
       try {

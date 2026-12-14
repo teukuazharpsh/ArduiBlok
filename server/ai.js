@@ -61,7 +61,8 @@ const HEARTBEAT_MS = 15000;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
 
 // ── Agent coding: batas & penjaga giliran ─────────────────────
-const AGENT_TIMEOUT_MS = 60000;
+// Batas idle (tanpa data dari provider) per langkah agent; disamakan dengan chat.
+const AGENT_TIMEOUT_MS = 120000;
 const AGENT_TURN_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 const AGENT_TURN_TTL_MS = 10 * 60 * 1000;
 const AGENT_MAX_TURNS = 200;
@@ -75,7 +76,7 @@ const AGENT_LIMIT_TEXT =
 
 // Penanda versi rute AI; dicetak sekali saat modul dimuat agar deployment
 // bisa diverifikasi dari log server.
-console.log('[ai] v4 aktif: context budget + retry tanpa konteks (chat & agent)');
+console.log('[ai] v5 aktif: context budget + retry tanpa konteks (chat & agent) + idle timeout');
 
 // ── Penjaga In-Memory ────────────────────────────────────────
 // Peta userId -> daftar timestamp POST /chat yang masih dalam jendela waktu.
