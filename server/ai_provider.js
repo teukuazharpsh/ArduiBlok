@@ -152,7 +152,7 @@ function normalizeSettings(raw) {
     ? 1024
     : parseInt(rawMaxTokens, 10);
   if (!Number.isFinite(maxTokens)) maxTokens = 1024;
-  maxTokens = Math.min(8192, Math.max(64, Math.trunc(maxTokens)));
+  maxTokens = Math.min(32768, Math.max(64, Math.trunc(maxTokens)));
 
   return {
     enabled: Boolean(src.enabled),
