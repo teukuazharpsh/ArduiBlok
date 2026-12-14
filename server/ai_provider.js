@@ -581,7 +581,8 @@ async function listModels(settings, { timeoutMs = 20000 } = {}) {
   const cfg = normalizeSettings(settings);
   const request = buildModelsRequest(cfg);
 
-  await validateBaseUrl(cfg.baseUrl);
+  const allowPrivate = process.env.AI_ALLOW_PRIVATE_HOSTS === 'true' || process.env.AI_ALLOW_PRIVATE_HOSTS === '1';
+  await validateBaseUrl(cfg.baseUrl, { allowPrivate });
 
   let response;
   try {
@@ -619,13 +620,14 @@ async function listModels(settings, { timeoutMs = 20000 } = {}) {
  * @param {object} settings
  * @param {Array<{role: string, content: string}>} messages
  * @param {{signal?: AbortSignal, onDelta?: function(string): void, timeoutMs?: number}} [options]
- * @returns {Promise<{text: string, aborted: boolean}>}
+ * @returns {Promise<{text: string, aborted: boolean, finishReason: string, reasoningChars: number, usage: (object|null)}>}
  */
 async function streamChat(settings, messages, { signal, onDelta, timeoutMs = 120000 } = {}) {
   const cfg = normalizeSettings(settings);
   const request = buildChatRequest(cfg, messages, { stream: true });
 
-  await validateBaseUrl(cfg.baseUrl);
+  const allowPrivate = process.env.AI_ALLOW_PRIVATE_HOSTS === 'true' || process.env.AI_ALLOW_PRIVATE_HOSTS === '1';
+  await validateBaseUrl(cfg.baseUrl, { allowPrivate });
 
   const controller = new AbortController();
   const abort = () => {
@@ -638,6 +640,9 @@ async function streamChat(settings, messages, { signal, onDelta, timeoutMs = 120
   const timer = setTimeout(abort, timeoutMs);
 
   let text = '';
+  let finishReason = '';
+  let reasoningChars = 0;
+  let usage = null;
   let reader = null;
   let finished = false;
 
@@ -667,6 +672,10 @@ async function streamChat(settings, messages, { signal, onDelta, timeoutMs = 120
       if (payload && payload.message && typeof payload.message.content === 'string') {
         emit(payload.message.content);
       }
+      if (payload && payload.done) {
+        finishReason = payload.done_reason || 'done';
+        usage = { completion_tokens: payload.eval_count, prompt_tokens: payload.prompt_eval_count };
+      }
       return Boolean(payload && payload.done);
     }
 
@@ -682,21 +691,60 @@ async function streamChat(settings, messages, { signal, onDelta, timeoutMs = 120
       return false;
     }
 
+    if (cfg.protocol === 'gemini') {
+      if (payload && payload.error) {
+        throw new ProviderError(
+          'Provider AI: ' + truncate(redactKey(String(payload.error.message || JSON.stringify(payload.error)), cfg.apiKey), 300),
+          'PROVIDER_HTTP',
+          Number(payload.error.status) || undefined
+        );
+      }
+    } else if (cfg.protocol === 'anthropic') {
+      if (payload && payload.type === 'error') {
+        const detail = payload.error && payload.error.message ? payload.error.message : JSON.stringify(payload.error);
+        throw new ProviderError(
+          'Provider AI: ' + truncate(redactKey(String(detail), cfg.apiKey), 300),
+          'PROVIDER_HTTP',
+          payload.error ? Number(payload.error.status) || undefined : undefined
+        );
+      }
+    } else if (payload && payload.error) {
+      throw new ProviderError(
+        'Provider AI: ' + truncate(redactKey(String(payload.error.message || JSON.stringify(payload.error)), cfg.apiKey), 300),
+        'PROVIDER_HTTP',
+        Number(payload.error.status) || undefined
+      );
+    }
+
     let piece = '';
     if (cfg.protocol === 'gemini') {
       const candidate = payload && payload.candidates && payload.candidates[0];
       const parts = candidate && candidate.content && Array.isArray(candidate.content.parts) ? candidate.content.parts : [];
       piece = parts.map((part) => (part && typeof part.text === 'string' ? part.text : '')).join('');
+      if (candidate && candidate.finishReason) finishReason = String(candidate.finishReason);
+      if (payload && payload.usageMetadata) usage = payload.usageMetadata;
     } else if (cfg.protocol === 'anthropic') {
       if (payload && payload.type === 'content_block_delta' && payload.delta && typeof payload.delta.text === 'string') {
         piece = payload.delta.text;
       }
+      if (payload && payload.type === 'message_delta') {
+        if (payload.delta && payload.delta.stop_reason) finishReason = String(payload.delta.stop_reason);
+        if (payload.usage) usage = payload.usage;
+      }
     } else {
       const choice = payload && payload.choices && payload.choices[0];
       if (choice) {
-        if (choice.delta && typeof choice.delta.content === 'string') piece = choice.delta.content;
+        if (choice.finish_reason) finishReason = String(choice.finish_reason);
+        const delta = choice.delta || {};
+        if (typeof delta.reasoning_content === 'string') reasoningChars += delta.reasoning_content.length;
+        else if (typeof delta.reasoning === 'string') reasoningChars += delta.reasoning.length;
+        if (choice.message && typeof choice.message.reasoning_content === 'string') {
+          reasoningChars += choice.message.reasoning_content.length;
+        }
+        if (delta && typeof delta.content === 'string') piece = delta.content;
         else if (choice.message && typeof choice.message.content === 'string') piece = choice.message.content;
       }
+      if (payload && payload.usage) usage = payload.usage;
     }
 
     emit(piece);
@@ -754,7 +802,7 @@ async function streamChat(settings, messages, { signal, onDelta, timeoutMs = 120
     }
   } catch (err) {
     if (controller.signal.aborted) {
-      return { text, aborted: true };
+      return { text, aborted: true, finishReason, reasoningChars, usage };
     }
     if (err instanceof ProviderError) throw err;
     throw wrapFetchError(err, cfg.apiKey);
@@ -770,7 +818,7 @@ async function streamChat(settings, messages, { signal, onDelta, timeoutMs = 120
     }
   }
 
-  return { text, aborted: false };
+  return { text, aborted: false, finishReason, reasoningChars, usage };
 }
 
 /**

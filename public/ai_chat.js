@@ -476,13 +476,22 @@
     }
   }
 
-  function appendAttachedNote(userNode) {
+  function appendAttachedNote(userNode, context) {
     if (!userNode) return;
     var body = userNode.querySelector('.ai-chat-msg-body');
     if (!body) return;
+    var code = context && context.code ? context.code : '';
+    var board = context && context.board ? context.board : '';
+    var lines = code ? code.split('\n').length : 0;
+    var chars = code.length;
+    var text = '📎 kode editor disertakan' +
+      (board ? ' · ' + board : '') +
+      (lines ? ' · ' + lines + ' baris' : '') +
+      (chars >= 1000 ? ' · ' + Math.round(chars / 1000) + 'k karakter' : '');
+    if (chars > 12000) text += ' · kode besar, ringkas bila perlu';
     var note = document.createElement('span');
-    note.className = 'ai-chat-attached-note';
-    note.textContent = '📎 kode editor disertakan';
+    note.className = chars > 12000 ? 'ai-chat-attached-note is-warning' : 'ai-chat-attached-note';
+    note.textContent = text;
     body.appendChild(note);
   }
 
@@ -504,7 +513,7 @@
       }
     }
     var userNode = appendMessageSmart('user', text);
-    if (context) appendAttachedNote(userNode);
+    if (context) appendAttachedNote(userNode, context);
     state.loadedCount += 1;
     els.input.value = '';
     autoGrow();

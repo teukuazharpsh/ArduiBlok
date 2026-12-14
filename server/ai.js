@@ -463,9 +463,14 @@ router.post('/chat', async (req, res) => {
   const effectiveSessionId = appended.sessionId;
   let replySessionId = effectiveSessionId;
 
+  // Kode editor yang besar mengurangi jatah riwayat pesan agar konteks model
+  // tidak terlampaui; tanpa kode, jatah default tetap dipakai.
+  const attachedCodeChars = editorContext ? editorContext.code.length : 0;
+  const historyLimit = editorContext ? (attachedCodeChars > 12000 ? 2 : 4) : CONTEXT_MESSAGES;
+
   let historyContext;
   try {
-    historyContext = aiHistory.getRecentMessages(req.user.id, effectiveSessionId, CONTEXT_MESSAGES);
+    historyContext = aiHistory.getRecentMessages(req.user.id, effectiveSessionId, historyLimit);
   } catch (err) {
     return fail(res, 500, 'Gagal membaca riwayat percakapan.');
   }
@@ -512,6 +517,8 @@ router.post('/chat', async (req, res) => {
     let fullText = '';
     let aborted = false;
     let providerError = null;
+    let finishReason = null;
+    let reasoningChars = 0;
 
     try {
       const result = await aiProvider.streamChat(settings, providerMessages, {
@@ -525,6 +532,8 @@ router.post('/chat', async (req, res) => {
         }
       });
       aborted = Boolean(result && result.aborted) || controller.signal.aborted;
+      finishReason = (result && result.finishReason) || null;
+      reasoningChars = result && Number.isFinite(result.reasoningChars) ? result.reasoningChars : 0;
     } catch (err) {
       const isAbort =
         controller.signal.aborted ||
@@ -544,6 +553,30 @@ router.post('/chat', async (req, res) => {
         });
         providerError = true;
       }
+    }
+
+    // Diagnosis balasan kosong untuk admin: hanya metadata (tanpa isi kode,
+    // percakapan, atau detail provider yang bisa membocorkan rahasia).
+    if (!fullText.trim() && !providerError && !aborted) {
+      aiLog.add({
+        level: 'warning',
+        source: 'chat',
+        message: `Balasan kosong (finish=${finishReason || '-'}, reasoning=${reasoningChars} char, kode=${attachedCodeChars} char, riwayat=${historyLimit}, maxTokens=${settings.maxTokens})`,
+        code: finishReason === 'length' ? 'TRUNCATED' : 'EMPTY_REPLY',
+        user: req.user && req.user.username
+      });
+    }
+
+    // Balasan terpotong karena batas token: catat untuk admin tanpa mengubah
+    // teks yang dilihat pengguna maupun riwayat tersimpan.
+    if (finishReason === 'length' && fullText.trim()) {
+      aiLog.add({
+        level: 'warning',
+        source: 'chat',
+        message: `Balasan terpotong karena batas token (maxTokens=${settings.maxTokens}, kode=${attachedCodeChars} char)`,
+        code: 'TRUNCATED',
+        user: req.user && req.user.username
+      });
     }
 
     // Simpan balasan (lengkap atau sebagian). Kegagalan di sini tidak
