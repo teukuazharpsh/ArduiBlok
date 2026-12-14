@@ -161,9 +161,9 @@ function normalizeSettings(raw) {
   if (!Number.isFinite(maxTokens)) maxTokens = 1024;
   maxTokens = Math.min(32768, Math.max(64, Math.trunc(maxTokens)));
 
-  // Reasoning effort hanya untuk provider OpenAI-compatible; nilai lain -> ''.
+  // Reasoning effort: '' (bawaan model) | 'none' | 'low' | 'medium' | 'high'.
   const reasoningRaw = String(src.reasoningEffort == null ? '' : src.reasoningEffort).trim().toLowerCase();
-  const reasoningEffort = ['low', 'medium', 'high'].includes(reasoningRaw) ? reasoningRaw : '';
+  const reasoningEffort = ['none', 'low', 'medium', 'high'].includes(reasoningRaw) ? reasoningRaw : '';
 
   return {
     enabled: Boolean(src.enabled),
@@ -430,6 +430,14 @@ function mergeGeminiContents(messages) {
   return merged;
 }
 
+/** Peta reasoningEffort -> thinkingBudget untuk Gemini. */
+const GEMINI_THINKING_BUDGETS = {
+  none: 0,
+  low: 1024,
+  medium: 4096,
+  high: 16384
+};
+
 /**
  * Susun request chat sesuai protokol.
  * @param {object} settings
@@ -464,12 +472,18 @@ function buildChatRequest(settings, messages, { stream = true } = {}) {
 
   if (cfg.protocol === 'gemini') {
     const action = stream ? ':streamGenerateContent?alt=sse&key=' : ':generateContent?key=';
+    const generationConfig = {
+      temperature: cfg.temperature,
+      maxOutputTokens: cfg.maxTokens
+    };
+    if (cfg.reasoningEffort && Object.prototype.hasOwnProperty.call(GEMINI_THINKING_BUDGETS, cfg.reasoningEffort)) {
+      generationConfig.thinkingConfig = {
+        thinkingBudget: GEMINI_THINKING_BUDGETS[cfg.reasoningEffort]
+      };
+    }
     const body = {
       contents: mergeGeminiContents(normalized),
-      generationConfig: {
-        temperature: cfg.temperature,
-        maxOutputTokens: cfg.maxTokens
-      }
+      generationConfig
     };
     if (cfg.systemPrompt) {
       body.systemInstruction = { parts: [{ text: cfg.systemPrompt }] };
@@ -484,18 +498,21 @@ function buildChatRequest(settings, messages, { stream = true } = {}) {
   if (cfg.protocol === 'ollama') {
     const list = normalized.slice();
     if (cfg.systemPrompt) list.unshift({ role: 'system', content: cfg.systemPrompt });
+    const body = {
+      model: cfg.model,
+      messages: list,
+      stream,
+      options: {
+        temperature: cfg.temperature,
+        num_predict: cfg.maxTokens
+      }
+    };
+    if (cfg.reasoningEffort === 'none') body.think = false;
+    else if (cfg.reasoningEffort) body.think = true;
     return {
       url: joinUrl(base, '/api/chat'),
       headers: { 'content-type': 'application/json' },
-      body: {
-        model: cfg.model,
-        messages: list,
-        stream,
-        options: {
-          temperature: cfg.temperature,
-          num_predict: cfg.maxTokens
-        }
-      }
+      body
     };
   }
 
@@ -511,7 +528,7 @@ function buildChatRequest(settings, messages, { stream = true } = {}) {
     max_tokens: cfg.maxTokens,
     stream
   };
-  // reasoning_effort hanya dikirim ke protokol openai; protokol lain mengabaikannya.
+  // Teruskan reasoning_effort ke protokol openai ('none'|'low'|'medium'|'high').
   if (cfg.reasoningEffort) body.reasoning_effort = cfg.reasoningEffort;
   return {
     url: joinUrl(base, '/chat/completions'),
