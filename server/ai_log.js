@@ -9,7 +9,7 @@
 'use strict';
 
 // Hanya entri terbaru yang disimpan; panel admin menampilkan 10 terbaru.
-const MAX_ENTRIES = 50;
+const MAX_ENTRIES = 300;
 
 let entries = [];
 

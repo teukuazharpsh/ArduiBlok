@@ -7,6 +7,8 @@ const express = require('express');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const path = require('path');
+const dns = require('dns');
+const os = require('os');
 const { execSync, spawn } = require('child_process');
 const db = require('./db');
 const aiProvider = require('./ai_provider');
@@ -798,6 +800,113 @@ router.delete('/ai/config/key', (req, res) => {
 router.get('/ai/logs', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   return res.json({ success: true, logs: aiLog.recent(10) });
+});
+
+// Diagnostik AI: kondisi server, runtime, konfigurasi publik, resolusi DNS Base URL,
+// dan 5 log terbaru. API key tidak pernah ikut dikembalikan (memakai publicAiConfig).
+router.get('/ai/diagnostics', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const settings = db.getAiSettings();
+
+    // Resolusi hostname Base URL dengan batas waktu 5 detik.
+    let dnsResult = { ok: false, host: '', addresses: [], error: 'BASE_URL_KOSONG' };
+    let parsedUrl = null;
+    try {
+      parsedUrl = new URL(String(settings.baseUrl || ''));
+    } catch (e) {
+      parsedUrl = null;
+    }
+
+    if (parsedUrl && (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:')) {
+      const host = parsedUrl.hostname;
+      let timer = null;
+      try {
+        const lookup = dns.promises.lookup(host, { all: true });
+        // Cegah unhandled rejection bila timeout menang lebih dulu.
+        lookup.catch(() => {});
+        const timeout = new Promise((resolve, reject) => {
+          timer = setTimeout(() => {
+            const err = new Error('Resolusi DNS melebihi 5 detik.');
+            err.code = 'DNS_TIMEOUT';
+            reject(err);
+          }, 5000);
+        });
+        const records = await Promise.race([lookup, timeout]);
+        const addresses = (Array.isArray(records) ? records : [])
+          .map((record) => String((record && record.address) || '').replace(/^\[|\]$/g, ''))
+          .filter(Boolean)
+          .slice(0, 6);
+        dnsResult = { ok: true, host, addresses };
+      } catch (err) {
+        dnsResult = { ok: false, host, addresses: [], error: (err && err.code) || 'DNS_ERROR' };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+
+    return res.json({
+      success: true,
+      diagnostics: {
+        server: {
+          node: process.version,
+          platform: process.platform,
+          arch: process.arch,
+          uptimeSec: Math.round(process.uptime()),
+          totalMemMB: Math.round(os.totalmem() / 1048576),
+          freeMemMB: Math.round(os.freemem() / 1048576)
+        },
+        runtime: {
+          fetch: typeof fetch === 'function',
+          features: { contextBudget: true, contextRetry: true }
+        },
+        config: publicAiConfig(settings),
+        dns: dnsResult,
+        logs: aiLog.recent(5)
+      }
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Gagal menjalankan diagnostik AI: ' + err.message });
+  }
+});
+
+// Pemakaian AI: entri metadata terbaru (tanpa isi pesan/kode) + ringkasan angka.
+// `limit` dibatasi 10..200 (default 100); tidak pernah memuat API key.
+router.get('/ai/usage', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const parsed = parseInt(req.query.limit, 10);
+    const limit = Number.isFinite(parsed) ? Math.min(200, Math.max(10, parsed)) : 100;
+    const entries = aiLog.recent(limit);
+
+    const users = new Set();
+    let errors = 0;
+    let warnings = 0;
+    let chats = 0;
+    for (const entry of entries) {
+      if (!entry) continue;
+      if (entry.level === 'error') errors += 1;
+      if (entry.level === 'warning') warnings += 1;
+      if (entry.source === 'chat') chats += 1;
+      if (entry.user) users.add(entry.user);
+    }
+
+    return res.json({
+      success: true,
+      entries,
+      stats: {
+        total: entries.length,
+        errors,
+        warnings,
+        users: users.size,
+        chats
+      },
+      maxEntries: aiLog.MAX_ENTRIES,
+      generatedAt: new Date().toISOString()
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Gagal membaca pemakaian AI: ' + err.message });
+  }
 });
 
 router.use('/attendance', requireSuperAdmin, createAdminAttendanceRouter());

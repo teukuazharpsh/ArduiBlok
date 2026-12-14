@@ -16,7 +16,8 @@
   let adminAiEnabled, adminAiProtocol, adminAiBaseUrl, adminAiApiKey, btnAdminAiClearKey, adminAiModel;
   let btnAdminAiLoadModels, adminAiSystemPrompt, adminAiTemperature, adminAiMaxTokens, adminAiConfigStatus;
   let btnAdminAiSave, btnAdminAiTest, adminAiKeyHint, cachedAiConfig = null;
-  let adminAiLogBox, btnAdminAiRefreshLog;
+  let adminAiLogBox, btnAdminAiRefreshLog, adminAiDiagBox, btnAdminAiDiagnostics;
+  let adminAiServerInfo = null;
   let cachedUpdateInfo = null;
   let adminRefreshInterval = null;
 
@@ -163,6 +164,9 @@
     adminAiKeyHint = document.getElementById('adminAiKeyHint');
     adminAiLogBox = document.getElementById('adminAiLogBox');
     btnAdminAiRefreshLog = document.getElementById('btnAdminAiRefreshLog');
+    adminAiDiagBox = document.getElementById('adminAiDiagBox');
+    btnAdminAiDiagnostics = document.getElementById('btnAdminAiDiagnostics');
+    adminAiServerInfo = document.getElementById('adminAiServerInfo');
 
     if (adminAiProtocol) {
       adminAiProtocol.addEventListener('change', () => {
@@ -174,6 +178,7 @@
     if (btnAdminAiTest) btnAdminAiTest.addEventListener('click', testAiConfig);
     if (btnAdminAiClearKey) btnAdminAiClearKey.addEventListener('click', clearAiApiKey);
     if (btnAdminAiRefreshLog) btnAdminAiRefreshLog.addEventListener('click', loadAiLogs);
+    if (btnAdminAiDiagnostics) btnAdminAiDiagnostics.addEventListener('click', runAiDiagnostics);
 
     // Event: Pembaca Program Cloud Seluruh User
     const inpProjSearch = document.getElementById('adminProjectSearchInput');
@@ -311,6 +316,7 @@
     await loadUsersList();
     await loadBranchesList();
     await loadAiConfig();
+    loadAiServerInfo().catch(() => {});
     loadAiLogs().catch(() => {});
     if (cachedAiConfig && cachedAiConfig.baseUrl && cachedAiConfig.model) {
       loadAiModels(true);
@@ -325,6 +331,7 @@
         await loadServerStats();
         await loadUsersList(true);
         loadAiLogs().catch(() => {});
+        loadAiServerInfo().catch(() => {});
       }
     }, 20000);
   }
@@ -1224,6 +1231,30 @@
     adminAiKeyHint.textContent = parts.length ? parts.join(' · ') : 'Belum dikonfigurasi.';
   }
 
+  // Indikator versi kode server AI (deteksi apakah server sudah di-restart)
+  async function loadAiServerInfo() {
+    if (!adminAiServerInfo) return;
+    try {
+      const res = await fetch('/api/ai/status', { headers: getAuthHeader() });
+      if (!res.ok) throw new Error('Status ' + res.status);
+      const data = await res.json();
+      const f = data && data.features;
+      if (f && f.contextBudget && f.contextRetry) {
+        adminAiServerInfo.textContent = 'Server AI: v3 aktif (context budget + retry)';
+        adminAiServerInfo.classList.remove('is-warn');
+        adminAiServerInfo.classList.add('is-ok');
+      } else {
+        adminAiServerInfo.textContent = 'Server AI: versi lama — restart server diperlukan';
+        adminAiServerInfo.classList.remove('is-ok');
+        adminAiServerInfo.classList.add('is-warn');
+      }
+    } catch (err) {
+      adminAiServerInfo.textContent = 'Server AI: tidak dapat diperiksa';
+      adminAiServerInfo.classList.remove('is-ok');
+      adminAiServerInfo.classList.add('is-warn');
+    }
+  }
+
   async function loadAiConfig() {
     try {
       const res = await fetch('/api/admin/ai/config', { headers: getAuthHeader() });
@@ -1261,6 +1292,25 @@
     }
   }
 
+  // Format satu entri log AI menjadi satu baris teks (dipakai log box & diagnostik).
+  function formatAiLogLine(entry) {
+    let time = '';
+    try {
+      time = entry.t
+        ? new Date(entry.t).toLocaleTimeString('id-ID', { hour12: false })
+        : '';
+    } catch (e) {
+      time = '';
+    }
+    const level = String(entry.level || 'info').toUpperCase();
+    const source = entry.source || '-';
+    const message = entry.message || '';
+    let line = '[' + time + '] ' + level + ' ' + source + ': ' + message;
+    if (entry.status !== undefined && entry.status !== null) line += ' (HTTP ' + entry.status + ')';
+    if (entry.code) line += ' [' + entry.code + ']';
+    return line;
+  }
+
   async function loadAiLogs() {
     if (!adminAiLogBox) return;
     try {
@@ -1277,25 +1327,68 @@
         adminAiLogBox.textContent = 'Belum ada log.';
         return;
       }
-      adminAiLogBox.textContent = logs.map((entry) => {
-        let time = '';
-        try {
-          time = entry.t
-            ? new Date(entry.t).toLocaleTimeString('id-ID', { hour12: false })
-            : '';
-        } catch (e) {
-          time = '';
-        }
-        const level = String(entry.level || 'info').toUpperCase();
-        const source = entry.source || '-';
-        const message = entry.message || '';
-        let line = '[' + time + '] ' + level + ' ' + source + ': ' + message;
-        if (entry.status !== undefined && entry.status !== null) line += ' (HTTP ' + entry.status + ')';
-        if (entry.code) line += ' [' + entry.code + ']';
-        return line;
-      }).join('\n');
+      adminAiLogBox.textContent = logs.map(formatAiLogLine).join('\n');
     } catch (err) {
       adminAiLogBox.textContent = 'Gagal memuat log: ' + err.message;
+    }
+  }
+
+  // Diagnostik AI: server, runtime, konfigurasi publik (tanpa API key), DNS, dan 5 log terbaru.
+  async function runAiDiagnostics() {
+    if (!adminAiDiagBox) return;
+    const originalLabel = btnAdminAiDiagnostics ? btnAdminAiDiagnostics.textContent : 'Diagnostik';
+    if (btnAdminAiDiagnostics) {
+      btnAdminAiDiagnostics.disabled = true;
+      btnAdminAiDiagnostics.textContent = 'Memeriksa...';
+    }
+    adminAiDiagBox.hidden = false;
+    adminAiDiagBox.textContent = 'Memeriksa diagnostik AI...';
+    try {
+      const res = await fetch('/api/admin/ai/diagnostics', { headers: getAuthHeader() });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.diagnostics) {
+        throw new Error((data && data.error) || 'Diagnostik gagal (Status ' + res.status + ')');
+      }
+
+      const diag = data.diagnostics;
+      const server = diag.server || {};
+      const runtime = diag.runtime || {};
+      const features = runtime.features || {};
+      const config = diag.config || {};
+      const dnsInfo = diag.dns || {};
+      const logs = Array.isArray(diag.logs) ? diag.logs.slice(-5) : [];
+
+      const yaTidak = (value) => (value ? 'ya' : 'tidak');
+      const addresses = Array.isArray(dnsInfo.addresses) ? dnsInfo.addresses : [];
+      const dnsLine = dnsInfo.ok
+        ? 'OK (' + addresses.join(', ') + ')'
+        : 'GAGAL (' + (dnsInfo.error || 'DNS_ERROR') + ')';
+
+      const lines = [
+        'Server: Node ' + (server.node || '-') + ' (' + (server.platform || '-') + '/' + (server.arch || '-') +
+          ') · RAM bebas ' + (server.freeMemMB != null ? server.freeMemMB : '-') + 'MB dari ' +
+          (server.totalMemMB != null ? server.totalMemMB : '-') + 'MB · uptime ' +
+          (server.uptimeSec != null ? server.uptimeSec : '-') + 's',
+        'Runtime: fetch=' + yaTidak(runtime.fetch) + ' · contextBudget=' + yaTidak(features.contextBudget) +
+          ' · contextRetry=' + yaTidak(features.contextRetry),
+        'Provider: protocol=' + (config.protocol || '-') + ' · model=' + (config.model || '-') +
+          ' · key=' + (config.hasApiKey ? 'tersimpan' : 'belum ada'),
+        'DNS ' + (dnsInfo.host || '-') + ': ' + dnsLine,
+        ''
+      ];
+      if (logs.length) {
+        lines.push.apply(lines, logs.map(formatAiLogLine));
+      } else {
+        lines.push('Belum ada log.');
+      }
+      adminAiDiagBox.textContent = lines.join('\n');
+    } catch (err) {
+      adminAiDiagBox.textContent = 'Diagnostik gagal: ' + err.message;
+    } finally {
+      if (btnAdminAiDiagnostics) {
+        btnAdminAiDiagnostics.disabled = false;
+        btnAdminAiDiagnostics.textContent = originalLabel || 'Diagnostik';
+      }
     }
   }
 

@@ -58,7 +58,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/ext-language_tools.min.js"></script>
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="style.css?v=8.3">
+  <link rel="stylesheet" href="style.css?v=8.4">
 </head>
 
 <body>
@@ -953,6 +953,7 @@
             <h4>Konfigurasi Provider AI</h4>
             <p>AI ini dipakai oleh widget chat "Asisten ArduiBlok" untuk semua pengguna yang login; admin hanya
               mengatur provider, bukan membaca isi chat.</p>
+            <div class="admin-ai-server-info" id="adminAiServerInfo">Server AI: memeriksa…</div>
             <label style="display:inline-flex;align-items:center;gap:6px;margin-bottom:12px;font-size:0.85rem;">
               <input type="checkbox" id="adminAiEnabled">
               <span>Aktifkan Asisten AI untuk semua pengguna</span>
@@ -1019,12 +1020,15 @@
                 Konfigurasi</button>
               <button type="button" class="btn btn-secondary admin-action-btn" id="btnAdminAiTest">Uji
                 Koneksi</button>
+              <button type="button" class="btn btn-secondary admin-action-btn" id="btnAdminAiDiagnostics">Diagnostik</button>
+              <a href="/logai.html" target="_blank" rel="noopener" class="btn btn-secondary admin-action-btn">Buka Log (halaman penuh)</a>
             </div>
             <div class="admin-ai-log-header">
               <span>Log AI (10 terbaru)</span>
               <button type="button" class="btn btn-secondary admin-action-btn" id="btnAdminAiRefreshLog">Muat Ulang Log</button>
             </div>
             <pre class="admin-ai-log" id="adminAiLogBox" aria-live="polite">Belum ada log.</pre>
+            <pre class="admin-ai-log" id="adminAiDiagBox" hidden></pre>
           </div>
         </div>
 
@@ -2955,7 +2959,7 @@
     </div>
   </div>
 
-  <script src="admin.js?v=1.8"></script>
+  <script src="admin.js?v=2.0"></script>
   <script src="ai_chat.js?v=2.0"></script>
   <script src="ai_guide.js?v=1.1"></script>
   <script src="attendance.js?v=1.0"></script>

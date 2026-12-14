@@ -482,9 +482,23 @@ router.post('/chat', async (req, res) => {
   // menghabiskan kuota rate limit.
   const currentUserStreams = activeStreams.has(req.user.id) ? 1 : 0;
   if (currentUserStreams >= MAX_STREAMS_PER_USER) {
+    aiLog.add({
+      level: 'warning',
+      source: 'chat',
+      message: 'Permintaan ditolak: masih ada balasan berjalan',
+      code: 'BUSY',
+      user: req.user && req.user.username
+    });
     return fail(res, 429, 'Tunggu balasan sebelumnya selesai.');
   }
   if (globalStreamCount >= MAX_GLOBAL_STREAMS) {
+    aiLog.add({
+      level: 'warning',
+      source: 'chat',
+      message: 'Permintaan ditolak: kapasitas stream global penuh',
+      code: 'BUSY_GLOBAL',
+      user: req.user && req.user.username
+    });
     return fail(res, 429, 'Server sedang sibuk. Coba lagi sebentar.');
   }
 
@@ -501,6 +515,13 @@ router.post('/chat', async (req, res) => {
   // Kuota rate limit baru dikonsumsi setelah semua validasi lolos, tepat
   // sebelum pesan disimpan dan stream SSE dibuka.
   if (!checkRateLimit(req.user.id)) {
+    aiLog.add({
+      level: 'warning',
+      source: 'chat',
+      message: 'Rate limit pengguna tercapai',
+      code: 'RATE_LIMIT',
+      user: req.user && req.user.username
+    });
     return fail(res, 429, 'Terlalu banyak permintaan. Coba lagi dalam beberapa menit.');
   }
 
@@ -588,6 +609,9 @@ router.post('/chat', async (req, res) => {
     let providerErrorKind = null;
     let finishReason = null;
     let reasoningChars = 0;
+
+    // Stempel waktu untuk mengukur durasi balasan (hanya metrik, tanpa isi).
+    const chatStartedAt = Date.now();
 
     // Satu panggilan provider. Dipakai dua kali: percobaan normal dengan
     // riwayat + konteks editor, lalu sekali lagi tanpa keduanya bila
@@ -725,6 +749,15 @@ router.post('/chat', async (req, res) => {
             : 'Model AI tidak memberikan jawaban. Coba lagi atau mulai percakapan baru.'
       });
     } else if (!aborted) {
+      // Metrik keberhasilan: hanya panjang/angka, tidak pernah isi pesan.
+      if (fullText.trim() && !aborted && !providerErrorKind) {
+        aiLog.add({
+          level: 'info',
+          source: 'chat',
+          message: `Chat selesai (${Date.now() - chatStartedAt} ms, masuk=${message.length}, keluar=${fullText.length} char, kode=${attachedCodeChars}, riwayat=${totalHistoryChars}, finish=${finishReason || '-'}, reasoning=${reasoningChars})`,
+          user: req.user && req.user.username
+        });
+      }
       sseWrite(res, 'done', { sessionId: replySessionId, text: fullText });
     }
   } finally {

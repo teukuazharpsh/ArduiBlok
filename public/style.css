@@ -9797,6 +9797,10 @@ html.pm-animating .sim-sheet-backdrop {
   color: var(--text-secondary);
 }
 
+#adminAiDiagBox {
+  margin-top: 8px;
+}
+
 /* ── One-time AI guide card ── */
 .ai-guide-card {
   position: fixed;
@@ -10034,3 +10038,8 @@ html.pm-animating .sim-sheet-backdrop {
   font-weight: 700;
   margin-left: 4px;
 }
+
+/* Admin AI server info */
+.admin-ai-server-info { font-size: 0.78rem; opacity: 0.85; margin-bottom: 8px; }
+.admin-ai-server-info.is-ok { color: #22c55e; }
+.admin-ai-server-info.is-warn { color: #f59e0b; }

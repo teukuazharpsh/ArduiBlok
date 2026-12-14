@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Log AI — ArduiBlok</title>
+  <link rel="stylesheet" href="/logai.css" />
+  <script src="/logai.js" defer></script>
+</head>
+
+<body>
+  <header class="page-header">
+    <div class="page-header-inner">
+      <div class="page-titles">
+        <h1>🤖 Log Penggunaan AI</h1>
+        <p class="page-subtitle">Metadata penggunaan asisten AI dari seluruh pengguna · tanpa isi percakapan</p>
+      </div>
+      <a class="back-link" href="/">← Kembali ke ArduiBlok</a>
+    </div>
+  </header>
+
+  <div id="logAuthGate" class="auth-gate" hidden>
+    <div class="auth-gate-card">
+      <h2>Perlu akses admin</h2>
+      <p id="logGateMsg">Halaman ini memerlukan login admin. Silakan masuk ke ArduiBlok terlebih dahulu.</p>
+      <a class="btn btn-primary" href="/">← Kembali ke ArduiBlok</a>
+    </div>
+  </div>
+
+  <main id="logMain" class="page-main">
+    <section class="toolbar" aria-label="Filter log">
+      <div class="field">
+        <label for="logLevel">Level</label>
+        <select id="logLevel">
+          <option value="all">Semua</option>
+          <option value="info">Info</option>
+          <option value="warning">Warning</option>
+          <option value="error">Error</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="logSource">Sumber</label>
+        <select id="logSource">
+          <option value="all">Semua sumber</option>
+        </select>
+      </div>
+
+      <div class="field field-grow">
+        <label for="logSearch">Pencarian</label>
+        <input id="logSearch" type="search" placeholder="cari pengguna/pesan" autocomplete="off"
+          spellcheck="false" />
+      </div>
+
+      <div class="field">
+        <label for="logLimit">Jumlah</label>
+        <select id="logLimit">
+          <option value="50">50</option>
+          <option value="100" selected>100</option>
+          <option value="200">200</option>
+        </select>
+      </div>
+
+      <div class="toolbar-actions">
+        <button type="button" class="btn" id="btnRefresh">Muat ulang</button>
+        <button type="button" class="btn btn-ghost" id="btnClearView">Bersihkan tampilan</button>
+        <label class="check" for="chkAuto">
+          <input type="checkbox" id="chkAuto" checked />
+          <span>Auto-refresh 5 dtk</span>
+        </label>
+      </div>
+    </section>
+
+    <div class="statusbar">
+      <span id="logConn" class="conn-dot" title="Status koneksi" aria-hidden="true"></span>
+      <span id="logStatus" class="status-text" role="status" aria-live="polite">Memuat…</span>
+    </div>
+
+    <section class="stats" aria-label="Ringkasan">
+      <div class="stat-card">
+        <span class="stat-label">Total entri</span>
+        <strong class="stat-value" id="statTotal">—</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Error</span>
+        <strong class="stat-value stat-error" id="statErrors">—</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Warning</span>
+        <strong class="stat-value stat-warning" id="statWarnings">—</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Pengguna</span>
+        <strong class="stat-value" id="statUsers">—</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Chat</span>
+        <strong class="stat-value" id="statChats">—</strong>
+      </div>
+    </section>
+
+    <div class="table-wrap">
+      <table id="logTable" class="log-table">
+        <thead>
+          <tr>
+            <th scope="col">Waktu</th>
+            <th scope="col">Level</th>
+            <th scope="col">Sumber</th>
+            <th scope="col">Pengguna</th>
+            <th scope="col">Pesan</th>
+          </tr>
+        </thead>
+        <tbody id="logBody">
+          <tr class="empty-row">
+            <td colspan="5">Belum ada log.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <footer class="page-note">
+      Log disimpan di memori server dan akan hilang setelah restart. Isi percakapan tidak pernah dicatat.
+    </footer>
+  </main>
+</body>
+
+</html>
