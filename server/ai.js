@@ -58,6 +58,9 @@ const MAX_STREAMS_PER_USER = 1;
 const MAX_GLOBAL_STREAMS = 20;
 const STREAM_TIMEOUT_MS = 120000;
 const HEARTBEAT_MS = 15000;
+// Batas total teks penalaran (reasoning) yang diteruskan ke klien lewat SSE.
+// Reasoning bersifat ephemeral: tidak pernah disimpan ke riwayat atau log.
+const MAX_REASONING_CHARS = 20000;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
 
 // ── Agent coding: batas & penjaga giliran ─────────────────────
@@ -724,6 +727,7 @@ router.post('/chat', async (req, res) => {
     sseWrite(res, 'meta', { sessionId: effectiveSessionId, scope: settings.scope });
 
     let fullText = '';
+    let reasoningText = '';
     let aborted = false;
     let providerErrorKind = null;
     let finishReason = null;
@@ -744,6 +748,17 @@ router.post('/chat', async (req, res) => {
           if (!piece) return;
           fullText += piece;
           sseWrite(res, 'delta', { text: piece });
+        },
+        // Penalaran model diteruskan apa adanya ke klien (event 'reasoning'),
+        // dibatasi MAX_REASONING_CHARS agar payload SSE tetap wajar.
+        onReasoning: (chunk) => {
+          const piece = String(chunk == null ? '' : chunk);
+          if (!piece) return;
+          const room = MAX_REASONING_CHARS - reasoningText.length;
+          if (room <= 0) return;
+          const capped = piece.length > room ? piece.slice(0, room) : piece;
+          reasoningText += capped;
+          sseWrite(res, 'reasoning', { text: capped });
         }
       });
     };
@@ -877,7 +892,7 @@ router.post('/chat', async (req, res) => {
           user: req.user && req.user.username
         });
       }
-      sseWrite(res, 'done', { sessionId: replySessionId, text: fullText });
+      sseWrite(res, 'done', { sessionId: replySessionId, text: fullText, reasoning: reasoningText });
     }
   } finally {
     if (heartbeat) clearInterval(heartbeat);
@@ -892,10 +907,23 @@ router.post('/chat', async (req, res) => {
   }
 });
 
-// ── Agent coding (JSON, satu langkah per permintaan) ────────
+// ── Agent coding (satu langkah per permintaan) ──────────────
 // Klien memanggil rute ini berulang: setiap balasan 'tool' dijalankan di
 // browser, lalu hasilnya dikirim kembali sebagai `transcript` pada langkah
-// berikutnya. Tidak ada SSE di sini; semua respons berupa JSON utuh.
+// berikutnya. Respons default berupa JSON utuh; streaming SSE opsional.
+//
+// Kontrak streaming agent (SSE):
+// - Aktif hanya bila header `Accept` memuat `text/event-stream` ATAU body.stream === true.
+// - Event yang dikirim:
+//   * meta      { sessionId, step }
+//   * reasoning { text }  potongan penalaran (ephemeral, dibatasi MAX_REASONING_CHARS)
+//   * delta     { text }  potongan jawaban model saat tiba
+//   * result    { success: true, type: 'tool'|'text', text?, call?, sessionId, step, reasoning }
+//   * error     { message }
+// - Setelah header SSE terkirim, semua kegagalan dikirim sebagai event `error`
+//   (tidak pernah berupa body JSON 502/504).
+// - Validasi, auth, rate limit, penjaga giliran, dan penyimpanan pesan pengguna
+//   tetap sama persis dengan jalur JSON.
 router.post('/agent', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
 
@@ -1058,6 +1086,218 @@ router.post('/agent', async (req, res) => {
   if (contextBlock) attempts.push(buildAgentMessages('', agentTranscript));
   if (agentTranscript.length) attempts.push(buildAgentMessages('', []));
 
+  // Keputusan streaming diambil sebelum provider dipanggil. Lihat kontrak
+  // SSE di komentar atas rute ini.
+  const wantsStream =
+    String(req.headers.accept || '').includes('text/event-stream') || body.stream === true;
+
+  if (wantsStream) {
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    const socket = req.socket || res.socket;
+    if (socket && typeof socket.setNoDelay === 'function') socket.setNoDelay(true);
+
+    const controller = new AbortController();
+    res.on('close', () => {
+      controller.abort();
+    });
+
+    // Akumulator hanya untuk balasan ini; tidak pernah disimpan ke riwayat.
+    let streamedText = '';
+    let streamedReasoning = '';
+    // Sekali ada potongan terkirim, percobaan ulang tidak boleh dilakukan:
+    // teks percobaan kedua akan tampak sebagai duplikat bagi klien.
+    let forwarded = false;
+
+    try {
+      sseWrite(res, 'meta', { sessionId, step });
+
+      const streamOnce = (messages) =>
+        aiProvider.streamChat(agentSettings, messages, {
+          signal: controller.signal,
+          timeoutMs: AGENT_TIMEOUT_MS,
+          onDelta: (chunk) => {
+            const piece = String(chunk == null ? '' : chunk);
+            if (!piece) return;
+            streamedText += piece;
+            forwarded = true;
+            sseWrite(res, 'delta', { text: piece });
+          },
+          // Penalaran diteruskan apa adanya tetapi dibatasi MAX_REASONING_CHARS;
+          // isinya tidak pernah disimpan ke riwayat atau log.
+          onReasoning: (chunk) => {
+            const piece = String(chunk == null ? '' : chunk);
+            if (!piece) return;
+            const room = MAX_REASONING_CHARS - streamedReasoning.length;
+            if (room <= 0) return;
+            const capped = piece.length > room ? piece.slice(0, room) : piece;
+            streamedReasoning += capped;
+            forwarded = true;
+            sseWrite(res, 'reasoning', { text: capped });
+          }
+        });
+
+      let result = null;
+      let errorKind = null;
+      for (let i = 0; i < attempts.length; i += 1) {
+        try {
+          result = await streamOnce(attempts[i]);
+          break;
+        } catch (err) {
+          const kind = classifyProviderError(err);
+          const hasRetry = kind === 'context' && !forwarded && i < attempts.length - 1;
+          // Detail provider hanya masuk log in-memory (tersanitasi); klien
+          // selalu menerima pesan publik hasil klasifikasi.
+          aiLog.add({
+            level: hasRetry ? 'warning' : 'error',
+            source: 'agent',
+            message: hasRetry
+              ? 'Konteks provider terlampaui; mencoba ulang dengan konteks lebih kecil.'
+              : err && err.message,
+            code: hasRetry ? 'CONTEXT_RETRY' : err && err.code,
+            status: err && err.status,
+            user: req.user && req.user.username
+          });
+          if (!hasRetry) {
+            errorKind = kind;
+            break;
+          }
+        }
+      }
+
+      if (errorKind) {
+        sseWrite(res, 'error', { message: providerErrorMessage(errorKind) });
+        return;
+      }
+
+      const reasoningText =
+        result && typeof result.reasoning === 'string' ? result.reasoning : streamedReasoning;
+
+      // Perilaku timeout sama dengan jalur JSON: tanpa teks sebagian => error,
+      // dengan teks sebagian => lanjut dan dicatat sebagai terpotong.
+      if (result && result.aborted) {
+        const partialText = String(result.text || '').trim();
+        if (!partialText) {
+          aiLog.add({
+            level: 'error',
+            source: 'agent',
+            message: 'Permintaan ke provider timeout atau dibatalkan',
+            code: 'PROVIDER_TIMEOUT',
+            user: req.user && req.user.username
+          });
+          sseWrite(res, 'error', {
+            message: 'Provider AI terlalu lama merespons. Coba lagi atau ringkas kode dan permintaan.'
+          });
+          return;
+        }
+        aiLog.add({
+          level: 'warning',
+          source: 'agent',
+          message: `Provider timeout; memakai teks sebagian (${partialText.length} char)`,
+          code: 'TRUNCATED',
+          user: req.user && req.user.username
+        });
+      }
+
+      const reply = aiAgent.parseAgentReply(
+        result && result.text != null ? result.text : streamedText
+      );
+
+      if (reply.kind === 'tool') {
+        // Model tetap meminta alat di langkah terakhir: hentikan loop dan beri
+        // tahu pengguna agar instruksinya lebih spesifik.
+        if (step >= aiAgent.AGENT_MAX_STEPS - 1) {
+          const limitSessionId = persistAssistantText(req.user.id, sessionId, AGENT_LIMIT_TEXT);
+          aiLog.add({
+            level: 'warning',
+            source: 'agent',
+            message: `Batas langkah agent tercapai (${AGENT_LIMIT_TEXT.length} char)`,
+            code: 'STEP_LIMIT',
+            user: req.user && req.user.username
+          });
+          sseWrite(res, 'result', {
+            success: true,
+            type: 'text',
+            text: AGENT_LIMIT_TEXT,
+            sessionId: limitSessionId,
+            step,
+            reasoning: reasoningText
+          });
+          return;
+        }
+
+        turn.steps = step + 1;
+        aiLog.add({
+          level: 'info',
+          source: 'agent',
+          message: `Langkah ${step + 1}: ${reply.call.name}`,
+          user: req.user && req.user.username
+        });
+        sseWrite(res, 'result', {
+          success: true,
+          type: 'tool',
+          call: reply.call,
+          sessionId,
+          step,
+          reasoning: reasoningText
+        });
+        return;
+      }
+
+      const text = String(reply.text || '').trim();
+      if (!text) {
+        // Diagnosis untuk admin: hanya metadata, tanpa isi kode atau percakapan.
+        const finishReason = result && result.finishReason ? String(result.finishReason) : '';
+        const reasoningChars =
+          result && Number.isFinite(result.reasoningChars) ? result.reasoningChars : 0;
+        aiLog.add({
+          level: 'warning',
+          source: 'agent',
+          message: `Balasan kosong (finish=${finishReason || '-'}, reasoning=${reasoningChars} char, kode=${attachedCodeChars} char, langkah=${step}, maxTokens=${settings.maxTokens})`,
+          code: finishReason === 'length' ? 'TRUNCATED' : 'EMPTY_REPLY',
+          user: req.user && req.user.username
+        });
+        sseWrite(res, 'error', {
+          message:
+            finishReason === 'length'
+              ? 'Batas token model habis sebelum jawaban selesai. Naikkan Max Tokens di panel admin atau mulai percakapan baru.'
+              : 'Model AI tidak memberikan jawaban. Coba lagi atau mulai percakapan baru.'
+        });
+        return;
+      }
+
+      const replySessionId = persistAssistantText(req.user.id, sessionId, text);
+      aiLog.add({
+        level: 'info',
+        source: 'agent',
+        message: `Selesai dalam ${step + 1} langkah (${text.length} char)`,
+        user: req.user && req.user.username
+      });
+      sseWrite(res, 'result', {
+        success: true,
+        type: 'text',
+        text,
+        sessionId: replySessionId,
+        step,
+        reasoning: reasoningText
+      });
+      return;
+    } finally {
+      if (!res.writableEnded) {
+        try {
+          res.end();
+        } catch (err) {
+          // abaikan
+        }
+      }
+    }
+  }
+
   let result = null;
   for (let i = 0; i < attempts.length; i += 1) {
     try {
@@ -1085,6 +1325,10 @@ router.post('/agent', async (req, res) => {
       }
     }
   }
+
+  // Reasoning hanya metadata jawaban untuk klien; tidak pernah disimpan ke
+  // riwayat atau diteruskan ke respons error.
+  const reasoningText = result && typeof result.reasoning === 'string' ? result.reasoning : '';
 
   // Timeout provider tidak boleh tampil sebagai "jawaban kosong": streamChat
   // mengembalikan aborted saat batas waktu tercapai. Teks sebagian (bila ada)
@@ -1132,7 +1376,8 @@ router.post('/agent', async (req, res) => {
         type: 'text',
         text: AGENT_LIMIT_TEXT,
         sessionId: limitSessionId,
-        step
+        step,
+        reasoning: reasoningText
       });
     }
 
@@ -1143,7 +1388,7 @@ router.post('/agent', async (req, res) => {
       message: `Langkah ${step + 1}: ${reply.call.name}`,
       user: req.user && req.user.username
     });
-    return res.json({ success: true, type: 'tool', call: reply.call, sessionId, step });
+    return res.json({ success: true, type: 'tool', call: reply.call, sessionId, step, reasoning: reasoningText });
   }
 
   const text = String(reply.text || '').trim();
@@ -1175,7 +1420,7 @@ router.post('/agent', async (req, res) => {
     message: `Selesai dalam ${step + 1} langkah (${text.length} char)`,
     user: req.user && req.user.username
   });
-  return res.json({ success: true, type: 'text', text, sessionId: replySessionId, step });
+  return res.json({ success: true, type: 'text', text, sessionId: replySessionId, step, reasoning: reasoningText });
 });
 
 // ── Riwayat chat ────────────────────────────────────────────

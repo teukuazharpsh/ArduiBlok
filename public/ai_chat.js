@@ -25,6 +25,8 @@
     assistantTextEl: null,
     typingEl: null,
     typingTimer: null,
+    reasoningPanel: null,
+    reasoningStartedAt: null,
     replyErrorShown: false,
     abortedByUser: false,
     rafId: null,
@@ -236,6 +238,103 @@
     state.typingEl = null;
   }
 
+  // ---- AI reasoning panel (chat & agent) ----
+  // Penalaran model bersifat sementara: hanya ditampilkan sebagai teks biasa
+  // (textContent), tidak pernah dirender sebagai markdown, dan tidak disimpan.
+
+  var REASONING_DISPLAY_CAP = 20000;
+  var reasoningSeq = 0;
+
+  function formatReasoningCount(count) {
+    var n = count > 0 ? count : 0;
+    if (n < 1000) return n + ' karakter';
+    var k = (n / 1000).toFixed(1);
+    if (k.slice(-2) === '.0') k = k.slice(0, -2);
+    return k + 'k karakter';
+  }
+
+  function elapsedSecondsSince(startedAt) {
+    if (!startedAt) return null;
+    return Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+  }
+
+  function assistantBodyEl() {
+    if (!state.assistantBubble) return null;
+    return state.assistantBubble.querySelector('.ai-chat-msg-body');
+  }
+
+  function createReasoningPanel(container, beforeNode) {
+    if (!container) return null;
+    reasoningSeq += 1;
+    var bodyId = 'aiReasoningBody' + reasoningSeq;
+    var panel = document.createElement('div');
+    panel.className = 'ai-reasoning';
+    var toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'ai-reasoning-toggle';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-controls', bodyId);
+    var icon = document.createElement('span');
+    icon.className = 'ai-reasoning-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = '🧠';
+    var label = document.createElement('span');
+    label.className = 'ai-reasoning-label';
+    label.textContent = 'Proses berpikir…';
+    var count = document.createElement('span');
+    count.className = 'ai-reasoning-count';
+    var body = document.createElement('pre');
+    body.className = 'ai-reasoning-body';
+    body.id = bodyId;
+    body.hidden = true;
+    toggle.appendChild(icon);
+    toggle.appendChild(label);
+    toggle.appendChild(count);
+    panel.appendChild(toggle);
+    panel.appendChild(body);
+    toggle.addEventListener('click', function () {
+      var expanded = toggle.getAttribute('aria-expanded') === 'true';
+      toggle.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+      body.hidden = expanded;
+    });
+    container.insertBefore(panel, beforeNode || null);
+    return {
+      node: panel,
+      toggle: toggle,
+      label: label,
+      count: count,
+      body: body,
+      text: '',
+      finalized: false
+    };
+  }
+
+  function appendReasoningText(panel, chunk) {
+    if (!panel) return;
+    var piece = String(chunk == null ? '' : chunk);
+    if (!piece) return;
+    var room = REASONING_DISPLAY_CAP - panel.text.length;
+    if (room <= 0) return;
+    if (piece.length > room) piece = piece.slice(0, room);
+    panel.text += piece;
+    // Selalu textContent: reasoning bukan konten markdown/HTML.
+    panel.body.textContent = panel.text;
+    panel.count.textContent = formatReasoningCount(panel.text.length);
+    var body = panel.body;
+    if (body.scrollHeight - body.scrollTop - body.clientHeight < 24) {
+      body.scrollTop = body.scrollHeight;
+    }
+  }
+
+  function finalizeReasoning(panel, seconds) {
+    if (!panel || panel.finalized) return;
+    panel.finalized = true;
+    var secs = typeof seconds === 'number' && isFinite(seconds) ? Math.max(0, Math.round(seconds)) : null;
+    panel.label.textContent = secs === null
+      ? 'Proses berpikir selesai'
+      : 'Proses berpikir selesai · ' + secs + ' dtk';
+  }
+
   function ensureAssistantBubble() {
     if (state.assistantBubble && state.assistantBubble.parentNode) return;
     removeTyping();
@@ -326,7 +425,11 @@
     flushNow();
     removeTyping();
     var hadReply = !!state.assistantText;
-    if (state.assistantBubble && !hadReply && state.assistantBubble.parentNode) {
+    // Panel reasoning adalah elemen terpisah dari teks jawaban: bubble yang
+    // hanya berisi reasoning tidak dibuang oleh pembersihan bubble teks.
+    var hadReasoning = !!state.reasoningPanel;
+    if (hadReasoning) finalizeReasoning(state.reasoningPanel, elapsedSecondsSince(state.reasoningStartedAt));
+    if (state.assistantBubble && !hadReply && !hadReasoning && state.assistantBubble.parentNode) {
       state.assistantBubble.parentNode.removeChild(state.assistantBubble);
       state.loadedCount = Math.max(0, state.loadedCount - 1);
     }
@@ -336,6 +439,8 @@
     state.assistantBubble = null;
     state.assistantTextEl = null;
     state.assistantText = '';
+    state.reasoningPanel = null;
+    state.reasoningStartedAt = null;
     state.abortController = null;
     setBusyUi(false);
     setSendState();
@@ -371,7 +476,7 @@
     resetPagination();
   }
 
-  function handleSSEBlock(block) {
+  function parseSSEBlock(block) {
     var eventName = 'message';
     var dataLines = [];
     block.split(/\r?\n/).forEach(function (line) {
@@ -383,13 +488,34 @@
       if (field === 'event') eventName = value;
       else if (field === 'data') dataLines.push(value);
     });
-    if (!dataLines.length) return;
+    if (!dataLines.length) return null;
     var payload;
-    try { payload = JSON.parse(dataLines.join('\n')); } catch (e) { return; }
-    if (!payload || typeof payload !== 'object') return;
+    try { payload = JSON.parse(dataLines.join('\n')); } catch (e) { return null; }
+    if (!payload || typeof payload !== 'object') return null;
+    return { event: eventName, payload: payload };
+  }
+
+  function handleSSEBlock(block) {
+    var parsed = parseSSEBlock(block);
+    if (!parsed) return;
+    var eventName = parsed.event;
+    var payload = parsed.payload;
 
     if (eventName === 'meta') {
       applyEffectiveSessionId(payload.sessionId);
+      return;
+    }
+    if (eventName === 'reasoning') {
+      if (!state.streaming) return;
+      var reasoningChunk = payload.text == null ? '' : String(payload.text);
+      if (!reasoningChunk) return;
+      ensureAssistantBubble();
+      if (!state.reasoningPanel) {
+        state.reasoningPanel = createReasoningPanel(assistantBodyEl(), state.assistantTextEl);
+        if (!state.reasoningPanel) return;
+        state.reasoningStartedAt = Date.now();
+      }
+      appendReasoningText(state.reasoningPanel, reasoningChunk);
       return;
     }
     if (eventName === 'done') {
@@ -398,6 +524,14 @@
         ensureAssistantBubble();
         state.assistantText = String(payload.text);
         flushNow();
+      }
+      // Reasoning yang tidak terkirim sebagai stream tetap ditampilkan dari
+      // payload done; durasinya tidak diketahui sehingga tanpa angka detik.
+      if (payload.reasoning && !state.reasoningPanel) {
+        ensureAssistantBubble();
+        state.reasoningPanel = createReasoningPanel(assistantBodyEl(), state.assistantTextEl);
+        state.reasoningStartedAt = null;
+        if (state.reasoningPanel) appendReasoningText(state.reasoningPanel, payload.reasoning);
       }
       var rawReply = state.assistantText;
       var replyNode = state.assistantBubble;
@@ -583,6 +717,8 @@
     state.assistantText = '';
     state.assistantBubble = null;
     state.assistantTextEl = null;
+    state.reasoningPanel = null;
+    state.reasoningStartedAt = null;
     setStreaming(true);
     setBusyUi(true);
     showTyping(context ? 'AI sedang membaca kode editor…' : 'AI sedang menyiapkan jawaban…');
@@ -1074,7 +1210,7 @@
     var nearBottom = isNearBottom();
     els.messages.appendChild(wrap);
     state.loadedCount += 1;
-    var bubble = { node: wrap, body: body, steps: steps, text: text };
+    var bubble = { node: wrap, body: body, steps: steps, text: text, reasoning: null, reasoningStartedAt: null };
     state.lastAssistantNode = wrap;
     if (nearBottom) scrollToBottom();
     return bubble;
@@ -1286,24 +1422,123 @@
     return Promise.resolve({ ok: false, content: 'Alat tidak dikenal.' });
   }
 
-  function agentRequest(payload) {
-    var headers = { 'Content-Type': 'application/json', 'Accept': 'application/json' };
+  // Parse stream SSE agent secara bertahap. Resolve hanya sekali, saat event
+  // result/error tiba; stream yang berakhir lebih awal dianggap terputus.
+  function readAgentSSE(response, options) {
+    var opts = options || {};
+    var reader = response.body.getReader();
+    var decoder = new TextDecoder('utf-8');
+    var buffer = '';
+    return new Promise(function (resolve) {
+      var settled = false;
+
+      function settle(value) {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      }
+
+      function interrupted() {
+        settle({
+          ok: false,
+          status: response.status,
+          data: { success: false, error: 'Koneksi terputus sebelum jawaban selesai.' }
+        });
+      }
+
+      function dispatch(eventName, payload) {
+        if (eventName === 'meta') {
+          if (typeof opts.onMeta === 'function') opts.onMeta(payload);
+          return;
+        }
+        if (eventName === 'reasoning') {
+          if (typeof opts.onReasoning === 'function') opts.onReasoning(payload && payload.text);
+          return;
+        }
+        if (eventName === 'delta') {
+          if (typeof opts.onDelta === 'function') opts.onDelta(payload && payload.text);
+          return;
+        }
+        if (eventName === 'result') {
+          settle({ ok: true, status: response.status, data: payload });
+          return;
+        }
+        if (eventName === 'error') {
+          settle({
+            ok: false,
+            status: response.status,
+            data: { success: false, error: (payload && payload.message) || 'Terjadi kesalahan pada agent AI.' }
+          });
+        }
+      }
+
+      function handleBlock(block) {
+        var parsed = parseSSEBlock(block);
+        if (!parsed) return;
+        dispatch(parsed.event, parsed.payload);
+      }
+
+      function pump() {
+        reader.read().then(function (result) {
+          if (result.done) {
+            buffer += decoder.decode();
+            if (buffer.trim()) handleBlock(buffer);
+            interrupted();
+            return;
+          }
+          buffer += decoder.decode(result.value, { stream: true });
+          var match;
+          while (!settled && (match = buffer.match(/\r?\n\r?\n/)) !== null) {
+            var block = buffer.slice(0, match.index);
+            buffer = buffer.slice(match.index + match[0].length);
+            if (block.trim()) handleBlock(block);
+          }
+          if (settled) {
+            try { reader.cancel().catch(function () {}); } catch (e) {}
+            return;
+          }
+          return pump();
+        }).catch(function (error) {
+          if (settled) return;
+          if (error && error.name === 'AbortError') {
+            settle({ aborted: true, ok: false, status: 0, data: null });
+            return;
+          }
+          interrupted();
+        });
+      }
+
+      pump();
+    });
+  }
+
+  function agentRequest(payload, options) {
+    var opts = options && typeof options === 'object' ? options : {};
+    var headers = { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' };
     var token = getToken();
     if (token) headers.Authorization = 'Bearer ' + token;
     return fetch('/api/ai/agent', {
       method: 'POST',
       headers: headers,
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      signal: opts.signal || undefined
     }).then(function (response) {
       if (response.status === 401) {
         showAuthModal();
         closePanel();
         return { unauthorized: true, ok: false, status: 401, data: null };
       }
-      return response.json().catch(function () { return null; }).then(function (data) {
-        return { ok: !!response.ok, status: response.status, data: data };
-      });
-    }, function () {
+      var contentType = (response.headers.get('content-type') || '').toLowerCase();
+      // Respons JSON (validasi/error) tetap memakai perilaku lama; hanya
+      // respons SSE yang diparse bertahap.
+      if (contentType.indexOf('application/json') !== -1 || !response.body || !response.body.getReader) {
+        return response.json().catch(function () { return null; }).then(function (data) {
+          return { ok: !!response.ok, status: response.status, data: data };
+        });
+      }
+      return readAgentSSE(response, opts);
+    }, function (error) {
+      if (error && error.name === 'AbortError') return { aborted: true, ok: false, status: 0, data: null };
       return { networkError: true, ok: false, status: 0, data: null };
     });
   }
@@ -1337,6 +1572,10 @@
 
     function finishTurn() {
       removeTyping();
+      if (bubble && bubble.reasoning) {
+        finalizeReasoning(bubble.reasoning, elapsedSecondsSince(bubble.reasoningStartedAt));
+      }
+      state.abortController = null;
       state.agentTurn = null;
       state.agentCompiled = false;
       if (els.messages) els.messages.setAttribute('aria-busy', 'false');
@@ -1372,7 +1611,56 @@
       var payload = { message: text, turnId: turn.id, step: step, transcript: transcript.slice() };
       if (state.sessionId) payload.sessionId = state.sessionId;
       if (context) payload.context = context;
-      return agentRequest(payload).then(function (result) {
+      var controller = window.AbortController ? new window.AbortController() : null;
+      state.abortController = controller;
+      var liveText = '';
+      var liveRaf = null;
+
+      function cancelLive() {
+        if (liveRaf !== null) {
+          window.cancelAnimationFrame(liveRaf);
+          liveRaf = null;
+        }
+      }
+
+      function flushLive() {
+        liveRaf = null;
+        if (!bubble || turn.aborted) return;
+        var nearBottom = isNearBottom();
+        agentSetText(bubble, liveText);
+        if (nearBottom) scrollToBottom();
+      }
+
+      function queueLive() {
+        if (liveRaf !== null) return;
+        liveRaf = window.requestAnimationFrame(flushLive);
+      }
+
+      return agentRequest(payload, {
+        signal: controller ? controller.signal : undefined,
+        onMeta: function (data) {
+          if (data && data.sessionId) state.sessionId = String(data.sessionId);
+        },
+        onReasoning: function (chunk) {
+          var piece = String(chunk == null ? '' : chunk);
+          if (!piece || !bubble) return;
+          if (!bubble.reasoning) {
+            bubble.reasoning = createReasoningPanel(bubble.body, bubble.steps);
+            if (!bubble.reasoning) return;
+            bubble.reasoningStartedAt = Date.now();
+          }
+          appendReasoningText(bubble.reasoning, piece);
+          if (isNearBottom()) scrollToBottom();
+        },
+        onDelta: function (chunk) {
+          var piece = String(chunk == null ? '' : chunk);
+          if (!piece) return;
+          liveText += piece;
+          queueLive();
+        }
+      }).then(function (result) {
+        if (state.abortController === controller) state.abortController = null;
+        cancelLive();
         if (!result) return;
         if (result.unauthorized) {
           failed = true;
@@ -1396,6 +1684,10 @@
         }
         if (data.sessionId) state.sessionId = String(data.sessionId);
         if (data.type === 'tool' && data.call) {
+          // Teks mentah langkah tool tidak ditampilkan; langkah berikutnya
+          // memulai teks live dari kosong.
+          if (liveText && bubble) agentSetText(bubble, '');
+          liveText = '';
           var callName = data.call.name == null ? '' : String(data.call.name);
           var stepHandle = appendAgentStep(bubble ? bubble.steps : null, callName);
           return runAgentTool(callName, data.call.args, bubble).then(function (toolResult) {
