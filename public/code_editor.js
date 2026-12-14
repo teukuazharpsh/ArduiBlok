@@ -35,7 +35,7 @@ void loop() {
 }
 `;
 
-  // Bersihkan penanda diff AI (marker baris) dari sesi editor.
+  // Bersihkan penanda diff AI (marker baris, gutter, dan widget) dari sesi editor.
   function clearAiEditMarks() {
     if (!editorInstance || !aiEditSnapshot) return;
     var session = editorInstance.getSession();
@@ -44,6 +44,20 @@ void loop() {
       try { session.removeMarker(aiEditSnapshot.markerIds[i]); } catch (e) {}
     }
     aiEditSnapshot.markerIds = [];
+
+    var gutters = aiEditSnapshot.gutterDecorations || [];
+    for (i = 0; i < gutters.length; i++) {
+      try { session.removeGutterDecoration(gutters[i].row, gutters[i].cls); } catch (e) {}
+    }
+    aiEditSnapshot.gutterDecorations = [];
+
+    var widgets = aiEditSnapshot.lineWidgets || [];
+    if (session.widgetManager && typeof session.widgetManager.removeLineWidget === 'function') {
+      for (i = 0; i < widgets.length; i++) {
+        try { session.widgetManager.removeLineWidget(widgets[i]); } catch (e) {}
+      }
+    }
+    aiEditSnapshot.lineWidgets = [];
   }
 
   var ArduiBlokEditor = {
@@ -302,17 +316,19 @@ void loop() {
     },
 
     /**
-     * Terapkan hasil edit AI ke editor dan tandai baris yang ditambahkan.
+     * Terapkan hasil edit AI ke editor dan tandai baris yang ditambah (hijau)
+     * serta baris yang dihapus (merah) seperti pada Git.
      * addedRanges berisi { start, end } indeks baris 0-based (inklusif).
+     * removedHunks berisi { anchorNewLine, lines } untuk baris lama yang dihapus.
      * Edit baru ditolak selama hasil edit AI sebelumnya belum diterima/dibatalkan.
      * Mengembalikan { before, addedLines } atau null jika editor belum siap
      * atau masih ada hasil edit AI yang aktif.
      */
-    applyAiEdit: function(newCode, addedRanges) {
+    applyAiEdit: function(newCode, addedRanges, removedHunks) {
       if (!editorInstance) return null;
       if (aiEditSnapshot) return null;
       var before = editorInstance.getValue();
-      aiEditSnapshot = { before: before, markerIds: [] };
+      aiEditSnapshot = { before: before, markerIds: [], gutterDecorations: [], lineWidgets: [] };
       editorInstance.setValue(String(newCode == null ? '' : newCode), -1);
       editorInstance.clearSelection();
 
@@ -325,9 +341,11 @@ void loop() {
       var lineCount = session.getLength();
       var totalMarked = 0;
       var ranges = addedRanges || [];
+      var i;
+      var r;
 
-      for (var i = 0; i < ranges.length; i++) {
-        var r = ranges[i];
+      for (i = 0; i < ranges.length; i++) {
+        r = ranges[i];
         if (!r) continue;
         var start = Math.max(0, Math.min(lineCount - 1, r.start | 0));
         var end = Math.max(0, Math.min(lineCount - 1, r.end | 0));
@@ -341,6 +359,86 @@ void loop() {
               aiEditSnapshot.markerIds.push(markerId);
             }
           } catch (e) {}
+        }
+
+        if (typeof session.addGutterDecoration === 'function') {
+          for (var row = start; row <= end; row++) {
+            try {
+              session.addGutterDecoration(row, 'ai-diff-gutter-add');
+              aiEditSnapshot.gutterDecorations.push({ row: row, cls: 'ai-diff-gutter-add' });
+            } catch (e) {}
+          }
+        }
+      }
+
+      var hunks = removedHunks || [];
+      if (hunks.length > 0 && lineCount > 0) {
+        if (!session.widgetManager) {
+          try {
+            var LineWidgets = ace.require('ace/line_widgets').LineWidgets;
+            if (LineWidgets) session.widgetManager = new LineWidgets(session);
+          } catch (e) {}
+        }
+        var canUseWidgets = !!(session.widgetManager && typeof session.widgetManager.addLineWidget === 'function');
+        if (canUseWidgets && !session.widgetManager.editor) {
+          try { session.widgetManager.attach(editorInstance); } catch (e) {}
+        }
+
+        for (i = 0; i < hunks.length; i++) {
+          var hunk = hunks[i];
+          if (!hunk || !hunk.lines || !hunk.lines.length) continue;
+          var anchor = hunk.anchorNewLine | 0;
+          var widgetRow = anchor > 0 ? Math.min(lineCount - 1, anchor - 1) : 0;
+          var gutterRow = Math.max(0, Math.min(lineCount - 1, anchor));
+
+          if (typeof session.addGutterDecoration === 'function') {
+            try {
+              session.addGutterDecoration(gutterRow, 'ai-diff-gutter-del');
+              aiEditSnapshot.gutterDecorations.push({ row: gutterRow, cls: 'ai-diff-gutter-del' });
+            } catch (e) {}
+          }
+
+          if (canUseWidgets) {
+            try {
+              var el = document.createElement('div');
+              el.className = 'ai-diff-widget';
+              var shown = Math.min(hunk.lines.length, 40);
+              for (var k = 0; k < shown; k++) {
+                var lineEl = document.createElement('div');
+                lineEl.className = 'ai-diff-widget-line';
+                var signEl = document.createElement('span');
+                signEl.className = 'ai-diff-widget-sign';
+                signEl.textContent = '-';
+                var textEl = document.createElement('span');
+                textEl.className = 'ai-diff-widget-text';
+                textEl.textContent = hunk.lines[k];
+                lineEl.appendChild(signEl);
+                lineEl.appendChild(textEl);
+                el.appendChild(lineEl);
+              }
+              if (hunk.lines.length > shown) {
+                var moreEl = document.createElement('div');
+                moreEl.className = 'ai-diff-widget-more';
+                moreEl.textContent = '… dan ' + (hunk.lines.length - shown) + ' baris terhapus lainnya';
+                el.appendChild(moreEl);
+              }
+              var widget = {
+                row: widgetRow,
+                fixedWidth: true,
+                coverGutter: false,
+                el: el
+              };
+              session.widgetManager.addLineWidget(widget);
+              aiEditSnapshot.lineWidgets.push(widget);
+            } catch (e) {}
+          } else if (Range) {
+            try {
+              var delMarkerId = session.addMarker(new Range(gutterRow, 0, gutterRow + 1, 0), 'ai-diff-removed-line', 'fullLine');
+              if (delMarkerId !== undefined && delMarkerId !== null) {
+                aiEditSnapshot.markerIds.push(delMarkerId);
+              }
+            } catch (e) {}
+          }
         }
       }
 

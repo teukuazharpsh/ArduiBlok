@@ -804,7 +804,7 @@
 
   var DIFF_LCS_LIMIT = 4000000;
   var DIFF_RENDER_CAP = 150;
-  var APPLICABLE_LANGS = { cpp: 1, 'c++': 1, ino: 1, arduino: 1, 'arduino-cpp': 1 };
+  var APPLICABLE_LANGS = { c: 1, cpp: 1, 'c++': 1, ino: 1, arduino: 1, 'arduino-cpp': 1 };
   var ARDUINO_HINT = /(void\s+setup\s*\(|void\s+loop\s*\(|#include\s*<)/;
   var CODE_FENCE = /```([a-zA-Z0-9_+\-]*)\r?\n([\s\S]*?)```/g;
 
@@ -897,10 +897,13 @@
   function summarizeDiff(ops, oldLines, newLines) {
     var addedRanges = [];
     var removedLines = [];
+    var removedHunks = [];
     var addedCount = 0;
     var removedCount = 0;
     var rangeStart = -1;
     var rangeEnd = -1;
+    var delHunk = null;
+    var currentNewRow = 0;
 
     function closeRange() {
       if (rangeStart !== -1) {
@@ -910,26 +913,45 @@
       }
     }
 
+    function closeDelHunk() {
+      if (delHunk && delHunk.lines.length) {
+        removedHunks.push(delHunk);
+      }
+      delHunk = null;
+    }
+
     for (var k = 0; k < ops.length; k++) {
       var op = ops[k];
       if (op.type === 'add') {
+        closeDelHunk();
         addedCount++;
         if (rangeStart === -1) rangeStart = op.newIndex;
         else if (op.newIndex !== rangeEnd + 1) { closeRange(); rangeStart = op.newIndex; }
         rangeEnd = op.newIndex;
+        currentNewRow = op.newIndex + 1;
       } else {
         closeRange();
         if (op.type === 'del') {
           removedCount++;
-          removedLines.push({ index: op.oldIndex + 1, text: oldLines[op.oldIndex] });
+          var oldText = oldLines[op.oldIndex];
+          removedLines.push({ index: op.oldIndex + 1, text: oldText });
+          if (!delHunk) {
+            delHunk = { anchorNewLine: currentNewRow, lines: [] };
+          }
+          delHunk.lines.push(oldText);
+        } else {
+          closeDelHunk();
+          currentNewRow = op.newIndex + 1;
         }
       }
     }
     closeRange();
+    closeDelHunk();
 
     return {
       addedRanges: addedRanges,
       removedLines: removedLines,
+      removedHunks: removedHunks,
       addedCount: addedCount,
       removedCount: removedCount,
       addedIndexes: ops.filter(function (o) { return o.type === 'add'; }).map(function (o) { return o.newIndex; })
@@ -1105,7 +1127,7 @@
         appendNote(body, 'Selesaikan perubahan sebelumnya dulu.');
         return;
       }
-      var result = applyEdit(proposed, diff.addedRanges);
+      var result = applyEdit(proposed, diff.addedRanges, diff.removedHunks);
       if (!result) {
         appendNote(body, 'Gagal menerapkan perubahan ke editor.');
         return;
@@ -1356,6 +1378,30 @@
 
     var record = { applied: false, finalised: false };
 
+    function applyPatch() {
+      if (record.finalised || record.applied) return false;
+      var applyEdit = editorApiFn('applyAiEdit');
+      var hasEdit = editorApiFn('hasAiEdit');
+      if (!applyEdit) {
+        appendNote(bubble.body, 'Editor teks tidak mendukung penerapan otomatis.');
+        return false;
+      }
+      if (hasEdit && hasEdit()) {
+        appendNote(bubble.body, 'Selesaikan perubahan sebelumnya dulu.');
+        return false;
+      }
+      var result = applyEdit(patchCode, diff.addedRanges, diff.removedHunks);
+      if (!result) {
+        appendNote(bubble.body, 'Gagal menerapkan perubahan ke editor.');
+        return false;
+      }
+      record.applied = true;
+      summaryEl.classList.add('hidden');
+      applyBtn.textContent = '✅ Terima';
+      appendNote(bubble.body, 'Patch diterapkan ke editor. Terima atau batalkan perubahan.');
+      return true;
+    }
+
     applyBtn.addEventListener('click', function () {
       if (record.finalised) return;
       if (record.applied) {
@@ -1370,25 +1416,7 @@
         appendNote(bubble.body, 'Perubahan diterima.');
         return;
       }
-      var applyEdit = editorApiFn('applyAiEdit');
-      var hasEdit = editorApiFn('hasAiEdit');
-      if (!applyEdit) {
-        appendNote(bubble.body, 'Editor teks tidak mendukung penerapan otomatis.');
-        return;
-      }
-      if (hasEdit && hasEdit()) {
-        appendNote(bubble.body, 'Selesaikan perubahan sebelumnya dulu.');
-        return;
-      }
-      var result = applyEdit(patchCode, diff.addedRanges);
-      if (!result) {
-        appendNote(bubble.body, 'Gagal menerapkan perubahan ke editor.');
-        return;
-      }
-      record.applied = true;
-      summaryEl.classList.add('hidden');
-      applyBtn.textContent = '✅ Terima';
-      appendNote(bubble.body, 'Patch diterapkan ke editor. Terima atau batalkan perubahan.');
+      applyPatch();
     });
 
     cancelBtn.addEventListener('click', function () {
@@ -1411,11 +1439,18 @@
       appendNote(bubble.body, 'Patch dibatalkan.');
     });
 
+    var autoApplied = false;
+    if (state.autoApplyCode) {
+      autoApplied = applyPatch();
+    }
+
     if (isNearBottom()) scrollToBottom();
 
     return {
       ok: true,
-      content: 'Patch disiapkan (' + diff.addedCount + ' baris ditambah, ' + diff.removedCount + ' dihapus); menunggu persetujuan pengguna.'
+      content: autoApplied
+        ? 'Patch otomatis diterapkan ke editor (+' + diff.addedCount + ' baris ditambah, -' + diff.removedCount + ' dihapus); menunggu persetujuan pengguna.'
+        : 'Patch disiapkan (' + diff.addedCount + ' baris ditambah, ' + diff.removedCount + ' dihapus); menunggu persetujuan pengguna.'
     };
   }
 
@@ -1612,6 +1647,7 @@
       state.loadedCount += 1;
       if (bubble) {
         state.lastAssistantNode = bubble.node;
+        if (reply && bubble.node) processAssistantCode(bubble.node, reply);
         if (isNearBottom()) scrollToBottom();
       }
       answered = true;
