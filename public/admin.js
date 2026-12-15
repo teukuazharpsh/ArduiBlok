@@ -17,6 +17,11 @@
   let btnAdminAiLoadModels, adminAiSystemPrompt, adminAiScope, adminAiTemperature, adminAiMaxTokens, adminAiReasoningEffort, adminAiConfigStatus;
   let btnAdminAiSave, btnAdminAiTest, adminAiKeyHint, cachedAiConfig = null;
   let adminAiLogBox, btnAdminAiRefreshLog, adminAiDiagBox, btnAdminAiDiagnostics;
+  let adminAiSkillsList, adminAiSkillEditor, adminAiSkillSlug, adminAiSkillMode;
+  let adminAiSkillDesc, adminAiSkillKeywords, adminAiSkillBody, adminAiSkillStatus;
+  let btnAdminAiSkillNew, btnAdminAiSkillUpload, adminAiSkillFile;
+  let btnAdminAiSkillSave, btnAdminAiSkillCancel;
+  let editingSkillSlug = null;
   let adminAiServerInfo = null;
   let cachedUpdateInfo = null;
   let adminRefreshInterval = null;
@@ -169,6 +174,19 @@
     adminAiDiagBox = document.getElementById('adminAiDiagBox');
     btnAdminAiDiagnostics = document.getElementById('btnAdminAiDiagnostics');
     adminAiServerInfo = document.getElementById('adminAiServerInfo');
+    adminAiSkillsList = document.getElementById('adminAiSkillsList');
+    adminAiSkillEditor = document.getElementById('adminAiSkillEditor');
+    adminAiSkillSlug = document.getElementById('adminAiSkillSlug');
+    adminAiSkillMode = document.getElementById('adminAiSkillMode');
+    adminAiSkillDesc = document.getElementById('adminAiSkillDesc');
+    adminAiSkillKeywords = document.getElementById('adminAiSkillKeywords');
+    adminAiSkillBody = document.getElementById('adminAiSkillBody');
+    adminAiSkillStatus = document.getElementById('adminAiSkillStatus');
+    btnAdminAiSkillNew = document.getElementById('btnAdminAiSkillNew');
+    btnAdminAiSkillUpload = document.getElementById('btnAdminAiSkillUpload');
+    adminAiSkillFile = document.getElementById('adminAiSkillFile');
+    btnAdminAiSkillSave = document.getElementById('btnAdminAiSkillSave');
+    btnAdminAiSkillCancel = document.getElementById('btnAdminAiSkillCancel');
 
     if (adminAiProtocol) {
       adminAiProtocol.addEventListener('change', () => {
@@ -181,6 +199,13 @@
     if (btnAdminAiClearKey) btnAdminAiClearKey.addEventListener('click', clearAiApiKey);
     if (btnAdminAiRefreshLog) btnAdminAiRefreshLog.addEventListener('click', loadAiLogs);
     if (btnAdminAiDiagnostics) btnAdminAiDiagnostics.addEventListener('click', runAiDiagnostics);
+    if (btnAdminAiSkillNew) btnAdminAiSkillNew.addEventListener('click', () => openSkillEditor(null));
+    if (btnAdminAiSkillUpload && adminAiSkillFile) {
+      btnAdminAiSkillUpload.addEventListener('click', () => adminAiSkillFile.click());
+      adminAiSkillFile.addEventListener('change', handleSkillFileUpload);
+    }
+    if (btnAdminAiSkillSave) btnAdminAiSkillSave.addEventListener('click', saveAiSkill);
+    if (btnAdminAiSkillCancel) btnAdminAiSkillCancel.addEventListener('click', closeSkillEditor);
 
     // Event: Pembaca Program Cloud Seluruh User
     const inpProjSearch = document.getElementById('adminProjectSearchInput');
@@ -318,6 +343,7 @@
     await loadUsersList();
     await loadBranchesList();
     await loadAiConfig();
+    loadAiSkills().catch(() => {});
     loadAiServerInfo().catch(() => {});
     loadAiLogs().catch(() => {});
     if (cachedAiConfig && cachedAiConfig.baseUrl && cachedAiConfig.model) {
@@ -1555,6 +1581,192 @@
       setAiStatus(err.message);
     }
     loadAiLogs().catch(() => {});
+  }
+
+  // ── Manajemen Skills AI (SKILL.md) ──────────────────────────
+  function setAiSkillStatus(msg) {
+    if (adminAiSkillStatus) adminAiSkillStatus.textContent = msg || '';
+  }
+
+  function closeSkillEditor() {
+    editingSkillSlug = null;
+    if (adminAiSkillEditor) adminAiSkillEditor.hidden = true;
+    setAiSkillStatus('');
+  }
+
+  function openSkillEditor(skill) {
+    if (!adminAiSkillEditor) return;
+    editingSkillSlug = skill ? skill.slug : null;
+    if (adminAiSkillSlug) {
+      adminAiSkillSlug.value = skill ? (skill.slug || '') : '';
+      adminAiSkillSlug.disabled = Boolean(skill && skill.slug && !skill._isNew);
+    }
+    if (adminAiSkillMode) adminAiSkillMode.value = (skill && skill.mode === 'always') ? 'always' : 'auto';
+    if (adminAiSkillDesc) adminAiSkillDesc.value = (skill && skill.description) || '';
+    if (adminAiSkillKeywords) {
+      adminAiSkillKeywords.value = skill && Array.isArray(skill.keywords) ? skill.keywords.join(', ') : '';
+    }
+    if (adminAiSkillBody) adminAiSkillBody.value = (skill && skill.body) || '';
+    setAiSkillStatus('');
+    adminAiSkillEditor.hidden = false;
+  }
+
+  function parseUploadedSkillMd(rawText, fileName) {
+    const text = String(rawText || '').replace(/\r\n/g, '\n');
+    const baseSlug = String(fileName || 'custom-skill')
+      .replace(/\.[^.]+$/, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'custom-skill';
+    let name = baseSlug;
+    let description = '';
+    let keywords = [];
+    let mode = 'auto';
+    let body = text.trim();
+
+    const fm = text.match(/^---\s*\n([\s\S]*?)\n---\s*(?:\n([\s\S]*))?$/);
+    if (fm) {
+      fm[1].split('\n').forEach((line) => {
+        const idx = line.indexOf(':');
+        if (idx === -1) return;
+        const k = line.slice(0, idx).trim().toLowerCase();
+        const v = line.slice(idx + 1).trim().replace(/^['"]|['"]$/g, '');
+        if (k === 'name' && v) name = v;
+        else if (k === 'description') description = v;
+        else if (k === 'keywords') {
+          keywords = v.replace(/^\[|\]$/g, '').split(',').map((s) => s.trim()).filter(Boolean);
+        } else if (k === 'mode') mode = v.toLowerCase() === 'always' ? 'always' : 'auto';
+      });
+      body = (fm[2] || '').trim();
+    }
+    return { slug: name, name, description, keywords, mode, body, _isNew: true };
+  }
+
+  function handleSkillFileUpload(e) {
+    const file = e.target && e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const parsed = parseUploadedSkillMd(reader.result, file.name);
+      openSkillEditor(parsed);
+      setAiSkillStatus('File ' + file.name + ' dimuat. Periksa lalu klik Simpan Skill.');
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  }
+
+  async function loadAiSkills() {
+    if (!adminAiSkillsList) return;
+    try {
+      const res = await fetch('/api/admin/ai/skills', { headers: getAuthHeader() });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error((data && data.error) || 'Gagal memuat skill');
+      renderAiSkillsList(data.skills || []);
+    } catch (err) {
+      adminAiSkillsList.innerHTML = '<div style="font-size:0.8rem;opacity:0.75;">Gagal memuat skill: ' + escapeHtml(err.message) + '</div>';
+    }
+  }
+
+  function renderAiSkillsList(skills) {
+    if (!adminAiSkillsList) return;
+    if (!skills.length) {
+      adminAiSkillsList.innerHTML = '<div style="font-size:0.8rem;opacity:0.75;padding:6px 0;">Belum ada skill terpasang. Klik "+ Buat Skill" atau "Upload .md".</div>';
+      return;
+    }
+    adminAiSkillsList.innerHTML = skills.map((s) => {
+      const modeBadge = s.mode === 'always' ? 'always' : 'auto';
+      const stateLabel = s.enabled ? 'Aktif' : 'Mati';
+      const kw = Array.isArray(s.keywords) && s.keywords.length ? 'Kata kunci: ' + s.keywords.join(', ') : '';
+      return (
+        '<div class="admin-ai-skill-card' + (s.enabled ? '' : ' is-disabled') + '" data-slug="' + escapeHtml(s.slug) + '">' +
+          '<div class="admin-ai-skill-main">' +
+            '<div class="admin-ai-skill-title">' +
+              '<strong>' + escapeHtml(s.name || s.slug) + '</strong>' +
+              '<span class="admin-ai-skill-badge">' + escapeHtml(modeBadge) + '</span>' +
+              '<span class="admin-ai-skill-chars">' + escapeHtml(String(s.chars || 0)) + ' char</span>' +
+            '</div>' +
+            (s.description ? '<div class="admin-ai-skill-desc">' + escapeHtml(s.description) + '</div>' : '') +
+            (kw ? '<div class="admin-ai-skill-kw">' + escapeHtml(kw) + '</div>' : '') +
+          '</div>' +
+          '<div class="admin-ai-skill-actions">' +
+            '<button type="button" class="btn btn-secondary admin-action-btn" data-skill-action="toggle" data-enabled="' + (s.enabled ? '0' : '1') + '">' + stateLabel + '</button>' +
+            '<button type="button" class="btn btn-secondary admin-action-btn" data-skill-action="edit">Edit</button>' +
+            '<button type="button" class="btn btn-secondary admin-action-btn" data-skill-action="delete">Hapus</button>' +
+          '</div>' +
+        '</div>'
+      );
+    }).join('');
+
+    adminAiSkillsList.querySelectorAll('[data-skill-action]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const card = btn.closest('.admin-ai-skill-card');
+        const slug = card && card.getAttribute('data-slug');
+        if (!slug) return;
+        const action = btn.getAttribute('data-skill-action');
+        if (action === 'toggle') {
+          const next = btn.getAttribute('data-enabled') === '1';
+          await fetch('/api/admin/ai/skills/' + encodeURIComponent(slug) + '/toggle', {
+            method: 'POST',
+            headers: { ...getAuthHeader(), 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: next })
+          });
+          await loadAiSkills();
+        } else if (action === 'edit') {
+          const res = await fetch('/api/admin/ai/skills/' + encodeURIComponent(slug), { headers: getAuthHeader() });
+          const data = await res.json();
+          if (res.ok && data.success && data.skill) openSkillEditor(data.skill);
+        } else if (action === 'delete') {
+          if (!window.confirm('Hapus skill "' + slug + '"?')) return;
+          await fetch('/api/admin/ai/skills/' + encodeURIComponent(slug), {
+            method: 'DELETE',
+            headers: getAuthHeader()
+          });
+          if (editingSkillSlug === slug) closeSkillEditor();
+          await loadAiSkills();
+        }
+      });
+    });
+  }
+
+  async function saveAiSkill() {
+    const slug = (adminAiSkillSlug && adminAiSkillSlug.value || '').trim();
+    const mode = (adminAiSkillMode && adminAiSkillMode.value) || 'auto';
+    const description = (adminAiSkillDesc && adminAiSkillDesc.value || '').trim();
+    const keywords = (adminAiSkillKeywords && adminAiSkillKeywords.value || '').trim();
+    const body = (adminAiSkillBody && adminAiSkillBody.value || '').trim();
+
+    if (!slug) {
+      setAiSkillStatus('Nama/slug skill wajib diisi.');
+      return;
+    }
+    if (!body) {
+      setAiSkillStatus('Isi instruksi SKILL.md tidak boleh kosong.');
+      return;
+    }
+    setAiSkillStatus('Menyimpan skill...');
+    try {
+      const res = await fetch('/api/admin/ai/skills', {
+        method: 'POST',
+        headers: { ...getAuthHeader(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slug: editingSkillSlug || slug,
+          name: slug,
+          description,
+          keywords,
+          mode,
+          enabled: true,
+          body
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error((data && data.error) || 'Gagal menyimpan skill');
+      }
+      renderAiSkillsList(data.skills || []);
+      closeSkillEditor();
+    } catch (err) {
+      setAiSkillStatus(err.message);
+    }
   }
 
   function escapeHtml(str) {

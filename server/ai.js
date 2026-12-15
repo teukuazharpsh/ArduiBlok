@@ -16,6 +16,7 @@ const express = require('express');
 const db = require('./db');
 const aiHistory = require('./ai_history');
 const aiMemory = require('./ai_memory');
+const aiSkills = require('./ai_skills');
 const aiProvider = require('./ai_provider');
 const aiLog = require('./ai_log');
 const aiAgent = require('./ai_agent');
@@ -508,6 +509,17 @@ function appendUserMemoryToPrompt(basePrompt, userId) {
   return base ? base + '\n\n' + memBlock : memBlock;
 }
 
+function appendSkillsToPrompt(basePrompt, { message, editorCode }) {
+  try {
+    const { promptBlock } = aiSkills.buildSkillsPromptBlock({ message, editorCode });
+    if (!promptBlock) return basePrompt || '';
+    const base = String(basePrompt || '').trim();
+    return base ? base + '\n\n' + promptBlock : promptBlock;
+  } catch (_) {
+    return basePrompt || '';
+  }
+}
+
 const memoryUpdateInFlight = new Set();
 const MEMORY_EXTRACT_TIMEOUT_MS = 12000;
 
@@ -762,6 +774,10 @@ router.post('/chat', async (req, res) => {
   // Konteks editor bersifat opsional dan hanya dipakai untuk permintaan ini.
   // Konteks tidak valid diabaikan diam-diam (permintaan tetap berjalan).
   const editorContext = normalizeEditorContext(body.context);
+  scopedSettings.systemPrompt = appendSkillsToPrompt(scopedSettings.systemPrompt, {
+    message,
+    editorCode: editorContext ? editorContext.code : ''
+  });
 
   // Slot stream diperiksa lebih dulu agar permintaan yang ditolak tidak
   // menghabiskan kuota rate limit.
@@ -1264,6 +1280,10 @@ router.post('/agent', async (req, res) => {
     aiAgent.buildAgentSystemPrompt(settings.systemPrompt),
     req.user.id
   );
+  scopedSystemPrompt = appendSkillsToPrompt(scopedSystemPrompt, {
+    message,
+    editorCode: editorContext ? editorContext.code : ''
+  });
   if (isFinalStep) scopedSystemPrompt += '\n\n' + aiAgent.FINAL_STEP_DIRECTIVE;
   const agentSettings = Object.assign({}, settings, { systemPrompt: scopedSystemPrompt });
 

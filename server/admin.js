@@ -13,6 +13,7 @@ const { execSync, spawn } = require('child_process');
 const db = require('./db');
 const aiProvider = require('./ai_provider');
 const aiHistory = require('./ai_history');
+const aiSkills = require('./ai_skills');
 const aiLog = require('./ai_log');
 const gdriveBackup = require('./gdrive_backup');
 const { createAdminAttendanceRouter } = require('./attendance');
@@ -914,6 +915,71 @@ router.get('/ai/usage', (req, res) => {
 });
 
 router.use('/attendance', requireSuperAdmin, createAdminAttendanceRouter());
+
+// ── 8b. Manajemen SKILL.md Asisten AI ────────────────────────
+router.get('/ai/skills', requireSuperAdmin, (req, res) => {
+  try {
+    return res.json({ success: true, skills: aiSkills.listSkills() });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Gagal memuat daftar skill: ' + err.message });
+  }
+});
+
+router.get('/ai/skills/:slug', requireSuperAdmin, (req, res) => {
+  try {
+    const skill = aiSkills.getSkill(req.params.slug);
+    if (!skill) {
+      return res.status(404).json({ success: false, error: 'Skill tidak ditemukan.' });
+    }
+    return res.json({ success: true, skill });
+  } catch (err) {
+    const status = err && err.code === 'INVALID_SLUG' ? 400 : 500;
+    return res.status(status).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/ai/skills', requireSuperAdmin, (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const slug = aiSkills.slugify(body.slug || body.name || '');
+    if (!slug) {
+      return res.status(400).json({ success: false, error: 'Nama/slug skill wajib diisi.' });
+    }
+    const saved = aiSkills.saveSkill(slug, body);
+    return res.json({ success: true, skill: saved, skills: aiSkills.listSkills() });
+  } catch (err) {
+    const code = err && err.code;
+    const status = (code === 'INVALID_SLUG' || code === 'TOO_LARGE' || code === 'LIMIT_REACHED') ? 400 : 500;
+    return res.status(status).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/ai/skills/:slug/toggle', requireSuperAdmin, (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const updated = aiSkills.toggleSkill(req.params.slug, Boolean(body.enabled));
+    if (!updated) {
+      return res.status(404).json({ success: false, error: 'Skill tidak ditemukan.' });
+    }
+    return res.json({ success: true, skill: updated, skills: aiSkills.listSkills() });
+  } catch (err) {
+    const status = err && err.code === 'INVALID_SLUG' ? 400 : 500;
+    return res.status(status).json({ success: false, error: err.message });
+  }
+});
+
+router.delete('/ai/skills/:slug', requireSuperAdmin, (req, res) => {
+  try {
+    const removed = aiSkills.deleteSkill(req.params.slug);
+    if (!removed) {
+      return res.status(404).json({ success: false, error: 'Skill tidak ditemukan.' });
+    }
+    return res.json({ success: true, skills: aiSkills.listSkills() });
+  } catch (err) {
+    const status = err && err.code === 'INVALID_SLUG' ? 400 : 500;
+    return res.status(status).json({ success: false, error: err.message });
+  }
+});
 
 // ── 9. Restart Service Node.js (systemctl restart arduiblok) ─
 router.post('/restart', requireSuperAdmin, (req, res) => {

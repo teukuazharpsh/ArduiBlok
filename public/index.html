@@ -1048,6 +1048,52 @@
             </div>
             <pre class="admin-ai-log" id="adminAiLogBox" aria-live="polite">Belum ada log.</pre>
             <pre class="admin-ai-log" id="adminAiDiagBox" hidden></pre>
+
+            <div class="admin-ai-skills-section">
+              <div class="admin-ai-log-header" style="margin-top:16px;">
+                <span>🧠 Skills AI (SKILL.md)</span>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-secondary admin-action-btn" id="btnAdminAiSkillUpload">Upload .md</button>
+                  <button type="button" class="btn btn-compile admin-action-btn" id="btnAdminAiSkillNew">+ Buat Skill</button>
+                  <input type="file" id="adminAiSkillFile" accept=".md,.txt" hidden>
+                </div>
+              </div>
+              <span style="display:block;font-size:0.74rem;opacity:0.78;margin:4px 0 8px;">Tambahkan panduan keahlian terstruktur (<code>SKILL.md</code>) agar asisten lebih pintar &amp; kreatif. Mode <strong>auto</strong> hanya aktif saat topik cocok (hemat token).</span>
+              <div id="adminAiSkillsList" class="admin-ai-skills-list"></div>
+
+              <div id="adminAiSkillEditor" class="admin-ai-skill-editor" hidden>
+                <div class="admin-ai-grid" style="margin-bottom:8px;">
+                  <div>
+                    <label for="adminAiSkillSlug">Nama / Slug Skill</label>
+                    <input type="text" id="adminAiSkillSlug" class="auth-input" style="padding:0 12px;" placeholder="mis. line-follower-pid" maxlength="48">
+                  </div>
+                  <div>
+                    <label for="adminAiSkillMode">Mode Aktivasi</label>
+                    <select id="adminAiSkillMode" class="auth-input" style="padding:0 12px;">
+                      <option value="auto">Auto (aktif saat topik cocok)</option>
+                      <option value="always">Always (selalu aktif)</option>
+                    </select>
+                  </div>
+                </div>
+                <div style="margin-bottom:8px;">
+                  <label for="adminAiSkillDesc">Deskripsi Singkat</label>
+                  <input type="text" id="adminAiSkillDesc" class="auth-input" style="padding:0 12px;" placeholder="Kapan & untuk apa skill ini digunakan..." maxlength="200">
+                </div>
+                <div style="margin-bottom:8px;">
+                  <label for="adminAiSkillKeywords">Kata Kunci Pemicu (pisahkan dengan koma, untuk mode Auto)</label>
+                  <input type="text" id="adminAiSkillKeywords" class="auth-input" style="padding:0 12px;" placeholder="mis. line follower, pid, hexagon, sensor, belok">
+                </div>
+                <div style="margin-bottom:8px;">
+                  <label for="adminAiSkillBody">Isi Instruksi SKILL.md (Markdown)</label>
+                  <textarea id="adminAiSkillBody" class="auth-input" rows="7" maxlength="11000" style="padding:10px 12px;height:auto;line-height:1.4;font-family:monospace;font-size:12px;" placeholder="# Panduan Ahli&#10;- Tulis aturan, SOP, pola kode, atau strategi kreatif di sini..."></textarea>
+                </div>
+                <div id="adminAiSkillStatus" style="font-size:0.8rem;margin-bottom:8px;opacity:0.9;"></div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-compile admin-action-btn" id="btnAdminAiSkillSave">Simpan Skill</button>
+                  <button type="button" class="btn btn-secondary admin-action-btn" id="btnAdminAiSkillCancel">Batal</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
