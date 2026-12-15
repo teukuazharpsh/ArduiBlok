@@ -2736,7 +2736,9 @@
         <button type="button" class="ai-chat-icon-btn" id="btnAiChatNew" title="Percakapan baru" aria-label="Percakapan baru">
           <svg class="svg-icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
         </button>
-        <button type="button" class="ai-chat-icon-btn" id="btnAiChatMemory" title="Memori AI (ingatan lintas sesi)" aria-label="Memori AI" aria-expanded="false" aria-controls="aiChatMemoryDrawer">🧠</button>
+        <button type="button" class="ai-chat-icon-btn" id="btnAiChatMemory" title="Memori AI (ingatan lintas sesi)" aria-label="Memori AI" aria-expanded="false" aria-controls="aiChatMemoryDrawer">
+          <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z"></path><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z"></path></svg>
+        </button>
         <button type="button" class="ai-chat-icon-btn" id="btnAiChatHistory" title="Riwayat percakapan" aria-label="Riwayat percakapan" aria-expanded="false" aria-controls="aiChatHistoryDrawer">
           <svg class="svg-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>
         </button>
@@ -2781,14 +2783,14 @@
       <div class="ai-chat-context-bar">
         <div class="ai-chat-options-wrap" id="aiChatOptionsWrap">
           <button type="button" class="ai-chat-context-btn ai-chat-options-trigger is-active" id="btnAiChatOptions" aria-haspopup="true" aria-expanded="false" title="Pengaturan opsi Asisten AI">
-            <span class="ai-chat-context-icon">⚙️</span>
+            <span class="ai-chat-context-icon"><svg class="svg-icon" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg></span>
             <span>Opsi AI</span>
             <span class="ai-chat-options-count" id="aiChatOptionsCount">3 aktif</span>
             <span class="ai-chat-options-caret">▴</span>
           </button>
           <div class="ai-chat-options-menu hidden" id="aiChatOptionsMenu" role="menu" aria-label="Opsi Asisten AI">
             <button type="button" class="ai-chat-opt-item is-active" id="btnAiChatAutoApply" role="menuitemcheckbox" aria-checked="true" aria-pressed="true" title="Terapkan otomatis kode hasil perbaikan AI ke editor teks">
-              <span class="ai-chat-context-icon">✏️</span>
+              <span class="ai-chat-context-icon"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg></span>
               <span class="ai-chat-opt-text">
                 <span class="ai-chat-opt-title" id="aiChatAutoApplyLabel">Edit otomatis: aktif</span>
                 <span class="ai-chat-opt-sub">Terapkan perbaikan ke Mode Teks + diff</span>
@@ -2796,7 +2798,7 @@
               <span class="ai-chat-opt-pill">ON</span>
             </button>
             <button type="button" class="ai-chat-opt-item is-active" id="btnAiChatAgent" role="menuitemcheckbox" aria-checked="true" aria-pressed="true" title="Mode agent: baca editor, kompilasi, dan usulkan patch">
-              <span class="ai-chat-context-icon">🤖</span>
+              <span class="ai-chat-context-icon"><svg class="svg-icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"></rect><circle cx="12" cy="5" r="2"></circle><path d="M12 7v4"></path><line x1="8" y1="16" x2="8" y2="16"></line><line x1="16" y1="16" x2="16" y2="16"></line></svg></span>
               <span class="ai-chat-opt-text">
                 <span class="ai-chat-opt-title" id="aiChatAgentLabel">Agent: aktif</span>
                 <span class="ai-chat-opt-sub">Baca editor, compile &amp; usulkan patch</span>
@@ -2804,7 +2806,7 @@
               <span class="ai-chat-opt-pill">ON</span>
             </button>
             <button type="button" class="ai-chat-opt-item is-active" id="btnAiChatAttachCode" role="menuitemcheckbox" aria-checked="true" aria-pressed="true" title="Sertakan kode editor, board, output kompilasi, dan simulasi">
-              <span class="ai-chat-context-icon">📎</span>
+              <span class="ai-chat-context-icon"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg></span>
               <span class="ai-chat-opt-text">
                 <span class="ai-chat-opt-title" id="aiChatAttachLabel">Kode editor disertakan</span>
                 <span class="ai-chat-opt-sub">Kirim kode, log compile &amp; simulasi</span>
