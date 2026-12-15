@@ -322,6 +322,15 @@ function buildSimulatorContextBlock(sim) {
   return truncateWithMarker(section, MAX_CONTEXT_SIM_CHARS, '\n… (bagian simulasi dipotong)');
 }
 
+function escalateTokenSettings(baseSettings) {
+  const cur = Number(baseSettings && baseSettings.maxTokens) || 4096;
+  const nextTokens = Math.min(32768, Math.max(8192, cur * 2));
+  const nextEffort = baseSettings && baseSettings.reasoningEffort && baseSettings.reasoningEffort !== 'low'
+    ? 'low'
+    : ((baseSettings && baseSettings.reasoningEffort) || 'low');
+  return Object.assign({}, baseSettings, { maxTokens: nextTokens, reasoningEffort: nextEffort });
+}
+
 function buildEditorContextBlock(ctx) {
   if (!ctx || typeof ctx !== 'object') return '';
 
@@ -940,8 +949,8 @@ router.post('/chat', async (req, res) => {
     // Satu panggilan provider. Dipakai dua kali: percobaan normal dengan
     // riwayat + konteks editor, lalu sekali lagi tanpa keduanya bila
     // kegagalannya karena konteks terlalu panjang dan belum ada teks terkirim.
-    const streamOnce = async (messages) => {
-      return aiProvider.streamChat(scopedSettings, messages, {
+    const streamOnce = async (messages, overrideSettings) => {
+      return aiProvider.streamChat(overrideSettings || scopedSettings, messages, {
         signal: controller.signal,
         timeoutMs: STREAM_TIMEOUT_MS,
         firstByteTimeoutMs: PROVIDER_FIRST_BYTE_TIMEOUT_MS,
@@ -996,6 +1005,25 @@ router.post('/chat', async (req, res) => {
         result = await streamOnce(providerMessages);
       }
       applyResult();
+      // Jika token habis sebelum teks keluar sama sekali (biasanya termakan reasoning),
+      // ulangi sekali dengan maxTokens lebih besar dan reasoningEffort 'low'.
+      if (
+        !aborted &&
+        !controller.signal.aborted &&
+        finishReason === 'length' &&
+        !fullText.trim()
+      ) {
+        const escalated = escalateTokenSettings(scopedSettings);
+        aiLog.add({
+          level: 'warning',
+          source: 'chat',
+          message: `Token habis saat reasoning (maxTokens=${scopedSettings.maxTokens}); mencoba ulang dengan maxTokens=${escalated.maxTokens}.`,
+          code: 'TOKEN_ESCALATE_RETRY',
+          user: req.user && req.user.username
+        });
+        result = await streamOnce(providerMessages, escalated);
+        applyResult();
+      }
       // Jika balasan terpotong karena batas maxTokens, lanjutkan otomatis (maks 2x).
       let continuations = 0;
       while (
@@ -1401,8 +1429,8 @@ router.post('/agent', async (req, res) => {
     try {
       sseWrite(res, 'meta', { sessionId, step });
 
-      const streamOnce = (messages) =>
-        aiProvider.streamChat(agentSettings, messages, {
+      const streamOnce = (messages, overrideSettings) =>
+        aiProvider.streamChat(overrideSettings || agentSettings, messages, {
           signal: controller.signal,
           timeoutMs: stepTimeoutMs(),
           firstByteTimeoutMs: stepFirstByteMs(),
@@ -1456,6 +1484,24 @@ router.post('/agent', async (req, res) => {
               user: req.user && req.user.username
             });
             result = await streamOnce(attempts[i]);
+          }
+          if (
+            result &&
+            !result.aborted &&
+            result.finishReason === 'length' &&
+            !String(result.text || '').trim() &&
+            !controller.signal.aborted &&
+            remainingStepMs() > 2500
+          ) {
+            const escalated = escalateTokenSettings(agentSettings);
+            aiLog.add({
+              level: 'warning',
+              source: 'agent',
+              message: `Token habis sebelum jawaban (maxTokens=${agentSettings.maxTokens}); mencoba ulang dengan maxTokens=${escalated.maxTokens}.`,
+              code: 'TOKEN_ESCALATE_RETRY',
+              user: req.user && req.user.username
+            });
+            result = await streamOnce(attempts[i], escalated);
           }
           break;
         } catch (err) {
@@ -1645,6 +1691,26 @@ router.post('/agent', async (req, res) => {
           user: req.user && req.user.username
         });
         result = await aiProvider.completeChat(agentSettings, attempts[i], {
+          timeoutMs: stepTimeoutMs(),
+          firstByteTimeoutMs: stepFirstByteMs()
+        });
+      }
+      if (
+        result &&
+        !result.aborted &&
+        result.finishReason === 'length' &&
+        !String(result.text || '').trim() &&
+        remainingStepMs() > 2500
+      ) {
+        const escalated = escalateTokenSettings(agentSettings);
+        aiLog.add({
+          level: 'warning',
+          source: 'agent',
+          message: `Token habis sebelum jawaban (maxTokens=${agentSettings.maxTokens}); mencoba ulang dengan maxTokens=${escalated.maxTokens}.`,
+          code: 'TOKEN_ESCALATE_RETRY',
+          user: req.user && req.user.username
+        });
+        result = await aiProvider.completeChat(escalated, attempts[i], {
           timeoutMs: stepTimeoutMs(),
           firstByteTimeoutMs: stepFirstByteMs()
         });

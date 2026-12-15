@@ -195,6 +195,16 @@
     }
     if (btnAdminAiLoadModels) btnAdminAiLoadModels.addEventListener('click', () => loadAiModels());
     if (btnAdminAiSave) btnAdminAiSave.addEventListener('click', saveAiConfig);
+    const btnAdminAiPresetAgent = document.getElementById('btnAdminAiPresetAgent');
+    if (btnAdminAiPresetAgent) {
+      btnAdminAiPresetAgent.addEventListener('click', function () {
+        if (adminAiScope) adminAiScope.value = 'coding';
+        if (adminAiTemperature) adminAiTemperature.value = '0.2';
+        if (adminAiMaxTokens) adminAiMaxTokens.value = '16384';
+        if (adminAiReasoningEffort) adminAiReasoningEffort.value = 'low';
+        setAiStatus('Setelan Standar Agent diisi (Temp 0.2, Max Tokens 16384, Reasoning Low). Klik Simpan Konfigurasi untuk menerapkan.');
+      });
+    }
     if (btnAdminAiTest) btnAdminAiTest.addEventListener('click', testAiConfig);
     if (btnAdminAiClearKey) btnAdminAiClearKey.addEventListener('click', clearAiApiKey);
     if (btnAdminAiRefreshLog) btnAdminAiRefreshLog.addEventListener('click', loadAiLogs);
@@ -1307,7 +1317,7 @@
       if (adminAiSystemPrompt) adminAiSystemPrompt.value = cfg.systemPrompt || '';
       if (adminAiScope) adminAiScope.value = cfg.scope === 'general' ? 'general' : 'coding';
       if (adminAiTemperature) adminAiTemperature.value = cfg.temperature !== undefined ? cfg.temperature : 0.7;
-      if (adminAiMaxTokens) adminAiMaxTokens.value = cfg.maxTokens !== undefined ? cfg.maxTokens : 1024;
+      if (adminAiMaxTokens) adminAiMaxTokens.value = cfg.maxTokens !== undefined ? cfg.maxTokens : 8192;
       adminAiReasoningEffort.value = cfg.reasoningEffort || '';
       if (adminAiApiKey) {
         adminAiApiKey.value = '';
@@ -1476,7 +1486,11 @@
       systemPrompt: adminAiSystemPrompt ? adminAiSystemPrompt.value : '',
       scope: adminAiScope ? adminAiScope.value : 'coding',
       temperature: adminAiTemperature ? parseFloat(adminAiTemperature.value) || 0 : 0.7,
-      maxTokens: adminAiMaxTokens ? parseInt(adminAiMaxTokens.value, 10) || 1024 : 1024,
+      maxTokens: (function () {
+        if (!adminAiMaxTokens) return 8192;
+        const parsed = parseInt(adminAiMaxTokens.value, 10);
+        return Number.isFinite(parsed) && parsed >= 0 ? parsed : 8192;
+      })(),
       reasoningEffort: adminAiReasoningEffort ? adminAiReasoningEffort.value : ''
     };
     if (keyVal) {

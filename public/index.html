@@ -1017,9 +1017,9 @@
               </div>
               <div style="flex:1;min-width:140px;">
                 <span style="display:block;font-size:0.78rem;margin-bottom:4px;opacity:0.85;">Max Tokens</span>
-                <input type="number" id="adminAiMaxTokens" class="auth-input" style="padding:0 12px;" min="64" max="32768"
-                  step="64" value="1024">
-                <span style="display:block;font-size:0.72rem;opacity:0.75;margin-top:4px;">Untuk model reasoning, gunakan minimal 2048. Maks 32768; sesuaikan dengan batas model Anda.</span>
+                <input type="number" id="adminAiMaxTokens" class="auth-input" style="padding:0 12px;" min="0" max="65536"
+                  step="64" value="8192">
+                <span style="display:block;font-size:0.72rem;opacity:0.75;margin-top:4px;">Isi 0 = Auto (bawaan endpoint), atau 64–65536 (disarankan 8192–16384 untuk reasoning).</span>
               </div>
               <div style="flex:1;min-width:160px;">
                 <span style="display:block;font-size:0.78rem;margin-bottom:4px;opacity:0.85;">Reasoning Effort</span>
@@ -1037,6 +1037,7 @@
             <div style="display:flex;flex-wrap:wrap;gap:8px;">
               <button type="button" class="btn btn-compile admin-action-btn" id="btnAdminAiSave">Simpan
                 Konfigurasi</button>
+              <button type="button" class="btn btn-secondary admin-action-btn" id="btnAdminAiPresetAgent" title="Terapkan setelan optimal ala Agent (Temp 0.2, Max Tokens 16384, Reasoning Low)">⚡ Setelan Standar Agent</button>
               <button type="button" class="btn btn-secondary admin-action-btn" id="btnAdminAiTest">Uji
                 Koneksi</button>
               <button type="button" class="btn btn-secondary admin-action-btn" id="btnAdminAiDiagnostics">Diagnostik</button>

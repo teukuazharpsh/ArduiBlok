@@ -156,10 +156,14 @@ function normalizeSettings(raw) {
 
   const rawMaxTokens = src.maxTokens;
   let maxTokens = rawMaxTokens === undefined || rawMaxTokens === null || rawMaxTokens === ''
-    ? 4096
+    ? 8192
     : parseInt(rawMaxTokens, 10);
-  if (!Number.isFinite(maxTokens)) maxTokens = 4096;
-  maxTokens = Math.min(32768, Math.max(64, Math.trunc(maxTokens)));
+  if (!Number.isFinite(maxTokens)) maxTokens = 8192;
+  if (maxTokens <= 0) {
+    maxTokens = 0; // 0 = Auto (ikuti batas bawaan model/endpoint)
+  } else {
+    maxTokens = Math.min(65536, Math.max(64, Math.trunc(maxTokens)));
+  }
 
   // Reasoning effort: '' (bawaan model) | 'none' | 'low' | 'medium' | 'high'.
   const reasoningRaw = String(src.reasoningEffort == null ? '' : src.reasoningEffort).trim().toLowerCase();
@@ -453,7 +457,7 @@ function buildChatRequest(settings, messages, { stream = true } = {}) {
   if (cfg.protocol === 'anthropic') {
     const body = {
       model: cfg.model,
-      max_tokens: cfg.maxTokens,
+      max_tokens: cfg.maxTokens > 0 ? cfg.maxTokens : 16384,
       temperature: cfg.temperature,
       stream,
       messages: mergeAnthropicMessages(normalized)
@@ -473,9 +477,9 @@ function buildChatRequest(settings, messages, { stream = true } = {}) {
   if (cfg.protocol === 'gemini') {
     const action = stream ? ':streamGenerateContent?alt=sse&key=' : ':generateContent?key=';
     const generationConfig = {
-      temperature: cfg.temperature,
-      maxOutputTokens: cfg.maxTokens
+      temperature: cfg.temperature
     };
+    if (cfg.maxTokens > 0) generationConfig.maxOutputTokens = cfg.maxTokens;
     if (cfg.reasoningEffort && Object.prototype.hasOwnProperty.call(GEMINI_THINKING_BUDGETS, cfg.reasoningEffort)) {
       generationConfig.thinkingConfig = {
         thinkingBudget: GEMINI_THINKING_BUDGETS[cfg.reasoningEffort]
@@ -503,10 +507,10 @@ function buildChatRequest(settings, messages, { stream = true } = {}) {
       messages: list,
       stream,
       options: {
-        temperature: cfg.temperature,
-        num_predict: cfg.maxTokens
+        temperature: cfg.temperature
       }
     };
+    if (cfg.maxTokens > 0) body.options.num_predict = cfg.maxTokens;
     if (cfg.reasoningEffort === 'none') body.think = false;
     else if (cfg.reasoningEffort) body.think = true;
     return {
@@ -525,9 +529,9 @@ function buildChatRequest(settings, messages, { stream = true } = {}) {
     model: cfg.model,
     messages: list,
     temperature: cfg.temperature,
-    max_tokens: cfg.maxTokens,
     stream
   };
+  if (cfg.maxTokens > 0) body.max_tokens = cfg.maxTokens;
   // Teruskan reasoning_effort ke protokol openai ('none'|'low'|'medium'|'high').
   if (cfg.reasoningEffort) body.reasoning_effort = cfg.reasoningEffort;
   return {
