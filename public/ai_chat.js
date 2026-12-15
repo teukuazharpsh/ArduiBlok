@@ -112,6 +112,132 @@
       .replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
   }
 
+  function splitTableRow(line) {
+    var trimmed = String(line || '').trim();
+    if (!trimmed || trimmed.indexOf('|') === -1) return null;
+    if (trimmed.charAt(0) === '|') trimmed = trimmed.slice(1);
+    if (trimmed.length > 0 && trimmed.charAt(trimmed.length - 1) === '|' && trimmed.charAt(trimmed.length - 2) !== '\\') {
+      trimmed = trimmed.slice(0, -1);
+    }
+    var cells = [];
+    var current = '';
+    var inCode = false;
+    for (var i = 0; i < trimmed.length; i += 1) {
+      var ch = trimmed.charAt(i);
+      if (ch === '\\' && i + 1 < trimmed.length && trimmed.charAt(i + 1) === '|') {
+        current += '|';
+        i += 1;
+        continue;
+      }
+      if (ch === '`') {
+        inCode = !inCode;
+        current += ch;
+        continue;
+      }
+      if (ch === '|' && !inCode) {
+        cells.push(current.trim());
+        current = '';
+        continue;
+      }
+      current += ch;
+    }
+    cells.push(current.trim());
+    return cells;
+  }
+
+  function parseTableAlignments(line) {
+    var cells = splitTableRow(line);
+    if (!cells || !cells.length) return null;
+    var aligns = [];
+    for (var i = 0; i < cells.length; i += 1) {
+      var cell = cells[i];
+      if (!/^:?-{1,}:?$/.test(cell)) return null;
+      var left = cell.charAt(0) === ':';
+      var right = cell.charAt(cell.length - 1) === ':';
+      if (left && right) aligns.push('center');
+      else if (right) aligns.push('right');
+      else if (left) aligns.push('left');
+      else aligns.push('');
+    }
+    return aligns;
+  }
+
+  function renderTableHtml(headers, aligns, rows) {
+    var html = '<div class="ai-md-table-wrap"><table class="ai-md-table"><thead><tr>';
+    for (var h = 0; h < aligns.length; h += 1) {
+      var alignStyle = aligns[h] ? ' style="text-align:' + aligns[h] + '"' : '';
+      html += '<th' + alignStyle + '>' + renderInline(headers[h] || '') + '</th>';
+    }
+    html += '</tr></thead>';
+    if (rows.length) {
+      html += '<tbody>';
+      for (var r = 0; r < rows.length; r += 1) {
+        html += '<tr>';
+        for (var c = 0; c < aligns.length; c += 1) {
+          var cellStyle = aligns[c] ? ' style="text-align:' + aligns[c] + '"' : '';
+          html += '<td' + cellStyle + '>' + renderInline(rows[r][c] || '') + '</td>';
+        }
+        html += '</tr>';
+      }
+      html += '</tbody>';
+    }
+    html += '</table></div>';
+    return html;
+  }
+
+  function renderTextBlock(text) {
+    var source = String(text == null ? '' : text);
+    if (!source) return '';
+    if (source.indexOf('|') === -1) {
+      return renderInline(source);
+    }
+    var lines = source.split(/\r?\n/);
+    var output = '';
+    var textBuffer = [];
+    var flushText = function (trimTrailingBlank) {
+      if (trimTrailingBlank && textBuffer.length && textBuffer[textBuffer.length - 1].trim() === '') {
+        textBuffer.pop();
+      }
+      if (textBuffer.length) {
+        output += renderInline(textBuffer.join('\n'));
+        textBuffer = [];
+      }
+    };
+
+    for (var i = 0; i < lines.length; i += 1) {
+      if (i + 1 < lines.length) {
+        var aligns = parseTableAlignments(lines[i + 1]);
+        if (aligns) {
+          var headers = splitTableRow(lines[i]);
+          if (headers && headers.length === aligns.length) {
+            flushText(true);
+            var rows = [];
+            var j = i + 2;
+            while (j < lines.length) {
+              var rowLine = lines[j];
+              if (!rowLine.trim() || rowLine.indexOf('|') === -1 || /^\s*#{1,6}\s+/.test(rowLine)) {
+                break;
+              }
+              var rowCells = splitTableRow(rowLine);
+              if (!rowCells) break;
+              rows.push(rowCells);
+              j += 1;
+            }
+            output += renderTableHtml(headers, aligns, rows);
+            if (j < lines.length && lines[j].trim() === '') {
+              j += 1;
+            }
+            i = j - 1;
+            continue;
+          }
+        }
+      }
+      textBuffer.push(lines[i]);
+    }
+    flushText(false);
+    return output;
+  }
+
   function renderRichText(text) {
     var source = String(text == null ? '' : text);
     var fence = /```([^\n`]*)\n?([\s\S]*?)```/g;
@@ -119,7 +245,7 @@
     var lastIndex = 0;
     var match;
     while ((match = fence.exec(source)) !== null) {
-      output += renderInline(source.slice(lastIndex, match.index));
+      output += renderTextBlock(source.slice(lastIndex, match.index));
       var lang = (match[1] || '').trim();
       var code = match[2].replace(/\n$/, '');
       var label = lang || 'kode';
@@ -133,7 +259,7 @@
         '</div>';
       lastIndex = fence.lastIndex;
     }
-    output += renderInline(source.slice(lastIndex));
+    output += renderTextBlock(source.slice(lastIndex));
     return output;
   }
 
