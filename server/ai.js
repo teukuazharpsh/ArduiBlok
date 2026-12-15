@@ -996,6 +996,26 @@ router.post('/chat', async (req, res) => {
         result = await streamOnce(providerMessages);
       }
       applyResult();
+      // Jika balasan terpotong karena batas maxTokens, lanjutkan otomatis (maks 2x).
+      let continuations = 0;
+      while (
+        !aborted &&
+        !controller.signal.aborted &&
+        !providerErrorKind &&
+        finishReason === 'length' &&
+        fullText.trim() &&
+        continuations < 2
+      ) {
+        continuations += 1;
+        const contMessages = providerMessages.concat([
+          { role: 'assistant', content: fullText },
+          { role: 'user', content: 'Lanjutkan tepat dari bagian terakhir tanpa mengulang teks sebelumnya.' }
+        ]);
+        const prevLen = fullText.length;
+        result = await streamOnce(contMessages);
+        applyResult();
+        if (fullText.length <= prevLen) break;
+      }
     } catch (err) {
       const isAbort =
         controller.signal.aborted ||

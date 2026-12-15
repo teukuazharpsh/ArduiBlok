@@ -1611,6 +1611,44 @@
     };
   }
 
+  function agentPatchLinesTool(args, bubble) {
+    var getVal = editorApiFn('getValue');
+    if (!getVal) {
+      return { ok: false, content: 'Editor teks tidak tersedia. Minta pengguna beralih ke Mode Teks.' };
+    }
+    var edits = Array.isArray(args && args.edits) ? args.edits : [];
+    if (!edits.length) {
+      return { ok: false, content: 'Daftar edits kosong.' };
+    }
+    var current = String(getVal() || '');
+    var updated = current;
+    for (var i = 0; i < edits.length; i += 1) {
+      var ed = edits[i];
+      if (!ed || typeof ed.search !== 'string' || !ed.search || typeof ed.replace !== 'string') {
+        return { ok: false, content: 'Format edit ke-' + (i + 1) + ' tidak valid.' };
+      }
+      var idx = updated.indexOf(ed.search);
+      if (idx === -1) {
+        var normUpdated = updated.replace(/\r\n/g, '\n');
+        var normSearch = ed.search.replace(/\r\n/g, '\n');
+        var normIdx = normUpdated.indexOf(normSearch);
+        if (normIdx === -1) {
+          return {
+            ok: false,
+            content: 'Potongan kode target untuk edit ke-' + (i + 1) + ' tidak ditemukan di editor. Panggil read_editor jika perlu memastikan isi kode.'
+          };
+        }
+        updated = normUpdated.slice(0, normIdx) + ed.replace.replace(/\r\n/g, '\n') + normUpdated.slice(normIdx + normSearch.length);
+      } else {
+        updated = updated.slice(0, idx) + ed.replace + updated.slice(idx + ed.search.length);
+      }
+    }
+    if (updated === current) {
+      return { ok: true, content: 'Kode tidak berubah (hasil edit identik dengan editor saat ini).' };
+    }
+    return agentProposePatchTool({ code: updated }, bubble);
+  }
+
   function runAgentTool(name, args, bubble) {
     var tool = String(name == null ? '' : name);
     var safeArgs = args && typeof args === 'object' ? args : {};
@@ -1618,6 +1656,7 @@
       if (tool === 'read_editor') return Promise.resolve(agentReadEditorTool());
       if (tool === 'get_compile_log') return Promise.resolve(agentCompileLogTool());
       if (tool === 'compile') return agentCompileTool();
+      if (tool === 'patch_lines') return Promise.resolve(agentPatchLinesTool(safeArgs, bubble));
       if (tool === 'propose_patch') return Promise.resolve(agentProposePatchTool(safeArgs, bubble));
     } catch (e) {
       return Promise.resolve({ ok: false, content: 'Alat gagal dijalankan.' });

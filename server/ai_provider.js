@@ -156,9 +156,9 @@ function normalizeSettings(raw) {
 
   const rawMaxTokens = src.maxTokens;
   let maxTokens = rawMaxTokens === undefined || rawMaxTokens === null || rawMaxTokens === ''
-    ? 1024
+    ? 4096
     : parseInt(rawMaxTokens, 10);
-  if (!Number.isFinite(maxTokens)) maxTokens = 1024;
+  if (!Number.isFinite(maxTokens)) maxTokens = 4096;
   maxTokens = Math.min(32768, Math.max(64, Math.trunc(maxTokens)));
 
   // Reasoning effort: '' (bawaan model) | 'none' | 'low' | 'medium' | 'high'.
