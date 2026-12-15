@@ -89,17 +89,16 @@
   }
 
   function renderInline(text) {
-    var escaped = escapeHtml(text);
-    var parts = escaped.split(/(`[^`\n]+`)/g);
-    var output = '';
-    for (var i = 0; i < parts.length; i += 1) {
-      if (i % 2 === 1) {
-        output += '<code>' + parts[i].slice(1, -1) + '</code>';
-      } else {
-        output += applyInlineMarkdown(parts[i]);
-      }
-    }
-    return output;
+    var escaped = escapeHtml(text).replace(/[\uE000\uE001]/g, '');
+    var codeTokens = [];
+    var tokenized = escaped.replace(/`([^`\n]+)`/g, function (_, code) {
+      var idx = codeTokens.length;
+      codeTokens.push(code);
+      return '\uE000AICODE_' + idx + '\uE001';
+    });
+    return applyInlineMarkdown(tokenized).replace(/\uE000AICODE_(\d+)\uE001/g, function (_, idx) {
+      return '<code>' + codeTokens[Number(idx)] + '</code>';
+    });
   }
 
   function applyInlineMarkdown(part) {
