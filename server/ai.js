@@ -15,6 +15,7 @@
 const express = require('express');
 const db = require('./db');
 const aiHistory = require('./ai_history');
+const aiMemory = require('./ai_memory');
 const aiProvider = require('./ai_provider');
 const aiLog = require('./ai_log');
 const aiAgent = require('./ai_agent');
@@ -500,6 +501,115 @@ function persistAssistantText(userId, sessionId, text) {
   return sessionId;
 }
 
+function appendUserMemoryToPrompt(basePrompt, userId) {
+  const memBlock = aiMemory.formatMemoryForPrompt(userId);
+  if (!memBlock) return basePrompt || '';
+  const base = String(basePrompt || '').trim();
+  return base ? base + '\n\n' + memBlock : memBlock;
+}
+
+const memoryUpdateInFlight = new Set();
+const MEMORY_EXTRACT_TIMEOUT_MS = 12000;
+
+function buildFallbackActivity(userMessage) {
+  const cleanMsg = String(userMessage || '').replace(/\s+/g, ' ').trim();
+  if (cleanMsg.length < 12) return '';
+  const snippet = cleanMsg.length > 130 ? cleanMsg.slice(0, 129).trimEnd() + '…' : cleanMsg;
+  return 'Membahas: ' + snippet;
+}
+
+function parseExtractedMemoryJson(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return null;
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : text;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start === -1 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(candidate.slice(start, end + 1));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const activity = typeof parsed.activity === 'string' ? parsed.activity.trim() : '';
+    const facts = Array.isArray(parsed.facts)
+      ? parsed.facts.filter((f) => typeof f === 'string' && f.trim()).slice(0, 2)
+      : [];
+    return { activity, facts };
+  } catch (_) {
+    return null;
+  }
+}
+
+function scheduleMemoryUpdate(userId, settings, { userMessage, assistantText, editorContext }) {
+  if (!userId || !userMessage || !assistantText) return;
+  if (String(assistantText).trim().length < 40 || String(userMessage).trim().length < 8) return;
+  let mem;
+  try {
+    mem = aiMemory.getMemory(userId);
+  } catch (_) {
+    return;
+  }
+  if (!mem.enabled) return;
+  if (memoryUpdateInFlight.has(userId)) return;
+
+  memoryUpdateInFlight.add(userId);
+  const board = editorContext && editorContext.board ? String(editorContext.board) : '';
+
+  setImmediate(async () => {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), MEMORY_EXTRACT_TIMEOUT_MS);
+    try {
+      const existingPrompt = aiMemory.formatMemoryForPrompt(userId);
+      const extractSettings = Object.assign({}, settings, {
+        maxTokens: 200,
+        temperature: 0.1,
+        reasoningEffort: 'none',
+        systemPrompt:
+          'Kamu adalah ekstraktor memori ringkas untuk asisten Arduino/ArduiBlok. ' +
+          'Balas HANYA JSON valid tanpa teks lain: {"activity":"...","facts":["..."]}. ' +
+          'activity: 1 kalimat singkat bahasa Indonesia (maks 140 char) tentang apa yang baru saja dikerjakan/dibahas, atau "" jika hanya sapaan. ' +
+          'facts: 0-2 fakta permanen baru tentang hardware/board/pinout/driver/preferensi user (jangan ulangi fakta yang sudah ada).'
+      });
+
+      const userClip = String(userMessage).slice(0, 600);
+      const assistantClip = String(assistantText).slice(0, 900);
+      const promptMsg =
+        (existingPrompt ? existingPrompt + '\n\n' : '') +
+        (board ? 'Board aktif: ' + board + '\n' : '') +
+        'Pesan user: ' + userClip + '\n' +
+        'Ringkasan jawaban asisten: ' + assistantClip;
+
+      const res = await aiProvider.completeChat(
+        extractSettings,
+        [{ role: 'user', content: promptMsg }],
+        { signal: ac.signal, timeoutMs: MEMORY_EXTRACT_TIMEOUT_MS }
+      );
+      const parsed = parseExtractedMemoryJson(res && res.text);
+      if (parsed && (parsed.activity || (parsed.facts && parsed.facts.length))) {
+        aiMemory.applyExtractedMemory(userId, {
+          activity: parsed.activity,
+          facts: parsed.facts,
+          board
+        });
+      } else {
+        const fallback = buildFallbackActivity(userMessage);
+        if (fallback) {
+          aiMemory.applyExtractedMemory(userId, { activity: fallback, board });
+        }
+      }
+    } catch (_) {
+      const fallback = buildFallbackActivity(userMessage);
+      if (fallback) {
+        try {
+          aiMemory.applyExtractedMemory(userId, { activity: fallback, board });
+        } catch (_) {}
+      }
+    } finally {
+      clearTimeout(timer);
+      memoryUpdateInFlight.delete(userId);
+    }
+  });
+}
+
 // Tulis satu event SSE. Tidak melempar error bila koneksi sudah tertutup.
 function sseWrite(res, event, data) {
   if (!res || res.writableEnded) return false;
@@ -634,11 +744,12 @@ router.post('/chat', async (req, res) => {
   // Lingkup 'coding' (bawaan): persona admin tetap dipakai, tetapi blok
   // lingkup ArduiBlok selalu ditempelkan di akhir sehingga admin tidak bisa
   // membuka topik bebas dari panel. Jalur agent selalu berlingkup coding.
-  const scopedSettings = settings.scope === 'coding'
-    ? Object.assign({}, settings, {
-        systemPrompt: aiAgent.buildChatScopedSystemPrompt(settings.systemPrompt)
-      })
-    : settings;
+  const baseScopedPrompt = settings.scope === 'coding'
+    ? aiAgent.buildChatScopedSystemPrompt(settings.systemPrompt)
+    : settings.systemPrompt;
+  const scopedSettings = Object.assign({}, settings, {
+    systemPrompt: appendUserMemoryToPrompt(baseScopedPrompt, req.user.id)
+  });
 
   const message = String(body.message || '').trim();
   if (!message) {
@@ -942,6 +1053,13 @@ router.post('/chat', async (req, res) => {
           if (saved.rotatedTo) replySessionId = saved.rotatedTo;
           else if (saved.sessionId) replySessionId = saved.sessionId;
         }
+        if (!aborted && !providerErrorKind) {
+          scheduleMemoryUpdate(req.user.id, settings, {
+            userMessage: message,
+            assistantText: fullText,
+            editorContext
+          });
+        }
       } catch (err) {
         console.warn('[ai] Gagal menyimpan balasan asisten:', (err && err.code) || 'UNKNOWN');
       }
@@ -1142,7 +1260,10 @@ router.post('/agent', async (req, res) => {
   // difilter oleh normalizeMessages. Jadi blok lingkup agent (dan arahan
   // langkah terakhir) WAJIB masuk lewat settings, bukan hanya lewat messages.
   const isFinalStep = step >= aiAgent.AGENT_MAX_STEPS - 1;
-  let scopedSystemPrompt = aiAgent.buildAgentSystemPrompt(settings.systemPrompt);
+  let scopedSystemPrompt = appendUserMemoryToPrompt(
+    aiAgent.buildAgentSystemPrompt(settings.systemPrompt),
+    req.user.id
+  );
   if (isFinalStep) scopedSystemPrompt += '\n\n' + aiAgent.FINAL_STEP_DIRECTIVE;
   const agentSettings = Object.assign({}, settings, { systemPrompt: scopedSystemPrompt });
 
@@ -1399,6 +1520,11 @@ router.post('/agent', async (req, res) => {
       }
 
       const replySessionId = persistAssistantText(req.user.id, sessionId, text);
+      scheduleMemoryUpdate(req.user.id, settings, {
+        userMessage: message,
+        assistantText: text,
+        editorContext
+      });
       aiLog.add({
         level: 'info',
         source: 'agent',
@@ -1571,6 +1697,11 @@ router.post('/agent', async (req, res) => {
   }
 
   const replySessionId = persistAssistantText(req.user.id, sessionId, text);
+  scheduleMemoryUpdate(req.user.id, settings, {
+    userMessage: message,
+    assistantText: text,
+    editorContext
+  });
   aiLog.add({
     level: 'info',
     source: 'agent',
@@ -1647,6 +1778,69 @@ router.delete('/history', (req, res) => {
   try {
     aiHistory.deleteUserHistory(req.user.id);
     return res.json({ success: true });
+  } catch (err) {
+    return historyError(res, err);
+  }
+});
+
+// ── Memori AI per pengguna ───────────────────────────────────
+router.get('/memory', (req, res) => {
+  try {
+    return res.json({ success: true, memory: aiMemory.getMemory(req.user.id) });
+  } catch (err) {
+    return historyError(res, err);
+  }
+});
+
+router.post('/memory/toggle', (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  try {
+    const memory = aiMemory.setEnabled(req.user.id, Boolean(body.enabled));
+    return res.json({ success: true, memory });
+  } catch (err) {
+    return historyError(res, err);
+  }
+});
+
+router.post('/memory/facts', (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const text = String(body.text || '').trim();
+  if (!text) {
+    return fail(res, 400, 'Teks memori tidak boleh kosong.');
+  }
+  try {
+    const result = aiMemory.addFact(req.user.id, text);
+    return res.json({ success: true, memory: result.memory, item: result.item });
+  } catch (err) {
+    if (err && err.code === 'INVALID_TEXT') {
+      return fail(res, 400, err.message);
+    }
+    return historyError(res, err);
+  }
+});
+
+router.delete('/memory/facts/:id', (req, res) => {
+  try {
+    const result = aiMemory.removeFact(req.user.id, req.params.id);
+    return res.json({ success: true, removed: result.removed, memory: result.memory });
+  } catch (err) {
+    return historyError(res, err);
+  }
+});
+
+router.delete('/memory/activities/:id', (req, res) => {
+  try {
+    const result = aiMemory.removeActivity(req.user.id, req.params.id);
+    return res.json({ success: true, removed: result.removed, memory: result.memory });
+  } catch (err) {
+    return historyError(res, err);
+  }
+});
+
+router.delete('/memory', (req, res) => {
+  try {
+    const memory = aiMemory.clearMemory(req.user.id);
+    return res.json({ success: true, memory });
   } catch (err) {
     return historyError(res, err);
   }

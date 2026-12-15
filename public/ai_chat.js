@@ -9,6 +9,8 @@
     initialised: false,
     panelOpen: false,
     historyOpen: false,
+    memoryOpen: false,
+    memoryEnabled: true,
     streaming: false,
     abortController: null,
     sessionId: null,
@@ -2066,9 +2068,148 @@
 
   function setHistoryOpen(open) {
     state.historyOpen = !!open;
+    if (open && state.memoryOpen) setMemoryOpen(false);
     if (els.historyDrawer) els.historyDrawer.classList.toggle('hidden', !open);
     if (els.historyBtn) els.historyBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) loadHistoryList();
+  }
+
+  function setMemoryOpen(open) {
+    state.memoryOpen = !!open;
+    if (open && state.historyOpen) setHistoryOpen(false);
+    if (els.memoryDrawer) els.memoryDrawer.classList.toggle('hidden', !open);
+    if (els.memoryBtn) els.memoryBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) loadMemory();
+  }
+
+  function loadMemory() {
+    if (!els.memoryList) return;
+    els.memoryList.innerHTML = '<div class="ai-chat-history-empty">Memuat memori...</div>';
+    apiRequest('/api/ai/memory').then(function (data) {
+      renderMemory(data && data.memory);
+    }).catch(function (error) {
+      if (error && error.unauthorized) return;
+      els.memoryList.innerHTML = '<div class="ai-chat-history-empty">Gagal memuat memori.</div>';
+    });
+  }
+
+  function updateMemoryToggleBtn(enabled) {
+    state.memoryEnabled = enabled !== false;
+    if (!els.memoryToggleBtn) return;
+    els.memoryToggleBtn.textContent = state.memoryEnabled ? 'Aktif' : 'Mati';
+    els.memoryToggleBtn.setAttribute('aria-pressed', state.memoryEnabled ? 'true' : 'false');
+    els.memoryToggleBtn.classList.toggle('is-off', !state.memoryEnabled);
+  }
+
+  function renderMemory(memory) {
+    var mem = memory || { enabled: true, facts: [], activities: [] };
+    updateMemoryToggleBtn(mem.enabled);
+    if (!els.memoryList) return;
+    els.memoryList.innerHTML = '';
+
+    var facts = Array.isArray(mem.facts) ? mem.facts : [];
+    var activities = Array.isArray(mem.activities) ? mem.activities : [];
+
+    if (!facts.length && !activities.length) {
+      els.memoryList.innerHTML =
+        '<div class="ai-chat-history-empty">Belum ada memori tersimpan. AI akan otomatis mencatat aktivitas &amp; preferensi Anda setelah percakapan berjalan.</div>';
+      return;
+    }
+
+    if (facts.length) {
+      var factTitle = document.createElement('div');
+      factTitle.className = 'ai-chat-memory-section-title';
+      factTitle.textContent = 'Profil & Preferensi (' + facts.length + ')';
+      els.memoryList.appendChild(factTitle);
+
+      facts.forEach(function (item) {
+        els.memoryList.appendChild(buildMemoryRow('facts', item.id, item.text, ''));
+      });
+    }
+
+    if (activities.length) {
+      var actTitle = document.createElement('div');
+      actTitle.className = 'ai-chat-memory-section-title';
+      actTitle.textContent = 'Aktivitas Terakhir (' + activities.length + ')';
+      els.memoryList.appendChild(actTitle);
+
+      activities.forEach(function (item) {
+        var meta = formatHistoryDate(item.at) + (item.board ? ' • ' + item.board : '');
+        els.memoryList.appendChild(buildMemoryRow('activities', item.id, item.summary, meta));
+      });
+    }
+  }
+
+  function buildMemoryRow(kind, id, text, meta) {
+    var row = document.createElement('div');
+    row.className = 'ai-chat-history-item ai-chat-memory-item';
+
+    var info = document.createElement('div');
+    info.className = 'ai-chat-memory-item-info';
+
+    var title = document.createElement('div');
+    title.className = 'ai-chat-memory-item-text';
+    title.textContent = text;
+    info.appendChild(title);
+
+    if (meta) {
+      var sub = document.createElement('div');
+      sub.className = 'ai-chat-history-meta';
+      sub.textContent = meta;
+      info.appendChild(sub);
+    }
+
+    var del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'ai-chat-history-del';
+    del.title = 'Hapus item memori';
+    del.setAttribute('aria-label', 'Hapus item memori');
+    del.textContent = '×';
+    del.addEventListener('click', function () {
+      deleteMemoryItem(kind, id);
+    });
+
+    row.appendChild(info);
+    row.appendChild(del);
+    return row;
+  }
+
+  function toggleMemoryEnabled() {
+    var next = !state.memoryEnabled;
+    apiRequest('/api/ai/memory/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ enabled: next })
+    }).then(function (data) {
+      renderMemory(data && data.memory);
+    }).catch(function () {});
+  }
+
+  function addMemoryFact() {
+    if (!els.memoryFactInput) return;
+    var text = String(els.memoryFactInput.value || '').trim();
+    if (!text) return;
+    apiRequest('/api/ai/memory/facts', {
+      method: 'POST',
+      body: JSON.stringify({ text: text })
+    }).then(function (data) {
+      els.memoryFactInput.value = '';
+      renderMemory(data && data.memory);
+    }).catch(function () {});
+  }
+
+  function deleteMemoryItem(kind, id) {
+    apiRequest('/api/ai/memory/' + kind + '/' + encodeURIComponent(id), {
+      method: 'DELETE'
+    }).then(function (data) {
+      renderMemory(data && data.memory);
+    }).catch(function () {});
+  }
+
+  function clearAllMemory() {
+    if (!window.confirm('Hapus semua memori AI Anda?')) return;
+    apiRequest('/api/ai/memory', { method: 'DELETE' }).then(function (data) {
+      renderMemory(data && data.memory);
+    }).catch(function () {});
   }
 
   function loadHistoryList() {
@@ -2636,12 +2777,20 @@
     els.title = document.getElementById('aiChatTitle');
     els.statusDot = document.getElementById('aiChatStatusDot');
     els.newBtn = document.getElementById('btnAiChatNew');
+    els.memoryBtn = document.getElementById('btnAiChatMemory');
     els.historyBtn = document.getElementById('btnAiChatHistory');
     els.closeBtn = document.getElementById('btnAiChatClose');
     els.historyDrawer = document.getElementById('aiChatHistoryDrawer');
     els.historyList = document.getElementById('aiChatHistoryList');
     els.historyCloseBtn = document.getElementById('btnAiChatHistoryClose');
     els.deleteAllBtn = document.getElementById('btnAiChatDeleteAll');
+    els.memoryDrawer = document.getElementById('aiChatMemoryDrawer');
+    els.memoryList = document.getElementById('aiChatMemoryList');
+    els.memoryCloseBtn = document.getElementById('btnAiChatMemoryClose');
+    els.memoryToggleBtn = document.getElementById('btnAiChatMemoryToggle');
+    els.memoryFactInput = document.getElementById('aiChatMemoryFactInput');
+    els.memoryAddBtn = document.getElementById('btnAiChatMemoryAdd');
+    els.memoryClearBtn = document.getElementById('btnAiChatMemoryClear');
     els.messages = document.getElementById('aiChatMessages');
     els.form = document.getElementById('aiChatForm');
     els.input = document.getElementById('aiChatInput');
@@ -2674,6 +2823,21 @@
       setHistoryOpen(false);
     });
     if (els.deleteAllBtn) els.deleteAllBtn.addEventListener('click', deleteAllHistory);
+    if (els.memoryBtn) els.memoryBtn.addEventListener('click', function () {
+      setMemoryOpen(!state.memoryOpen);
+    });
+    if (els.memoryCloseBtn) els.memoryCloseBtn.addEventListener('click', function () {
+      setMemoryOpen(false);
+    });
+    if (els.memoryToggleBtn) els.memoryToggleBtn.addEventListener('click', toggleMemoryEnabled);
+    if (els.memoryAddBtn) els.memoryAddBtn.addEventListener('click', addMemoryFact);
+    if (els.memoryFactInput) els.memoryFactInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addMemoryFact();
+      }
+    });
+    if (els.memoryClearBtn) els.memoryClearBtn.addEventListener('click', clearAllMemory);
     if (els.autoApplyBtn) els.autoApplyBtn.addEventListener('click', function () {
       state.autoApplyCode = !state.autoApplyCode;
       updateAutoApplyButton();

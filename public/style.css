@@ -9661,6 +9661,97 @@ html.pm-animating .sim-sheet-backdrop {
   color: #fca5a5;
 }
 
+.ai-chat-memory-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-chat-memory-toggle {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ai-chat-memory-toggle.is-off {
+  border-color: var(--border-color);
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-muted);
+}
+
+[data-theme="dark"] .ai-chat-memory-toggle {
+  color: #34d399;
+}
+
+[data-theme="dark"] .ai-chat-memory-toggle.is-off {
+  color: var(--text-muted);
+}
+
+.ai-chat-memory-add {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.ai-chat-memory-add input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.ai-chat-memory-add button {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-color, #0ea5e9);
+  background: rgba(14, 165, 233, 0.14);
+  color: var(--accent-color, #0ea5e9);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ai-chat-memory-add button:hover {
+  background: rgba(14, 165, 233, 0.24);
+}
+
+.ai-chat-memory-section-title {
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.ai-chat-memory-item {
+  align-items: flex-start;
+  cursor: default;
+}
+
+.ai-chat-memory-item-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ai-chat-memory-item-text {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
 .ai-chat-footer {
   flex: 0 0 auto;
   padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));

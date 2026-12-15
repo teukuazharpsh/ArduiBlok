@@ -2665,6 +2665,7 @@
         <button type="button" class="ai-chat-icon-btn" id="btnAiChatNew" title="Percakapan baru" aria-label="Percakapan baru">
           <svg class="svg-icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
         </button>
+        <button type="button" class="ai-chat-icon-btn" id="btnAiChatMemory" title="Memori AI (ingatan lintas sesi)" aria-label="Memori AI" aria-expanded="false" aria-controls="aiChatMemoryDrawer">🧠</button>
         <button type="button" class="ai-chat-icon-btn" id="btnAiChatHistory" title="Riwayat percakapan" aria-label="Riwayat percakapan" aria-expanded="false" aria-controls="aiChatHistoryDrawer">
           <svg class="svg-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>
         </button>
@@ -2683,6 +2684,24 @@
       </div>
       <div class="ai-chat-history-list" id="aiChatHistoryList"></div>
       <button type="button" class="ai-chat-delete-all" id="btnAiChatDeleteAll">Hapus semua riwayat</button>
+    </div>
+
+    <div class="ai-chat-history hidden" id="aiChatMemoryDrawer">
+      <div class="ai-chat-history-header">
+        <span>🧠 Memori AI (Lintas Sesi)</span>
+        <div class="ai-chat-memory-header-actions">
+          <button type="button" class="ai-chat-memory-toggle" id="btnAiChatMemoryToggle" aria-pressed="true">Aktif</button>
+          <button type="button" class="ai-chat-icon-btn" id="btnAiChatMemoryClose" title="Tutup memori" aria-label="Tutup memori">
+            <svg class="svg-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
+      </div>
+      <div class="ai-chat-memory-add">
+        <input type="text" id="aiChatMemoryFactInput" maxlength="160" placeholder="Tambah catatan (mis. Board Uno, motor L293D)..." />
+        <button type="button" id="btnAiChatMemoryAdd">Simpan</button>
+      </div>
+      <div class="ai-chat-history-list" id="aiChatMemoryList"></div>
+      <button type="button" class="ai-chat-delete-all" id="btnAiChatMemoryClear">Hapus semua memori</button>
     </div>
 
     <div class="ai-chat-messages" id="aiChatMessages" role="log" aria-live="polite" aria-relevant="additions text"></div>
