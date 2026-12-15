@@ -2779,18 +2779,40 @@
 
     <form class="ai-chat-footer" id="aiChatForm">
       <div class="ai-chat-context-bar">
-        <button type="button" class="ai-chat-context-btn" id="btnAiChatAutoApply" aria-pressed="false" title="Terapkan otomatis kode hasil perbaikan AI ke editor teks">
-          <span class="ai-chat-context-icon">✏️</span>
-          <span id="aiChatAutoApplyLabel">Edit otomatis: mati</span>
-        </button>
-        <button type="button" class="ai-chat-context-btn" id="btnAiChatAgent" aria-pressed="false" title="Mode agent: baca editor, kompilasi, dan usulkan patch (kode tetap diterapkan manual)">
-          <span class="ai-chat-context-icon">🤖</span>
-          <span id="aiChatAgentLabel">Agent: mati</span>
-        </button>
-        <button type="button" class="ai-chat-context-btn" id="btnAiChatAttachCode" aria-pressed="false" title="Sertakan kode editor, board, dan output kompilasi terakhir ke pesan berikutnya">
-          <span class="ai-chat-context-icon">📎</span>
-          <span id="aiChatAttachLabel">Sertakan kode editor</span>
-        </button>
+        <div class="ai-chat-options-wrap" id="aiChatOptionsWrap">
+          <button type="button" class="ai-chat-context-btn ai-chat-options-trigger is-active" id="btnAiChatOptions" aria-haspopup="true" aria-expanded="false" title="Pengaturan opsi Asisten AI">
+            <span class="ai-chat-context-icon">⚙️</span>
+            <span>Opsi AI</span>
+            <span class="ai-chat-options-count" id="aiChatOptionsCount">3 aktif</span>
+            <span class="ai-chat-options-caret">▴</span>
+          </button>
+          <div class="ai-chat-options-menu hidden" id="aiChatOptionsMenu" role="menu" aria-label="Opsi Asisten AI">
+            <button type="button" class="ai-chat-opt-item is-active" id="btnAiChatAutoApply" role="menuitemcheckbox" aria-checked="true" aria-pressed="true" title="Terapkan otomatis kode hasil perbaikan AI ke editor teks">
+              <span class="ai-chat-context-icon">✏️</span>
+              <span class="ai-chat-opt-text">
+                <span class="ai-chat-opt-title" id="aiChatAutoApplyLabel">Edit otomatis: aktif</span>
+                <span class="ai-chat-opt-sub">Terapkan perbaikan ke Mode Teks + diff</span>
+              </span>
+              <span class="ai-chat-opt-pill">ON</span>
+            </button>
+            <button type="button" class="ai-chat-opt-item is-active" id="btnAiChatAgent" role="menuitemcheckbox" aria-checked="true" aria-pressed="true" title="Mode agent: baca editor, kompilasi, dan usulkan patch">
+              <span class="ai-chat-context-icon">🤖</span>
+              <span class="ai-chat-opt-text">
+                <span class="ai-chat-opt-title" id="aiChatAgentLabel">Agent: aktif</span>
+                <span class="ai-chat-opt-sub">Baca editor, compile &amp; usulkan patch</span>
+              </span>
+              <span class="ai-chat-opt-pill">ON</span>
+            </button>
+            <button type="button" class="ai-chat-opt-item is-active" id="btnAiChatAttachCode" role="menuitemcheckbox" aria-checked="true" aria-pressed="true" title="Sertakan kode editor, board, output kompilasi, dan simulasi">
+              <span class="ai-chat-context-icon">📎</span>
+              <span class="ai-chat-opt-text">
+                <span class="ai-chat-opt-title" id="aiChatAttachLabel">Kode editor disertakan</span>
+                <span class="ai-chat-opt-sub">Kirim kode, log compile &amp; simulasi</span>
+              </span>
+              <span class="ai-chat-opt-pill">ON</span>
+            </button>
+          </div>
+        </div>
         <span class="ai-chat-context-hint" id="aiChatAttachHint" hidden>Kode tidak disimpan di riwayat</span>
       </div>
       <div class="ai-chat-input-row">

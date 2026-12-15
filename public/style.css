@@ -10065,6 +10065,121 @@ html.pm-animating .sim-sheet-backdrop {
   display: none;
 }
 
+.ai-chat-options-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ai-chat-options-trigger {
+  font-weight: 600;
+}
+
+.ai-chat-options-count {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 135, 138, 0.16);
+  color: var(--accent-primary);
+}
+
+.ai-chat-options-caret {
+  font-size: 10px;
+  opacity: 0.8;
+  transition: transform 0.15s ease;
+}
+
+.ai-chat-options-trigger[aria-expanded="true"] .ai-chat-options-caret {
+  transform: rotate(180deg);
+}
+
+.ai-chat-options-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  min-width: 265px;
+  max-width: calc(100vw - 36px);
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary, #ffffff);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 40;
+}
+
+.ai-chat-options-menu.hidden {
+  display: none;
+}
+
+.ai-chat-opt-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.ai-chat-opt-item:hover {
+  background: rgba(0, 135, 138, 0.08);
+}
+
+.ai-chat-opt-item.is-active {
+  background: rgba(0, 135, 138, 0.10);
+  border-color: rgba(0, 135, 138, 0.35);
+}
+
+.ai-chat-opt-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ai-chat-opt-title {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.ai-chat-opt-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+
+.ai-chat-opt-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.ai-chat-opt-item.is-active .ai-chat-opt-pill {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #ffffff;
+}
+
+[data-theme="dark"] .ai-chat-options-menu {
+  background: #111827;
+  border-color: #1f2937;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+}
+
 .ai-chat-attached-note {
   display: block;
   font-size: 10.5px;

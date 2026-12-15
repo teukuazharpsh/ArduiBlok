@@ -34,9 +34,9 @@
     rafId: null,
     suppressTimer: null,
     anchorRaf: null,
-    includeEditorCode: false,
-    autoApplyCode: false,
-    agentMode: false,
+    includeEditorCode: true,
+    autoApplyCode: true,
+    agentMode: true,
     scope: 'coding',
     agentRequired: false,
     agentTurn: null,
@@ -769,35 +769,55 @@
     return ctxObj;
   }
 
+  function setOptionItemState(btn, active) {
+    if (!btn) return;
+    btn.classList.toggle('is-active', !!active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.setAttribute('aria-checked', active ? 'true' : 'false');
+    var pill = btn.querySelector('.ai-chat-opt-pill');
+    if (pill) pill.textContent = active ? 'ON' : 'OFF';
+  }
+
+  function updateOptionsSummary() {
+    var count = (state.autoApplyCode ? 1 : 0) + (state.agentMode ? 1 : 0) + (state.includeEditorCode ? 1 : 0);
+    if (els.optionsCount) {
+      els.optionsCount.textContent = count > 0 ? (count + ' aktif') : 'mati';
+    }
+    if (els.optionsTrigger) {
+      els.optionsTrigger.classList.toggle('is-active', count > 0);
+    }
+  }
+
+  function setOptionsOpen(open) {
+    var show = !!open;
+    if (els.optionsMenu) els.optionsMenu.classList.toggle('hidden', !show);
+    if (els.optionsTrigger) els.optionsTrigger.setAttribute('aria-expanded', show ? 'true' : 'false');
+  }
+
   function updateAttachButton() {
     var active = !!state.includeEditorCode;
-    if (els.attachCodeBtn) {
-      els.attachCodeBtn.classList.toggle('is-active', active);
-      els.attachCodeBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-    }
+    setOptionItemState(els.attachCodeBtn, active);
     if (els.attachLabel) {
       els.attachLabel.textContent = active ? 'Kode editor disertakan' : 'Sertakan kode editor';
     }
     if (els.attachHint) els.attachHint.hidden = !active;
+    updateOptionsSummary();
   }
 
   function updateAutoApplyButton() {
     var active = !!state.autoApplyCode;
-    if (els.autoApplyBtn) {
-      els.autoApplyBtn.classList.toggle('is-active', active);
-      els.autoApplyBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-    }
+    setOptionItemState(els.autoApplyBtn, active);
     if (els.autoApplyLabel) {
       els.autoApplyLabel.textContent = active ? 'Edit otomatis: aktif' : 'Edit otomatis: mati';
     }
+    updateOptionsSummary();
   }
 
   function updateAgentButton() {
     var active = !!state.agentMode;
     var locked = !!state.agentRequired;
+    setOptionItemState(els.agentBtn, active);
     if (els.agentBtn) {
-      els.agentBtn.classList.toggle('is-active', active);
-      els.agentBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
       if (locked) {
         els.agentBtn.setAttribute('aria-disabled', 'true');
         els.agentBtn.title = 'Lingkup coding: mode Agent selalu aktif dan tidak bisa dimatikan.';
@@ -811,6 +831,7 @@
         ? 'Agent: wajib (coding)'
         : (active ? 'Agent: aktif' : 'Agent: mati');
     }
+    updateOptionsSummary();
   }
 
   function appendAttachedNote(userNode, context) {
@@ -843,17 +864,15 @@
       showError('Pesan terlalu panjang (maksimal ' + limits.maxChars + ' karakter).');
       return;
     }
-    // Mode agent: alur tool-loop terpisah, konteks selalu dikirim bila tersedia.
-    if (state.agentMode) {
+    setOptionsOpen(false);
+    // Mode agent: alur tool-loop terpisah saat di mode teks; di mode blok fallback ke chat.
+    if (state.agentMode && isTextMode()) {
       runAgentTurn(text);
       return;
     }
     var context = null;
     if (state.includeEditorCode) {
       context = collectEditorContext();
-      if (!context) {
-        showSystem('Editor masih kosong. Tulis atau buka program terlebih dahulu.');
-      }
     }
     var userNode = appendMessageSmart('user', text);
     if (context) appendAttachedNote(userNode, context);
@@ -2391,7 +2410,6 @@
   function newConversation() {
     abortStream();
     state.sessionId = null;
-    state.includeEditorCode = false;
     updateAttachButton();
     resetPagination();
     setHistoryOpen(false);
@@ -2813,6 +2831,10 @@
     els.attachLabel = document.getElementById('aiChatAttachLabel');
     els.attachHint = document.getElementById('aiChatAttachHint');
     els.agentBtn = document.getElementById('btnAiChatAgent');
+    els.optionsWrap = document.getElementById('aiChatOptionsWrap');
+    els.optionsTrigger = document.getElementById('btnAiChatOptions');
+    els.optionsMenu = document.getElementById('aiChatOptionsMenu');
+    els.optionsCount = document.getElementById('aiChatOptionsCount');
     els.agentLabel = document.getElementById('aiChatAgentLabel');
     els.backdrop = document.getElementById('aiChatBackdrop');
   }
@@ -2849,21 +2871,32 @@
       }
     });
     if (els.memoryClearBtn) els.memoryClearBtn.addEventListener('click', clearAllMemory);
-    if (els.autoApplyBtn) els.autoApplyBtn.addEventListener('click', function () {
+    if (els.optionsTrigger && els.optionsMenu) {
+      els.optionsTrigger.addEventListener('click', function (e) {
+        e.stopPropagation();
+        setOptionsOpen(els.optionsMenu.classList.contains('hidden'));
+      });
+      document.addEventListener('click', function (e) {
+        if (els.optionsWrap && !els.optionsWrap.contains(e.target)) {
+          setOptionsOpen(false);
+        }
+      });
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') setOptionsOpen(false);
+      });
+    }
+    if (els.autoApplyBtn) els.autoApplyBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
       state.autoApplyCode = !state.autoApplyCode;
       updateAutoApplyButton();
     });
-    if (els.attachCodeBtn) els.attachCodeBtn.addEventListener('click', function () {
-      if (!state.includeEditorCode && !collectEditorContext()) {
-        state.includeEditorCode = false;
-        updateAttachButton();
-        showSystem('Editor masih kosong. Tulis atau buka program terlebih dahulu.');
-        return;
-      }
+    if (els.attachCodeBtn) els.attachCodeBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
       state.includeEditorCode = !state.includeEditorCode;
       updateAttachButton();
     });
-    if (els.agentBtn) els.agentBtn.addEventListener('click', function () {
+    if (els.agentBtn) els.agentBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
       if (state.agentRequired && state.agentMode) {
         showSystem('Lingkup coding aktif: mode Agent selalu menyala dan hanya melayani topik Arduino/pemrograman.');
         return;
