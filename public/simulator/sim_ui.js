@@ -211,6 +211,10 @@
   var lastLapInfo = { lapCount: 0, currentLapMs: 0, lastLapMs: null, bestLapMs: null };
   var trailPoints = [];
   var MAX_TRAIL_POINTS = 1500;
+  var simTraceLog = [];
+  var MAX_TRACE_LOG_ENTRIES = 24;
+  var lastTraceSimMs = -1000;
+  var lastTraceOffTrack = null;
   var isSimModalOpen = false;
   var renderRafId = null;
   var panelAnimSuspend = false;
@@ -361,6 +365,23 @@
           }
         }
       }
+
+      var curOffTrack = Boolean(lastReading && lastReading.offTrack);
+      if (simMs - lastTraceSimMs >= 250 || (lastTraceOffTrack !== null && curOffTrack !== lastTraceOffTrack)) {
+        lastTraceSimMs = simMs;
+        lastTraceOffTrack = curOffTrack;
+        var sensBits = (lastReading && Array.isArray(lastReading.values)) ? lastReading.values.join('') : '-';
+        var pwmLStr = (lastCmds.left.dir > 0 ? '+' : (lastCmds.left.dir < 0 ? '-' : '')) + Math.round((lastCmds.left.duty || 0) * 100);
+        var pwmRStr = (lastCmds.right.dir > 0 ? '+' : (lastCmds.right.dir < 0 ? '-' : '')) + Math.round((lastCmds.right.duty || 0) * 100);
+        var thetaDeg = Math.round(((nextState.theta * 180 / Math.PI) % 360 + 360) % 360);
+        simTraceLog.push(
+          (simMs / 1000).toFixed(2) + 's (' + Math.round(nextState.xMm) + ',' + Math.round(nextState.yMm) + ',' + thetaDeg + '°) ' +
+          'S=[' + sensBits + '] PWM=' + pwmLStr + '/' + pwmRStr + (curOffTrack ? ' [OFF]' : '')
+        );
+        if (simTraceLog.length > MAX_TRACE_LOG_ENTRIES) {
+          simTraceLog.shift();
+        }
+      }
     });
 
     simEngine.onStatus(function(event, stats) {
@@ -410,6 +431,9 @@
     sensorArray.reset();
     pinBridge.reset();
     trailPoints = [[trackManager.startPose.xMm, trackManager.startPose.yMm]];
+    simTraceLog = [];
+    lastTraceSimMs = -1000;
+    lastTraceOffTrack = null;
     lastCmds = { left: { duty: 0, dir: 0 }, right: { duty: 0, dir: 0 } };
     lastLapInfo = { lapCount: 0, currentLapMs: 0, lastLapMs: null, bestLapMs: null };
     lastReading = sensorArray.read(trackManager.startPose.xMm, trackManager.startPose.yMm, trackManager.startPose.theta, trackManager, 0);
@@ -3243,13 +3267,182 @@
     bindUIEvents();
   }
 
+  function headingArrowChar(thetaRad) {
+    var deg = ((thetaRad * 180 / Math.PI) % 360 + 360) % 360;
+    if (deg >= 315 || deg < 45) return '>';
+    if (deg >= 45 && deg < 135) return 'v';
+    if (deg >= 135 && deg < 225) return '<';
+    return '^';
+  }
+
+  function isTrackLineCell(xMm, yMm, radiusMm, threshold) {
+    if (!trackManager || typeof trackManager.sampleLuminanceAt !== 'function') return false;
+    var lum = trackManager.sampleLuminanceAt(xMm, yMm, radiusMm);
+    var signal = (trackManager.polarity === 'light_line') ? lum : (1 - lum);
+    return signal >= threshold;
+  }
+
+  function buildAsciiTrackOverview(st) {
+    if (!trackManager || !trackManager.widthMm || !trackManager.heightMm) return '';
+    var cols = 34;
+    var rows = 12;
+    var wMm = trackManager.widthMm;
+    var hMm = trackManager.heightMm;
+    var cellW = wMm / cols;
+    var cellH = hMm / rows;
+    var sampleR = Math.max(trackManager.lineWidthMm || 20, Math.min(cellW, cellH) * 0.55);
+
+    var grid = [];
+    for (var r = 0; r < rows; r++) {
+      var rowChars = [];
+      var wy = (r + 0.5) * cellH;
+      for (var c = 0; c < cols; c++) {
+        var wx = (c + 0.5) * cellW;
+        rowChars.push(isTrackLineCell(wx, wy, sampleR, 0.18) ? '#' : '.');
+      }
+      grid.push(rowChars);
+    }
+
+    var plot = function(xMm, yMm, ch) {
+      var c = Math.max(0, Math.min(cols - 1, Math.floor((xMm / wMm) * cols)));
+      var r = Math.max(0, Math.min(rows - 1, Math.floor((yMm / hMm) * rows)));
+      grid[r][c] = ch;
+    };
+
+    if (trailPoints && trailPoints.length > 1) {
+      var step = Math.max(1, Math.floor(trailPoints.length / 80));
+      for (var i = 0; i < trailPoints.length; i += step) {
+        plot(trailPoints[i][0], trailPoints[i][1], '*');
+      }
+    }
+    if (trackManager.startPose) plot(trackManager.startPose.xMm, trackManager.startPose.yMm, 'S');
+    if (trackManager.finishPoint) plot(trackManager.finishPoint.xMm, trackManager.finishPoint.yMm, 'F');
+    if (st) plot(st.xMm, st.yMm, headingArrowChar(st.theta));
+
+    var lines = ['Overview (' + (trackManager.trackId || 'custom') + ', ' + Math.round(wMm) + 'x' + Math.round(hMm) + 'mm, #=garis S=start F=finish *=jejak >v<^=robot):'];
+    for (var rr = 0; rr < rows; rr++) {
+      lines.push(grid[rr].join(''));
+    }
+    return lines.join('\n');
+  }
+
+  function buildAsciiLocalMap(st) {
+    if (!trackManager || !st) return '';
+    var cols = 25;
+    var rows = 11;
+    var spanX = 600; // +-300 mm sekitar robot
+    var spanY = 330; // +-165 mm sekitar robot
+    var cellW = spanX / cols;
+    var cellH = spanY / rows;
+    var x0 = st.xMm - spanX / 2;
+    var y0 = st.yMm - spanY / 2;
+    var sampleR = Math.max(12, (trackManager.lineWidthMm || 20) * 0.65);
+
+    var grid = [];
+    for (var r = 0; r < rows; r++) {
+      var rowChars = [];
+      var wy = y0 + (r + 0.5) * cellH;
+      for (var c = 0; c < cols; c++) {
+        var wx = x0 + (c + 0.5) * cellW;
+        if (wx < 0 || wy < 0 || wx > trackManager.widthMm || wy > trackManager.heightMm) {
+          rowChars.push(' ');
+        } else {
+          rowChars.push(isTrackLineCell(wx, wy, sampleR, 0.28) ? '#' : '.');
+        }
+      }
+      grid.push(rowChars);
+    }
+
+    if (trailPoints && trailPoints.length > 1) {
+      for (var i = Math.max(0, trailPoints.length - 120); i < trailPoints.length; i++) {
+        var pt = trailPoints[i];
+        var cc = Math.floor((pt[0] - x0) / cellW);
+        var rr = Math.floor((pt[1] - y0) / cellH);
+        if (cc >= 0 && cc < cols && rr >= 0 && rr < rows) {
+          grid[rr][cc] = '*';
+        }
+      }
+    }
+
+    grid[Math.floor(rows / 2)][Math.floor(cols / 2)] = headingArrowChar(st.theta);
+
+    var lines = ['Zoom sekitar robot (±300x165mm):'];
+    for (var r2 = 0; r2 < rows; r2++) {
+      lines.push(grid[r2].join(''));
+    }
+    return lines.join('\n');
+  }
+
+  function getAiContextSnapshot() {
+    if (!trackManager || !physics) return null;
+    var stats = simEngine ? simEngine.getStats() : { simTimeMs: 0, speedFactor: 1, actualSpeedFactor: 0, led13: false };
+    var hasActivity = isSimModalOpen || (stats.simTimeMs > 0) || (trailPoints && trailPoints.length > 1) || (simTraceLog.length > 0) || Boolean(fsSerialBuffer);
+    if (!hasActivity) return null;
+
+    var st = physics.getState();
+    var dirL = lastCmds.left.dir > 0 ? '▲' : (lastCmds.left.dir < 0 ? '▼' : '■');
+    var dirR = lastCmds.right.dir > 0 ? '▲' : (lastCmds.right.dir < 0 ? '▼' : '■');
+    var ledOn = pinBridge ? pinBridge.getLedState() : stats.led13;
+
+    var sensorText = '';
+    if (lastReading && Array.isArray(lastReading.values)) {
+      var parts = [];
+      for (var i = 0; i < lastReading.values.length; i++) {
+        var adc = (lastReading.adcValues && lastReading.adcValues[i] != null) ? lastReading.adcValues[i] : '-';
+        parts.push('S' + i + '=' + lastReading.values[i] + '(' + adc + ')');
+      }
+      sensorText = parts.join(' ');
+    }
+
+    var snap = {
+      mode: robotMode === 'pick_place' ? 'Pick & Place' : 'Line Follower',
+      time: (stats.simTimeMs / 1000).toFixed(2) + ' dtk',
+      speed: (stats.actualSpeedFactor || 0).toFixed(2) + 'x / ' + (stats.speedFactor || 1) + 'x',
+      pose: 'X:' + Math.round(st.xMm) + ' Y:' + Math.round(st.yMm) + ' θ:' + Math.round(st.thetaDeg) + '°',
+      pwmLeft: dirL + ' ' + Math.round((lastCmds.left.duty || 0) * 100) + '%',
+      pwmRight: dirR + ' ' + Math.round((lastCmds.right.duty || 0) * 100) + '%',
+      lap: String(lastLapInfo.lapCount || 0),
+      lapTime: lastLapInfo.finished && lastLapInfo.finishTimeMs !== null
+        ? ('FINISH ' + formatTimeMs(lastLapInfo.finishTimeMs))
+        : formatTimeMs(lastLapInfo.currentLapMs || 0),
+      led13: ledOn ? 'ON' : 'OFF',
+      sensors: sensorText,
+      offTrack: Boolean(lastReading && lastReading.offTrack)
+    };
+
+    if (lastLapInfo && lastLapInfo.finished && lastLapInfo.finishTimeMs !== null) {
+      snap.finish = formatTimeMs(lastLapInfo.finishTimeMs);
+    }
+    if (robotMode === 'pick_place' && pickPlace) {
+      var ppSt = lastPickPlaceStatus || pickPlace.getStatus();
+      snap.ir = ppSt.irDetected ? 'OBJEK TERDETEKSI' : 'AMAN';
+      snap.gripper = ppSt.visualAngle + '°';
+      snap.box = ppSt.boxStatusText;
+    }
+    if (fsSerialBuffer) {
+      snap.serial = fsSerialBuffer.slice(-1500);
+    }
+
+    var overview = buildAsciiTrackOverview(st);
+    var localMap = buildAsciiLocalMap(st);
+    if (overview || localMap) {
+      snap.trackMap = [overview, localMap].filter(Boolean).join('\n\n');
+    }
+    if (simTraceLog.length > 0) {
+      snap.trace = simTraceLog.slice(-16).join('\n');
+    }
+
+    return snap;
+  }
+
   root.ArduiBlokSimulatorUI = {
     openModal: openSimulatorModal,
     closeModal: closeSimulatorModal,
     compileAndLoad: compileAndLoad,
     updateBoardButtonState: updateBoardButtonState,
     translateCompileErrors: translateCompileErrors,
-    isBoardSupportedForSim: isBoardSupportedForSim
+    isBoardSupportedForSim: isBoardSupportedForSim,
+    getAiContextSnapshot: getAiContextSnapshot
   };
 
 })(typeof window !== 'undefined' ? window : this);

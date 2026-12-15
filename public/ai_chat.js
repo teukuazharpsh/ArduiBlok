@@ -733,7 +733,15 @@
       code = '';
     }
     code = String(code).trim();
-    if (!code) return null;
+    var simSnap = null;
+    try {
+      if (window.ArduiBlokSimulatorUI && typeof window.ArduiBlokSimulatorUI.getAiContextSnapshot === 'function') {
+        simSnap = window.ArduiBlokSimulatorUI.getAiContextSnapshot();
+      }
+    } catch (e) {
+      simSnap = null;
+    }
+    if (!code && !simSnap) return null;
 
     var boardConfig = window.currentBoardConfig || null;
     var board = boardConfig ? String(boardConfig.displayName || boardConfig.shortLabel || '') : '';
@@ -750,13 +758,15 @@
       compileOutput = '';
     }
 
-    return {
+    var ctxObj = {
       code: truncateContext(code, CONTEXT_LIMITS.code),
       board: board,
       fqbn: fqbn,
       mode: mode,
       compileOutput: truncateContext(compileOutput, CONTEXT_LIMITS.compileOutput)
     };
+    if (simSnap) ctxObj.simulator = simSnap;
+    return ctxObj;
   }
 
   function updateAttachButton() {
@@ -814,7 +824,8 @@
     var text = '📎 kode editor disertakan' +
       (board ? ' · ' + board : '') +
       (lines ? ' · ' + lines + ' baris' : '') +
-      (chars >= 1000 ? ' · ' + Math.round(chars / 1000) + 'k karakter' : '');
+      (chars >= 1000 ? ' · ' + Math.round(chars / 1000) + 'k karakter' : '') +
+      (context && context.simulator ? ' · + simulasi & peta track' : '');
     if (chars > 12000) text += ' · kode besar, ringkas bila perlu';
     var note = document.createElement('span');
     note.className = chars > 12000 ? 'ai-chat-attached-note is-warning' : 'ai-chat-attached-note';

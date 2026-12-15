@@ -32,9 +32,11 @@ const MAX_HISTORY_CHARS = 16000;
 const MAX_CONTEXT_CODE_CHARS = 20000;
 const MAX_CONTEXT_OUTPUT_CHARS = 4000;
 const MAX_CONTEXT_BOARD_CHARS = 80;
-const MAX_CONTEXT_SIM_CHARS = 4000;
+const MAX_CONTEXT_SIM_CHARS = 6500;
 const MAX_CONTEXT_SIM_FIELD_CHARS = 300;
 const MAX_CONTEXT_SIM_SERIAL_CHARS = 2000;
+const MAX_CONTEXT_SIM_MAP_CHARS = 1800;
+const MAX_CONTEXT_SIM_TRACE_CHARS = 1800;
 const SIMULATOR_FIELDS = [
   'mode',
   'time',
@@ -178,6 +180,12 @@ function normalizeSimulatorContext(raw) {
   const serial = normalizeSimulatorField(raw.serial, MAX_CONTEXT_SIM_SERIAL_CHARS);
   if (serial) simulator.serial = serial;
 
+  const trackMap = normalizeSimulatorField(raw.trackMap, MAX_CONTEXT_SIM_MAP_CHARS);
+  if (trackMap) simulator.trackMap = trackMap;
+
+  const trace = normalizeSimulatorField(raw.trace, MAX_CONTEXT_SIM_TRACE_CHARS);
+  if (trace) simulator.trace = trace;
+
   simulator.offTrack = Boolean(raw.offTrack);
 
   const hasData = simulator.offTrack || Object.keys(simulator).some((key) => key !== 'offTrack');
@@ -271,6 +279,20 @@ function buildSimulatorSection(sim, serialValue) {
 
   add('Finish: ', sim.finish);
   add('Skor arena: ', sim.arena);
+
+  if (sim.trackMap) {
+    lines.push('Peta track (ASCII):');
+    lines.push('<<<');
+    lines.push(sim.trackMap);
+    lines.push('>>>');
+  }
+
+  if (sim.trace) {
+    lines.push('Jejak pergerakan robot:');
+    lines.push('<<<');
+    lines.push(sim.trace);
+    lines.push('>>>');
+  }
 
   const serial = typeof serialValue === 'string' ? serialValue : sim.serial;
   if (serial) {
