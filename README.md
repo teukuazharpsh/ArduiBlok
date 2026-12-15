@@ -65,6 +65,14 @@ Tidak perlu menginstal Arduino IDE, avrdude, maupun Python PyFlasher di komputer
 - **Library Manager:** Cari katalog resmi Arduino atau unggah library kustom `.ZIP`.
 - **Mode Visual Blockly + Pencarian Blok Cepat** dan **Mode C++ Ace IDE** dengan *live code preview*, format `.tazp`, ekspor `.ino`/`.hex`/`.bin`, serta dukungan **USB OTG Android** dan tema **Terang / Gelap**.
 
+### 7. 🧠 Asisten Coding AI Terintegrasi (Chat, Agent, Memori, `SKILL.md` & Analisis Simulasi)
+- **Mode Chat & Mode Agent (`server/ai.js`, `server/ai_agent.js`):** Mendukung endpoint OpenAI-compatible, Gemini, Anthropic, dan Ollama lengkap dengan *streaming* jawaban, panel *reasoning*, serta alat Agent (`read_editor`, `get_compile_log`, `compile`, `propose_patch`).
+- **Edit Otomatis & Inline Diff (`public/ai_chat.js`, `public/code_editor.js`):** Tombol salin penuh pada kotak kode, opsi **Edit Otomatis** langsung ke Mode Teks C++, serta sorotan *diff* hijau/merah bergaya Git lengkap dengan tombol **Terima** / **Tolak**.
+- **Rendering Markdown Kaya:** Mendukung tabel Markdown, pemformatan **bold** di dalam/sekitar kode *inline*, dan blok kode yang rapi.
+- **Memori AI Per-User (`server/ai_memory.js`):** Mengingat preferensi board, proyek, dan riwayat aktivitas pengguna lintas sesi secara ringan (hemat memori STB), dilengkapi drawer **Memori AI (`🧠`)** untuk melihat, mengedit, atau menghapus catatan.
+- **Manajemen `SKILL.md` di Panel Admin (`server/ai_skills.js`):** Superadmin dapat membuat, mengedit, mengunggah `.md`, dan mengatur skill AI (`auto` berdasarkan kata kunci atau `always`) langsung dari Panel Admin.
+- **Analisis Simulasi Robot & Peta Track ASCII (`public/simulator/sim_ui.js`):** Otomatis menyertakan telemetri simulator, jejak pergerakan robot (`pose`, sensor, PWM, `offTrack`), dan peta track ASCII (overview + zoom sekitar robot) agar model AI berbasis teks tetap dapat menganalisis pergerakan robot dan bentuk lintasan.
+
 ---
 
 ## 💻 Menjalankan Secara Lokal (Local Development)
@@ -143,12 +151,20 @@ ArduiBlok/
 │   ├── projects.js             # API Cloud Projects per akun pengguna
 │   ├── db.js                   # Penyimpanan JSON lokal (users, otps, projects)
 │   ├── mailer.js               # Pengirim email OTP via Nodemailer
-│   └── gdrive_backup.js        # OAuth2 Google Drive & auto-backup harian 01:00 AM
+│   ├── gdrive_backup.js        # OAuth2 Google Drive & auto-backup harian 01:00 AM
+│   ├── ai.js                   # Endpoint chat/agent AI, konteks simulator, & memori
+│   ├── ai_agent.js             # Protokol alat Agent coding ArduiBlok
+│   ├── ai_provider.js          # Adapter provider AI (OpenAI, Gemini, Anthropic, Ollama)
+│   ├── ai_history.js           # Penyimpanan riwayat sesi chat AI per user
+│   ├── ai_memory.js            # Memori AI persisten per user lintas sesi
+│   ├── ai_skills.js            # Manajemen SKILL.md & progressive disclosure
+│   └── ai_log.js               # Logging & metrik penggunaan AI
 ├── public/                     # Frontend Web Studio
 │   ├── index.html              # Layout utama studio, modal simulator, cloud, & admin
 │   ├── sim-view.html           # Tampilan live kanvas track di tab baru
 │   ├── style.css               # Styling UI modern, tema dark/light, responsif
-│   ├── admin.js                # Kontroler Panel Superadmin & Cloud Inspector
+│   ├── ai_chat.js              # Panel Asisten AI, diff/edit otomatis, & drawer Memori
+│   ├── admin.js                # Kontroler Panel Superadmin, Cloud Inspector, & Skills AI
 │   ├── auth.js                 # Kontroler UI login, register, & OTP
 │   ├── code_editor.js          # Integrasi Ace C++ text code editor
 │   ├── serial_flasher.js       # In-browser flasher: STK500 AVR & EspFlasher ESP8266

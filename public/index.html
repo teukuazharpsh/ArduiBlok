@@ -2074,15 +2074,40 @@
           <span class="btn-text btn-text-mobile-hide">Buka</span>
         </button>
 
-        <!-- Tombol Simpan File Project -->
-        <button class="btn btn-secondary" id="btnSaveFile" title="Simpan File Project (.tazp)">
-          <svg class="svg-icon" viewBox="0 0 24 24">
-            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-            <polyline points="17 21 17 13 7 13 7 21"></polyline>
-            <polyline points="7 3 7 8 15 8"></polyline>
-          </svg>
-          <span class="btn-text btn-text-mobile-hide">Simpan</span>
-        </button>
+        <!-- Tombol Simpan File Project (Floating Menu: Cloud / Perangkat) -->
+        <div class="save-dropdown-wrapper" id="saveDropdownWrapper">
+          <button class="btn btn-secondary" id="btnSaveFile" type="button"
+            title="Simpan Proyek (Cloud atau Perangkat)" aria-haspopup="true" aria-expanded="false">
+            <svg class="svg-icon" viewBox="0 0 24 24">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+              <polyline points="17 21 17 13 7 13 7 21"></polyline>
+              <polyline points="7 3 7 8 15 8"></polyline>
+            </svg>
+            <span class="btn-text btn-text-mobile-hide">Simpan</span>
+          </button>
+          <div class="save-dropdown-menu hidden" id="saveDropdownMenu" role="menu" aria-label="Pilih lokasi simpan">
+            <button type="button" class="save-dropdown-item" id="btnSaveOptionCloud" role="menuitem">
+              <svg class="svg-icon" viewBox="0 0 24 24">
+                <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
+              </svg>
+              <span class="save-dropdown-item-text">
+                <span class="save-dropdown-item-title">Simpan ke Cloud</span>
+                <span class="save-dropdown-item-sub">Simpan ke akun server Anda</span>
+              </span>
+            </button>
+            <button type="button" class="save-dropdown-item" id="btnSaveOptionDevice" role="menuitem">
+              <svg class="svg-icon" viewBox="0 0 24 24">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span class="save-dropdown-item-text">
+                <span class="save-dropdown-item-title">Simpan di Perangkat</span>
+                <span class="save-dropdown-item-sub">Unduh file proyek (.tazp)</span>
+              </span>
+            </button>
+          </div>
+        </div>
 
         <!-- Tombol Cloud Projects -->
         <button class="btn btn-secondary btn-cloud-projects" id="btnCloudProjects"
@@ -4948,7 +4973,51 @@
         reader.readAsText(file);
       }
 
-      if (btnSaveFile) {
+      const saveDropdownWrapper = document.getElementById('saveDropdownWrapper');
+      const saveDropdownMenu = document.getElementById('saveDropdownMenu');
+      const btnSaveOptionCloud = document.getElementById('btnSaveOptionCloud');
+      const btnSaveOptionDevice = document.getElementById('btnSaveOptionDevice');
+
+      function closeSaveDropdownMenu() {
+        if (saveDropdownMenu) saveDropdownMenu.classList.add('hidden');
+        if (btnSaveFile) btnSaveFile.setAttribute('aria-expanded', 'false');
+      }
+
+      if (btnSaveFile && saveDropdownMenu) {
+        btnSaveFile.addEventListener('click', function (e) {
+          e.stopPropagation();
+          const willOpen = saveDropdownMenu.classList.contains('hidden');
+          saveDropdownMenu.classList.toggle('hidden', !willOpen);
+          btnSaveFile.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+        });
+
+        if (btnSaveOptionDevice) {
+          btnSaveOptionDevice.addEventListener('click', function (e) {
+            e.stopPropagation();
+            closeSaveDropdownMenu();
+            saveProjectFile();
+          });
+        }
+
+        if (btnSaveOptionCloud) {
+          btnSaveOptionCloud.addEventListener('click', function (e) {
+            e.stopPropagation();
+            closeSaveDropdownMenu();
+            const cloudBtn = document.getElementById('btnCloudProjects');
+            if (cloudBtn) cloudBtn.click();
+          });
+        }
+
+        document.addEventListener('click', function (e) {
+          if (saveDropdownWrapper && !saveDropdownWrapper.contains(e.target)) {
+            closeSaveDropdownMenu();
+          }
+        });
+
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape') closeSaveDropdownMenu();
+        });
+      } else if (btnSaveFile) {
         btnSaveFile.addEventListener('click', saveProjectFile);
       }
 
