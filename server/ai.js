@@ -60,7 +60,7 @@ const RATE_WINDOW_MS = 10 * 60 * 1000;
 const RATE_MAX_REQUESTS = 20;
 const MAX_STREAMS_PER_USER = 1;
 const MAX_GLOBAL_STREAMS = 20;
-const STREAM_TIMEOUT_MS = 120000;
+const STREAM_TIMEOUT_MS = clampInt(process.env.AI_STREAM_TIMEOUT_MS, 5000, 600000, 300000);
 const HEARTBEAT_MS = 15000;
 // Batas total teks penalaran (reasoning) yang diteruskan ke klien lewat SSE.
 // Reasoning bersifat ephemeral: tidak pernah disimpan ke riwayat atau log.
@@ -75,20 +75,20 @@ const PROVIDER_FIRST_BYTE_TIMEOUT_MS = clampInt(
   process.env.AI_FIRST_BYTE_TIMEOUT_MS,
   5000,
   600000,
-  90000
+  180000
 );
 
 // ── Agent coding: batas & penjaga giliran ─────────────────────
 // Batas idle (tanpa data dari provider) per langkah agent; bisa diturunkan
 // lewat env AI_AGENT_TIMEOUT_MS untuk pengujian atau deployment.
-const AGENT_TIMEOUT_MS = clampInt(process.env.AI_AGENT_TIMEOUT_MS, 1000, 600000, 120000);
+const AGENT_TIMEOUT_MS = clampInt(process.env.AI_AGENT_TIMEOUT_MS, 1000, 600000, 300000);
 // Anggaran total satu langkah agent (termasuk percobaan ulang konteks) agar
 // antrean tidak pernah menahan pengguna lebih lama dari ini.
 const AGENT_STEP_BUDGET_MS = clampInt(
   process.env.AI_AGENT_STEP_BUDGET_MS,
   10000,
   900000,
-  240000
+  420000
 );
 // Jumlah percobaan ulang saat provider timeout tanpa satu pun output. Bawaan 0:
 // provider yang diam biasanya tidak akan menjawab pada percobaan kedua, jadi
@@ -331,7 +331,7 @@ function escalateTokenSettings(baseSettings) {
   return Object.assign({}, baseSettings, { maxTokens: nextTokens, reasoningEffort: nextEffort });
 }
 
-function buildEditorContextBlock(ctx) {
+function buildEditorContextBlock(ctx, { forAgent = false } = {}) {
   if (!ctx || typeof ctx !== 'object') return '';
 
   const lines = ['[Konteks editor ArduiBlok]'];
@@ -365,7 +365,7 @@ function buildEditorContextBlock(ctx) {
     lines.push(buildSimulatorContextBlock(ctx.simulator));
   }
 
-  if (code.trim()) {
+  if (code.trim() && !forAgent) {
     lines.push('[Instruksi ArduiBlok]');
     lines.push(
       '- Jika pengguna meminta memperbaiki, mengubah, atau menulis ulang kode, ' +
@@ -733,14 +733,14 @@ async function executeWithStreamResilience({
     if (
       result &&
       result.aborted &&
-      result.abortReason === 'first-byte' &&
+      (result.abortReason === 'first-byte' || result.abortReason === 'idle') &&
       !hasOutput(result) &&
       !isAborted() &&
       canFallbackNonStream()
     ) {
       streamMode = false;
       logWarn(
-        'Provider tidak mengirim data stream; mencoba ulang dengan mode non-streaming.',
+        'Provider tidak mengirim output stream (' + result.abortReason + '); mencoba ulang dengan mode non-streaming.',
         'STREAM_FALLBACK_NONSTREAM'
       );
       result = await invoke({ stream: false, overrideSettings: null });
@@ -1009,6 +1009,8 @@ router.post('/chat', async (req, res) => {
   );
 
   // ── Mulai respons SSE (header hanya setelah semua pemeriksaan lolos) ──
+  if (typeof req.setTimeout === 'function') req.setTimeout(0);
+  if (typeof res.setTimeout === 'function') res.setTimeout(0);
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -1408,7 +1410,7 @@ router.post('/agent', async (req, res) => {
   }
   turn.sessionId = sessionId;
 
-  const contextBlock = editorContext ? buildEditorContextBlock(editorContext) : '';
+  const contextBlock = editorContext ? buildEditorContextBlock(editorContext, { forAgent: true }) : '';
   const attachedCodeChars = editorContext ? editorContext.code.length : 0;
 
   // Anggaran input total: kode editor + permintaan + hasil alat. Transkrip
@@ -1471,6 +1473,8 @@ router.post('/agent', async (req, res) => {
   };
 
   if (wantsStream) {
+    if (typeof req.setTimeout === 'function') req.setTimeout(0);
+    if (typeof res.setTimeout === 'function') res.setTimeout(0);
     res.status(200);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
