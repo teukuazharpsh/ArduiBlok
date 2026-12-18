@@ -676,7 +676,7 @@ router.put('/ai/config', async (req, res) => {
       protocol: candidate.protocol,
       baseUrl: candidate.baseUrl,
       model: candidate.model,
-      systemPrompt: candidate.systemPrompt,
+      systemPrompt: candidate.systemPrompt.slice(0, 4000),
       scope: candidate.scope,
       temperature: candidate.temperature,
       maxTokens: candidate.maxTokens,

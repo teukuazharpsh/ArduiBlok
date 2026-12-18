@@ -75,7 +75,7 @@ const PROVIDER_FIRST_BYTE_TIMEOUT_MS = clampInt(
   process.env.AI_FIRST_BYTE_TIMEOUT_MS,
   5000,
   600000,
-  60000
+  90000
 );
 
 // ── Agent coding: batas & penjaga giliran ─────────────────────
@@ -88,7 +88,7 @@ const AGENT_STEP_BUDGET_MS = clampInt(
   process.env.AI_AGENT_STEP_BUDGET_MS,
   10000,
   900000,
-  180000
+  240000
 );
 // Jumlah percobaan ulang saat provider timeout tanpa satu pun output. Bawaan 0:
 // provider yang diam biasanya tidak akan menjawab pada percobaan kedua, jadi
@@ -673,11 +673,117 @@ function providerTimeoutMessage(result) {
     const seconds = Math.round(PROVIDER_FIRST_BYTE_TIMEOUT_MS / 1000);
     return (
       `Provider AI tidak mengirim data apa pun dalam ${seconds} detik. ` +
-      'Kemungkinan provider tidak mendukung streaming atau model terlalu lambat; ' +
-      'coba model/provider lain atau aktifkan streaming di sisi provider.'
+      'Kemungkinan provider tidak mendukung streaming, model terlalu lambat, atau konteks kode/simulasi terlalu besar; ' +
+      'coba ulangi, ringkas kode/pertanyaan, atau ganti model di panel admin.'
     );
   }
   return 'Provider AI terlalu lama merespons. Coba lagi atau ringkas kode dan permintaan.';
+}
+
+function isStreamingUnsupportedError(err) {
+  const status = Number(err && err.status);
+  if (status !== 400 && status !== 422) return false;
+  const msg = String((err && err.message) || '').toLowerCase();
+  return /stream/.test(msg) && /unsupported|not support|invalid|disable|cannot|false|only/.test(msg);
+}
+
+/**
+ * Jalankan satu panggilan provider dengan retry timeout opsional, fallback
+ * otomatis ke mode non-streaming (stream=false) bila streaming bisu/ditolak,
+ * serta eskalasi maxTokens bila token habis sebelum teks jawaban keluar.
+ */
+async function executeWithStreamResilience({
+  baseSettings,
+  invoke,
+  hasOutput,
+  isAborted,
+  canRetryTimeout = () => true,
+  canFallbackNonStream = () => true,
+  canEscalateTokens = () => true,
+  source,
+  username,
+  onAfterAttempt
+}) {
+  let streamMode = true;
+  let result = null;
+  let timeoutRetries = 0;
+
+  const logWarn = (message, code, status) => {
+    aiLog.add({ level: 'warning', source, message, code, status, user: username });
+  };
+
+  try {
+    result = await invoke({ stream: streamMode, overrideSettings: null });
+    if (typeof onAfterAttempt === 'function') onAfterAttempt(result);
+
+    if (
+      result &&
+      result.aborted &&
+      !hasOutput(result) &&
+      !isAborted() &&
+      timeoutRetries < PROVIDER_TIMEOUT_RETRIES &&
+      canRetryTimeout()
+    ) {
+      timeoutRetries += 1;
+      logWarn('Provider timeout tanpa output; mencoba ulang sekali.', 'PROVIDER_TIMEOUT_RETRY');
+      result = await invoke({ stream: streamMode, overrideSettings: null });
+      if (typeof onAfterAttempt === 'function') onAfterAttempt(result);
+    }
+
+    if (
+      result &&
+      result.aborted &&
+      result.abortReason === 'first-byte' &&
+      !hasOutput(result) &&
+      !isAborted() &&
+      canFallbackNonStream()
+    ) {
+      streamMode = false;
+      logWarn(
+        'Provider tidak mengirim data stream; mencoba ulang dengan mode non-streaming.',
+        'STREAM_FALLBACK_NONSTREAM'
+      );
+      result = await invoke({ stream: false, overrideSettings: null });
+      if (typeof onAfterAttempt === 'function') onAfterAttempt(result);
+    }
+  } catch (err) {
+    if (
+      isStreamingUnsupportedError(err) &&
+      !hasOutput(null) &&
+      !isAborted() &&
+      canFallbackNonStream()
+    ) {
+      streamMode = false;
+      logWarn(
+        'Provider menolak stream=true; mencoba ulang dengan mode non-streaming.',
+        'STREAM_FALLBACK_NONSTREAM',
+        err && err.status
+      );
+      result = await invoke({ stream: false, overrideSettings: null });
+      if (typeof onAfterAttempt === 'function') onAfterAttempt(result);
+    } else {
+      throw err;
+    }
+  }
+
+  if (
+    result &&
+    !result.aborted &&
+    result.finishReason === 'length' &&
+    !String(result.text || '').trim() &&
+    !isAborted() &&
+    canEscalateTokens()
+  ) {
+    const escalated = escalateTokenSettings(baseSettings);
+    logWarn(
+      `Token habis sebelum jawaban (maxTokens=${baseSettings.maxTokens}); mencoba ulang dengan maxTokens=${escalated.maxTokens}.`,
+      'TOKEN_ESCALATE_RETRY'
+    );
+    result = await invoke({ stream: streamMode, overrideSettings: escalated });
+    if (typeof onAfterAttempt === 'function') onAfterAttempt(result);
+  }
+
+  return result;
 }
 
 function historyError(res, err) {
@@ -949,11 +1055,12 @@ router.post('/chat', async (req, res) => {
     // Satu panggilan provider. Dipakai dua kali: percobaan normal dengan
     // riwayat + konteks editor, lalu sekali lagi tanpa keduanya bila
     // kegagalannya karena konteks terlalu panjang dan belum ada teks terkirim.
-    const streamOnce = async (messages, overrideSettings) => {
+    const streamOnce = async (messages, overrideSettings, streamMode = true) => {
       return aiProvider.streamChat(overrideSettings || scopedSettings, messages, {
         signal: controller.signal,
         timeoutMs: STREAM_TIMEOUT_MS,
-        firstByteTimeoutMs: PROVIDER_FIRST_BYTE_TIMEOUT_MS,
+        firstByteTimeoutMs: streamMode ? PROVIDER_FIRST_BYTE_TIMEOUT_MS : 0,
+        stream: streamMode,
         onDelta: (chunk) => {
           const piece = String(chunk == null ? '' : chunk);
           if (!piece) return;
@@ -975,8 +1082,6 @@ router.post('/chat', async (req, res) => {
     };
 
     let result = null;
-    // Batas percobaan ulang idle timeout untuk balasan ini (tanpa output).
-    let timeoutRetries = 0;
     const applyResult = () => {
       aborted = Boolean(result && result.aborted) || controller.signal.aborted;
       finishReason = (result && result.finishReason) || null;
@@ -984,46 +1089,19 @@ router.post('/chat', async (req, res) => {
     };
 
     try {
-      result = await streamOnce(providerMessages);
-      // Provider timeout tanpa satu pun potongan terkirim: ulangi sekali.
-      if (
-        result &&
-        result.aborted &&
-        !fullText &&
-        !reasoningText &&
-        !controller.signal.aborted &&
-        timeoutRetries < PROVIDER_TIMEOUT_RETRIES
-      ) {
-        timeoutRetries += 1;
-        aiLog.add({
-          level: 'warning',
-          source: 'chat',
-          message: 'Provider timeout tanpa output; mencoba ulang sekali.',
-          code: 'PROVIDER_TIMEOUT_RETRY',
-          user: req.user && req.user.username
-        });
-        result = await streamOnce(providerMessages);
-      }
+      result = await executeWithStreamResilience({
+        baseSettings: scopedSettings,
+        invoke: ({ stream, overrideSettings }) => streamOnce(providerMessages, overrideSettings, stream),
+        hasOutput: () => Boolean(fullText || reasoningText),
+        isAborted: () => controller.signal.aborted,
+        source: 'chat',
+        username: req.user && req.user.username,
+        onAfterAttempt: (resAttempt) => {
+          result = resAttempt;
+          applyResult();
+        }
+      });
       applyResult();
-      // Jika token habis sebelum teks keluar sama sekali (biasanya termakan reasoning),
-      // ulangi sekali dengan maxTokens lebih besar dan reasoningEffort 'low'.
-      if (
-        !aborted &&
-        !controller.signal.aborted &&
-        finishReason === 'length' &&
-        !fullText.trim()
-      ) {
-        const escalated = escalateTokenSettings(scopedSettings);
-        aiLog.add({
-          level: 'warning',
-          source: 'chat',
-          message: `Token habis saat reasoning (maxTokens=${scopedSettings.maxTokens}); mencoba ulang dengan maxTokens=${escalated.maxTokens}.`,
-          code: 'TOKEN_ESCALATE_RETRY',
-          user: req.user && req.user.username
-        });
-        result = await streamOnce(providerMessages, escalated);
-        applyResult();
-      }
       // Jika balasan terpotong karena batas maxTokens, lanjutkan otomatis (maks 2x).
       let continuations = 0;
       while (
@@ -1429,11 +1507,12 @@ router.post('/agent', async (req, res) => {
     try {
       sseWrite(res, 'meta', { sessionId, step });
 
-      const streamOnce = (messages, overrideSettings) =>
+      const streamOnce = (messages, overrideSettings, streamMode = true) =>
         aiProvider.streamChat(overrideSettings || agentSettings, messages, {
           signal: controller.signal,
           timeoutMs: stepTimeoutMs(),
-          firstByteTimeoutMs: stepFirstByteMs(),
+          firstByteTimeoutMs: streamMode ? stepFirstByteMs() : 0,
+          stream: streamMode,
           onDelta: (chunk) => {
             const piece = String(chunk == null ? '' : chunk);
             if (!piece) return;
@@ -1457,52 +1536,23 @@ router.post('/agent', async (req, res) => {
 
       let result = null;
       let errorKind = null;
-      // Batas percobaan ulang idle timeout untuk permintaan ini (tanpa output).
-      let timeoutRetries = 0;
       for (let i = 0; i < attempts.length; i += 1) {
         if (remainingStepMs() < 1500) {
           result = { aborted: true, abortReason: 'step-budget', text: '', reasoning: '' };
           break;
         }
         try {
-          result = await streamOnce(attempts[i]);
-          // Provider timeout tanpa potongan terkirim: ulangi percobaan yang sama.
-          if (
-            result &&
-            result.aborted &&
-            !forwarded &&
-            !controller.signal.aborted &&
-            remainingStepMs() > 1500 &&
-            timeoutRetries < PROVIDER_TIMEOUT_RETRIES
-          ) {
-            timeoutRetries += 1;
-            aiLog.add({
-              level: 'warning',
-              source: 'agent',
-              message: 'Provider timeout tanpa output; mencoba ulang sekali.',
-              code: 'PROVIDER_TIMEOUT_RETRY',
-              user: req.user && req.user.username
-            });
-            result = await streamOnce(attempts[i]);
-          }
-          if (
-            result &&
-            !result.aborted &&
-            result.finishReason === 'length' &&
-            !String(result.text || '').trim() &&
-            !controller.signal.aborted &&
-            remainingStepMs() > 2500
-          ) {
-            const escalated = escalateTokenSettings(agentSettings);
-            aiLog.add({
-              level: 'warning',
-              source: 'agent',
-              message: `Token habis sebelum jawaban (maxTokens=${agentSettings.maxTokens}); mencoba ulang dengan maxTokens=${escalated.maxTokens}.`,
-              code: 'TOKEN_ESCALATE_RETRY',
-              user: req.user && req.user.username
-            });
-            result = await streamOnce(attempts[i], escalated);
-          }
+          result = await executeWithStreamResilience({
+            baseSettings: agentSettings,
+            invoke: ({ stream, overrideSettings }) => streamOnce(attempts[i], overrideSettings, stream),
+            hasOutput: () => forwarded,
+            isAborted: () => controller.signal.aborted,
+            canRetryTimeout: () => remainingStepMs() > 1500,
+            canFallbackNonStream: () => remainingStepMs() > 5000,
+            canEscalateTokens: () => remainingStepMs() > 2500,
+            source: 'agent',
+            username: req.user && req.user.username
+          });
           break;
         } catch (err) {
           const kind = classifyProviderError(err);
@@ -1661,60 +1711,29 @@ router.post('/agent', async (req, res) => {
   }
 
   let result = null;
-  // Batas percobaan ulang idle timeout untuk permintaan ini (tanpa output).
-  let timeoutRetries = 0;
   for (let i = 0; i < attempts.length; i += 1) {
     if (remainingStepMs() < 1500) {
       result = { aborted: true, abortReason: 'step-budget', text: '', reasoning: '' };
       break;
     }
     try {
-      result = await aiProvider.completeChat(agentSettings, attempts[i], {
-        timeoutMs: stepTimeoutMs(),
-        firstByteTimeoutMs: stepFirstByteMs()
+      result = await executeWithStreamResilience({
+        baseSettings: agentSettings,
+        invoke: ({ stream, overrideSettings }) =>
+          aiProvider.completeChat(overrideSettings || agentSettings, attempts[i], {
+            timeoutMs: stepTimeoutMs(),
+            firstByteTimeoutMs: stream ? stepFirstByteMs() : 0,
+            stream
+          }),
+        hasOutput: (resAttempt) =>
+          Boolean(resAttempt && (String(resAttempt.text || '').trim() || resAttempt.reasoning)),
+        isAborted: () => false,
+        canRetryTimeout: () => remainingStepMs() > 1500,
+        canFallbackNonStream: () => remainingStepMs() > 5000,
+        canEscalateTokens: () => remainingStepMs() > 2500,
+        source: 'agent',
+        username: req.user && req.user.username
       });
-      // Provider timeout tanpa teks maupun reasoning: ulangi percobaan yang sama.
-      if (
-        result &&
-        result.aborted &&
-        !String(result.text || '').trim() &&
-        !result.reasoning &&
-        remainingStepMs() > 1500 &&
-        timeoutRetries < PROVIDER_TIMEOUT_RETRIES
-      ) {
-        timeoutRetries += 1;
-        aiLog.add({
-          level: 'warning',
-          source: 'agent',
-          message: 'Provider timeout tanpa output; mencoba ulang sekali.',
-          code: 'PROVIDER_TIMEOUT_RETRY',
-          user: req.user && req.user.username
-        });
-        result = await aiProvider.completeChat(agentSettings, attempts[i], {
-          timeoutMs: stepTimeoutMs(),
-          firstByteTimeoutMs: stepFirstByteMs()
-        });
-      }
-      if (
-        result &&
-        !result.aborted &&
-        result.finishReason === 'length' &&
-        !String(result.text || '').trim() &&
-        remainingStepMs() > 2500
-      ) {
-        const escalated = escalateTokenSettings(agentSettings);
-        aiLog.add({
-          level: 'warning',
-          source: 'agent',
-          message: `Token habis sebelum jawaban (maxTokens=${agentSettings.maxTokens}); mencoba ulang dengan maxTokens=${escalated.maxTokens}.`,
-          code: 'TOKEN_ESCALATE_RETRY',
-          user: req.user && req.user.username
-        });
-        result = await aiProvider.completeChat(escalated, attempts[i], {
-          timeoutMs: stepTimeoutMs(),
-          firstByteTimeoutMs: stepFirstByteMs()
-        });
-      }
       break;
     } catch (err) {
       const kind = classifyProviderError(err);

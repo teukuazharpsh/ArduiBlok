@@ -28,8 +28,8 @@ const PORT = process.env.PORT || 3000;
 
 // ── Middleware ──────────────────────────────────────────────
 app.use(cors());                        // Izinkan request dari origin manapun (WebView Android)
-// Rute AI memakai parser JSON kecil (64kb) agar batas 50MB hanya berlaku untuk rute lain.
-app.use('/api/ai', express.json({ limit: '64kb' }), aiRouter);
+// Rute AI memakai parser JSON 256kb agar konteks kode + simulasi + transkrip agent tetap muat.
+app.use('/api/ai', express.json({ limit: '256kb' }), aiRouter);
 app.use(express.json({ limit: '50mb' })); // Parse JSON body, max 50MB (mendukung upload file .ZIP library)
 
 // ── Auth, Admin & Cloud Projects API Routers ─────────────────

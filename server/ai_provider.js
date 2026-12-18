@@ -142,7 +142,7 @@ function normalizeSettings(raw) {
   const baseUrl = String(src.baseUrl == null ? '' : src.baseUrl).trim().replace(/\/+$/, '');
   const apiKey = String(src.apiKey == null ? '' : src.apiKey).trim();
   const model = String(src.model == null ? '' : src.model).trim();
-  const systemPrompt = String(src.systemPrompt == null ? '' : src.systemPrompt).slice(0, 4000);
+  const systemPrompt = String(src.systemPrompt == null ? '' : src.systemPrompt).slice(0, 16000);
   // Lingkup asisten: 'coding' (bawaan, aman) mengunci topik ke Arduino,
   // elektronika, dan pemrograman; 'general' membuka topik bebas.
   const scope = src.scope === 'general' ? 'general' : 'coding';
@@ -666,21 +666,22 @@ async function listModels(settings, { timeoutMs = 20000 } = {}) {
  * Streaming chat. Mengembalikan teks lengkap dan status abort.
  * @param {object} settings
  * @param {Array<{role: string, content: string}>} messages
- * @param {{signal?: AbortSignal, onDelta?: function(string): void, onReasoning?: function(string): void, timeoutMs?: number, firstByteTimeoutMs?: number}} [options]
+ * @param {{signal?: AbortSignal, onDelta?: function(string): void, onReasoning?: function(string): void, timeoutMs?: number, firstByteTimeoutMs?: number, stream?: boolean}} [options]
  *   onReasoning menerima potongan teks penalaran model (maks REASONING_MAX_CHARS),
  *   terpisah dari onDelta yang hanya menerima jawaban biasa.
  *   timeoutMs adalah batas idle: timer di-reset setiap ada data dari provider,
  *   bukan total durasi stream (dibatasi terpisah oleh STREAM_ABSOLUTE_TIMEOUT_MS).
  *   firstByteTimeoutMs membatasi waktu dari mulai request sampai byte body
- *   pertama tiba; 0 (bawaan) berarti nonaktif. Provider yang menahan seluruh
- *   completion tidak mengirim byte apa pun, sehingga kasus "tidak ada data
- *   sama sekali" tertangkap di sini dan dibedakan dari stream yang macet lewat
- *   abortReason ('first-byte' vs 'idle').
+ *   pertama tiba (hanya aktif saat stream=true); 0 (bawaan) berarti nonaktif.
+ *   Provider yang menahan seluruh completion tidak mengirim byte apa pun,
+ *   sehingga kasus "tidak ada data sama sekali" tertangkap di sini dan
+ *   dibedakan dari stream yang macet lewat abortReason ('first-byte' vs 'idle').
  * @returns {Promise<{text: string, aborted: boolean, abortReason: string, finishReason: string, reasoning: string, reasoningChars: number, usage: (object|null)}>}
  */
-async function streamChat(settings, messages, { signal, onDelta, onReasoning, timeoutMs = 120000, firstByteTimeoutMs = 0 } = {}) {
+async function streamChat(settings, messages, { signal, onDelta, onReasoning, timeoutMs = 120000, firstByteTimeoutMs = 0, stream = true } = {}) {
   const cfg = normalizeSettings(settings);
-  const request = buildChatRequest(cfg, messages, { stream: true });
+  const useStream = stream !== false;
+  const request = buildChatRequest(cfg, messages, { stream: useStream });
 
   const allowPrivate = process.env.AI_ALLOW_PRIVATE_HOSTS === 'true' || process.env.AI_ALLOW_PRIVATE_HOSTS === '1';
   await validateBaseUrl(cfg.baseUrl, { allowPrivate });
@@ -721,7 +722,7 @@ async function streamChat(settings, messages, { signal, onDelta, onReasoning, ti
       firstByteTimer = null;
     }
   };
-  if (Number(firstByteTimeoutMs) > 0) {
+  if (useStream && Number(firstByteTimeoutMs) > 0) {
     firstByteTimer = setTimeout(() => abort('first-byte'), Number(firstByteTimeoutMs));
   }
 
@@ -936,11 +937,13 @@ async function streamChat(settings, messages, { signal, onDelta, onReasoning, ti
       contentType = '';
     }
 
-    if (contentType.indexOf('application/json') !== -1) {
-      // Baca body utuh; abort (external/idle/absolute/first-byte) tetap berlaku
-      // dan akan membuat promise ini reject.
-      const raw = await response.text();
+    if (!useStream || contentType.indexOf('application/json') !== -1) {
+      // Mode non-streaming atau gateway sudah membalas header 200 OK JSON:
+      // hentikan timer first-byte agar pembacaan body JSON utuh diatur oleh
+      // idleTimer (timeoutMs) dan absoluteTimer, bukan dianggap stream bisu.
       clearFirstByteTimer();
+      resetIdleTimer();
+      const raw = await response.text();
 
       let payload = null;
       try {
